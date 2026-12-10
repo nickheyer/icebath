@@ -93,7 +93,22 @@ func breakdown(size *promptv1.SizeResponse) string {
 				sized10(toolset.GetBytes()))
 		}
 	}
+	if files := prompt.SourceLines(contextSources(size)); len(files) > 0 {
+		lines = append(lines, "", "  "+files[0])
+		for _, line := range files[1:] {
+			lines = append(lines, "    "+line)
+		}
+	}
 	return strings.Join(lines, "\n")
+}
+
+func contextSources(size *promptv1.SizeResponse) []prompt.Source {
+	var sources []prompt.Source
+	for _, file := range size.GetContextFiles() {
+		sources = append(sources, prompt.Source{Label: file.GetLabel(), Path: file.GetPath(), Chars: int(file.GetChars()),
+			Tokens: int(file.GetTokens()), Status: prompt.SourceStatus(file.GetStatus())})
+	}
+	return sources
 }
 
 type sized struct {
@@ -114,6 +129,15 @@ type toolset struct {
 	JSONBytes int64  `json:"json_bytes"`
 }
 
+type contextFile struct {
+	Label     string `json:"label"`
+	Path      string `json:"path"`
+	Chars     int64  `json:"chars"`
+	EstTokens int64  `json:"est_tokens"`
+	Loaded    bool   `json:"loaded"`
+	Status    string `json:"status"`
+}
+
 func breakdownJSON(out io.Writer, size *promptv1.SizeResponse) error {
 	document := struct {
 		Platform     string  `json:"platform"`
@@ -124,8 +148,9 @@ func breakdownJSON(out io.Writer, size *promptv1.SizeResponse) error {
 			Count     int64 `json:"count"`
 			JSONBytes int64 `json:"json_bytes"`
 		} `json:"tools"`
-		Sections          [][]any   `json:"sections"`
-		ToolsetsBreakdown []toolset `json:"toolsets_breakdown"`
+		Sections          [][]any       `json:"sections"`
+		ToolsetsBreakdown []toolset     `json:"toolsets_breakdown"`
+		ContextFiles      []contextFile `json:"context_files"`
 	}{
 		Platform:          size.GetPlatform(),
 		Model:             size.GetModel(),
@@ -133,6 +158,7 @@ func breakdownJSON(out io.Writer, size *promptv1.SizeResponse) error {
 		Blocks:            []block{},
 		Sections:          [][]any{},
 		ToolsetsBreakdown: []toolset{},
+		ContextFiles:      []contextFile{},
 	}
 	document.Tools.Count, document.Tools.JSONBytes = size.GetTools(), size.GetToolBytes()
 	for _, section := range size.GetSections() {
@@ -143,6 +169,10 @@ func breakdownJSON(out io.Writer, size *promptv1.SizeResponse) error {
 	}
 	for _, set := range size.GetToolsets() {
 		document.ToolsetsBreakdown = append(document.ToolsetsBreakdown, toolset{set.GetName(), set.GetTools(), set.GetBytes()})
+	}
+	for _, file := range size.GetContextFiles() {
+		document.ContextFiles = append(document.ContextFiles,
+			contextFile{file.GetLabel(), file.GetPath(), file.GetChars(), file.GetTokens(), file.GetLoaded(), file.GetStatus()})
 	}
 	text, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {

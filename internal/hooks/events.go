@@ -5,6 +5,7 @@ import (
 	"context"
 	"math/big"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -23,6 +24,8 @@ type Turn struct {
 	Cwd      string
 	// Task of the helper model the model request is for, such as title_generation. Empty for a request of the agent's own
 	Helper string
+	// Data use limits of the content the turn handed its model so far, such as zero_retention
+	DataUse []string
 }
 
 type turnKey struct{}
@@ -73,6 +76,8 @@ type Call struct {
 	ID      string         `json:"tool_call_id"`
 	Turn    string         `json:"turn_id"`
 	Request string         `json:"api_request_id"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (c Call) call() string { return cmp.Or(c.ID, c.Turn) }
@@ -123,6 +128,8 @@ type TerminalOutput struct {
 	// Backend the command ran on, empty for a background process
 	Backend string `json:"env_type"`
 	ID      string `json:"tool_call_id"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (TerminalOutput) Point() string { return TransformTerminalOutput }
@@ -149,11 +156,46 @@ type Prompt struct {
 	// What the sender is called there, and whether the sender is another bot
 	SenderName string `json:"sender_name,omitempty"`
 	SenderBot  bool   `json:"sender_is_bot,omitempty"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
+	// Work the hooks hold until every hook passed the message, nil outside PreLLMCall
+	cleared *clearance
 }
 
 func (Prompt) Point() string { return PreLLMCall }
 
 func (p Prompt) call() string { return p.Turn }
+
+// Cleared holds the work until every pre_llm_call hook passed the message and drops it when one blocked it, so nothing the work sends out,
+// such as a turn begun and a recall asked of an outside memory service, carries a message a hook held back. The context and the notice
+// the work gives lead those the hooks gave at once, taken as the work gives them. Work held once the hooks ran, such as by a hook still
+// running past its time limit, is dropped, and so is the work of a prompt fired outside a turn's start
+func (p Prompt) Cleared(work func(ctx context.Context) *Result) {
+	c := p.cleared
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.work = append(c.work, work)
+	}
+}
+
+// The work the pre_llm_call hooks of one turn's start held until the message was cleared, in the order they held it
+type clearance struct {
+	mu     sync.Mutex
+	closed bool
+	work   []func(ctx context.Context) *Result
+}
+
+// close ends the holding once the hooks ran and returns the work held
+func (c *clearance) close() []func(ctx context.Context) *Result {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	return c.work
+}
 
 // The reply a turn ends with, which a hook may rewrite
 type Reply struct {
@@ -162,6 +204,8 @@ type Reply struct {
 	Model    string `json:"model"`
 	Platform string `json:"platform"`
 	Turn     string `json:"turn_id"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Reply) Point() string { return TransformLLMOutput }
@@ -182,11 +226,42 @@ type Answered struct {
 	Platform string `json:"platform"`
 	// Lease a consented user plugin redeems to ask a side question of the turn, nil while no such plugin is loaded
 	Token *string `json:"side_question_token"`
+	// Cadence of the reviews of memory and skills the turn ended on, nil while nothing keeps it
+	Review *ReviewSignals `json:"review_signals"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Answered) Point() string { return PostLLMCall }
 
 func (a Answered) call() string { return a.Turn }
+
+// Each callback gets the review signals as a copy of its own, so none changes what the next one reads
+func (a Answered) apart() Event {
+	if a.Review != nil {
+		review := *a.Review
+		a.Review = &review
+	}
+	return a
+}
+
+// Event whose callbacks each get a copy of their own of what it points to
+type parted interface {
+	apart() Event
+}
+
+// The cadence of the self-learning reviews a turn ended on: tool-calling model steps since the last skill review and user turns since the
+// last memory review, whether each review is due by the very decision the agent makes on it, whether a due review would run in the
+// background for the session, and the two intervals the settings give
+type ReviewSignals struct {
+	SkillIterations int  `json:"tool_iterations_since_skill_review"`
+	MemoryTurns     int  `json:"user_turns_since_memory_review"`
+	SkillDue        bool `json:"skill_review_due"`
+	MemoryDue       bool `json:"memory_review_due"`
+	Background      bool `json:"background_review_enabled"`
+	SkillEvery      int  `json:"skill_nudge_interval"`
+	MemoryEvery     int  `json:"memory_nudge_interval"`
+}
 
 // Something a chat app tells of beside the messages people write, such as a reaction set on a message, from someone the profile lets
 // in there: the app, what kind of thing happened, and what the app told of it
@@ -216,6 +291,8 @@ type Stream struct {
 	Model     string `json:"model"`
 	Provider  string `json:"provider"`
 	Surface   string `json:"surface"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 // A reply that began to stream
@@ -268,6 +345,8 @@ type Verify struct {
 	Final   string `json:"final_response"`
 	// Files the turn's writes landed in
 	Changed []string `json:"changed_paths"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Verify) Point() string { return PreVerify }
@@ -288,6 +367,8 @@ type Request struct {
 	Count int `json:"api_call_count"`
 	// When it was sent, in seconds since the epoch
 	Started float64 `json:"started_at"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (r Request) call() string { return r.Turn }
@@ -430,6 +511,8 @@ type Auxiliary struct {
 	Streamed bool    `json:"streaming"`
 	Started  float64 `json:"started_at"`
 	Messages int     `json:"message_count"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (a Auxiliary) call() string { return a.Turn }
@@ -481,6 +564,8 @@ type Classify struct {
 	Tokens   int            `json:"approx_tokens"`
 	Window   int            `json:"context_length"`
 	Count    int            `json:"num_messages"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Classify) Point() string { return TransformAPIErrorClassification }
@@ -598,6 +683,8 @@ type SubagentStarted struct {
 	ChildAgent   string  `json:"child_subagent_id"`
 	Role         string  `json:"child_role"`
 	Goal         string  `json:"child_goal"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (SubagentStarted) Point() string { return SubagentStart }
@@ -622,6 +709,8 @@ type SubagentProgressed struct {
 	Subject string `json:"subject"`
 	// Tool calls it started so far
 	Calls int `json:"tool_calls"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (SubagentProgressed) Point() string { return SubagentProgress }
@@ -639,6 +728,8 @@ type SubagentStopped struct {
 	Status   string  `json:"child_status"`
 	Steps    []Step  `json:"tool_call_history"`
 	Duration int64   `json:"duration_ms"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (SubagentStopped) Point() string { return SubagentStop }
@@ -660,6 +751,8 @@ type Approval struct {
 	Session   string `json:"session_id"`
 	Turn      string `json:"turn_id"`
 	Call      string `json:"tool_call_id"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Approval) Point() string { return PreApprovalRequest }
@@ -690,6 +783,8 @@ type HumanInput struct {
 	Prompt string `json:"prompt"`
 	Turn   string `json:"turn_id"`
 	Call   string `json:"tool_call_id"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (HumanInput) Point() string { return HumanInputRequest }
@@ -720,6 +815,8 @@ type RoomActivity struct {
 	Text string `json:"text,omitempty"`
 	// Tool the event is of, by its name, for the events of tools
 	Tool string `json:"tool,omitempty"`
+	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (RoomActivity) Point() string { return RoomMemberActivity }
@@ -844,6 +941,8 @@ type BoardTaskCompleted struct {
 	Assignee string `json:"assignee"`
 	Run      int64  `json:"run_id"`
 	Summary  string `json:"summary"`
+	// Data use limits of what the worker read, which its summary may carry
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (BoardTaskCompleted) Point() string { return KanbanTaskCompleted }
@@ -854,6 +953,8 @@ type BoardTaskBlocked struct {
 	Assignee string `json:"assignee"`
 	Run      int64  `json:"run_id"`
 	Reason   string `json:"reason"`
+	// Data use limits of what the worker read, which its reason may carry
+	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (BoardTaskBlocked) Point() string { return KanbanTaskBlocked }

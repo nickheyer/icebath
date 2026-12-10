@@ -4,10 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -16,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -146,149 +143,17 @@ func sudoRefusal(description string) *tools.Refusal {
 		"needs passwordless sudo, or run the sudo command manually in your own terminal."}
 }
 
-var (
-	runtimeSegments = regexp.MustCompile(`\n|&&|\|\||[;|]`)
-	runtimePrefixes = strs.Set("sudo", "command", "nohup", "exec", "env", "nice", "time")
-	deleters        = strs.Set("rm", "rmdir", "rd", "del", "erase", "remove-item", "ri")
-	findDeletes     = regexp.MustCompile(`(?i)(?:^|\s)-(?:delete|exec\s+rm\b)`)
-	posixDrive      = regexp.MustCompile(`^/(?:(mnt)/)?([a-zA-Z])/([^\n]+)\n?$`)
-)
-
-// One form of a path for comparing with icebath's own program: quotes taken off, ~ and the variables expanded as the environment getenv
-// reads has them, the user's own home for ~ when getenv is nil, links followed
-func runtimePath(raw string, getenv func(string) string) string {
-	path := strings.TrimSpace(raw)
-	if path == "" {
-		return ""
-	}
-	if len(path) >= 2 && path[0] == path[len(path)-1] && (path[0] == '"' || path[0] == '\'') {
-		path = path[1 : len(path)-1]
-	}
-	if getenv == nil {
-		path = fsx.ExpandHome(path)
-	} else {
-		path = os.Expand(fsx.ExpandFrom(path, getenv), getenv)
-	}
-	if runtime.GOOS == "windows" {
-		if m := posixDrive.FindStringSubmatch(path); m != nil {
-			path = m[2] + `:\` + m[3]
-		}
-		path = strings.ReplaceAll(path, "/", `\`)
-	}
-	path = fsx.Resolved(path)
-	if runtime.GOOS == "windows" {
-		path = strings.ToLower(path)
-	}
-	return path
-}
-
-// Program icebath runs from, as runtimePath spells it
-var program = func() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	return runtimePath(exe, nil)
-}()
-
-// Whether either path is the other or lies under it
-func overlap(a, b string) bool {
-	return a != "" && b != "" && (fsx.Within(a, b) || fsx.Within(b, a))
-}
-
-// Variable of the environment the profile's commands run in, read once something asks: the home the terminal gives them and the user's
-// own beside it in ICEBATH_REAL_HOME, otherwise the profile's own variables
-func commandEnv(cfg *config.Config) func(string) string {
-	homes := sync.OnceValue(func() [2]string {
-		env := cfg.Environ()
-		return [2]string{terminal.SubprocessHome(cfg, env), terminal.RealHome(cfg, env)}
-	})
-	return func(name string) string {
-		switch {
-		case name == "HOME" && homes()[0] != "":
-			return homes()[0]
-		case name == "ICEBATH_REAL_HOME" && homes()[1] != "":
-			return homes()[1]
-		}
-		return cfg.Getenv(name)
-	}
-}
-
-// Variables a part of a command sets for the parts after it, such as X=dir or export X=dir. nil for a part that does anything else
-func assignments(words []string) map[string]string {
-	if len(words) > 0 && declarers[words[0]] {
-		words = words[1:]
-	}
-	if len(words) == 0 {
-		return nil
-	}
-	out := map[string]string{}
-	for _, word := range words {
-		if !shell.Assigns(word) {
-			return nil
-		}
-		name, value, _ := strings.Cut(word, "=")
-		out[name] = value
-	}
-	return out
-}
-
-// Builtins that set the variables named after them
-var declarers = strs.Set("export", "readonly", "declare", "typeset", "local")
-
-// What of icebath's own program the command would delete, empty when nothing: its words expanded as the shell of the profile's commands
-// expands them, with the variables the command sets before them
-func deletesRuntime(cfg *config.Config, command string) string {
-	if strings.TrimSpace(command) == "" || program == "" {
-		return ""
-	}
-	env, set := commandEnv(cfg), map[string]string{}
-	getenv := func(name string) string {
-		if value, ok := set[name]; ok {
-			return value
-		}
-		return env(name)
-	}
-	hit := func(word string) bool { return overlap(runtimePath(word, getenv), program) }
-	for _, segment := range runtimeSegments.Split(command, -1) {
-		words, err := shell.SplitPunct(segment, "", false)
-		if err != nil {
-			words = strings.Fields(segment)
-		}
-		if assigned := assignments(words); assigned != nil {
-			for name, value := range assigned {
-				set[name] = os.Expand(fsx.ExpandFrom(value, getenv), getenv)
-			}
-			continue
-		}
-		for len(words) > 0 && (runtimePrefixes[words[0]] || strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") &&
-			!strings.HasPrefix(words[0], "/") && shell.Assigns(words[0])) {
-			words = words[1:]
-		}
-		if len(words) == 0 {
-			continue
-		}
-		name := strings.ToLower(shell.Base(strings.ReplaceAll(words[0], `\`, "/")))
-		if name == "find" && findDeletes.MatchString(segment) || deleters[name] {
-			for _, word := range words[1:] {
-				if !strings.HasPrefix(word, "-") && hit(word) {
-					return "this runtime's own icebath binary"
-				}
-			}
-		}
-	}
-	return ""
-}
-
-// What no mode, yolo or answer lets through, nil when none of it applies. passwordSet says the profile gives sudo its password
-func floor(r *detect.Reader, cfg *config.Config, command string, passwordSet bool) *tools.Refusal {
+// What no mode, yolo or answer lets through, nil when none of it applies. cwd is the folder the command starts in, the process's own when
+// empty. passwordSet says the profile gives sudo its password
+func floor(r *detect.Reader, cfg *config.Config, command, cwd string, passwordSet bool) *tools.Refusal {
 	if description := r.Hardline(command); description != "" {
 		log.Warn().Str("description", description).Str("command", strs.Head(command, logged)).Msg("Hardline block")
 		return hardlineRefusal(cfg, description, command)
 	}
-	if target := deletesRuntime(cfg, command); target != "" {
-		log.Warn().Str("target", target).Str("command", strs.Head(command, logged)).Msg("Runtime self-delete block")
-		return hardlineRefusal(cfg, "recursive/any delete targeting "+target, command)
+	if target := deletesRuntime(cfg, command, cwd); target != "" {
+		log.Warn().Str("target", target).Str("command", strs.Head(command, logged)).Msg("Runtime self-protection block")
+		description, _, _ := runtimeVerdict(target)
+		return hardlineRefusal(cfg, description, command)
 	}
 	if description := r.SudoStdin(command, passwordSet); description != "" {
 		log.Warn().Str("description", description).Str("command", strs.Head(command, logged)).Msg("Sudo stdin guard block")

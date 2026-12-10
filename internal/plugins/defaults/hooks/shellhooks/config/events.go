@@ -45,6 +45,7 @@ var Points = []Point{
 	{hooks.SessionMove, "Session moved", "Runs when a session changes its working folder", GroupSessions},
 	{hooks.SessionDelete, "Sessions deleted", "Runs when sessions are deleted", GroupSessions},
 	{hooks.PostCompaction, "Session summarized", "Runs after session compaction", GroupSessions},
+	{hooks.CompactionMarked, "Compaction recorded", "Receives a record of each attempt to compact a session", GroupSessions},
 	{hooks.PreCommand, "Before command", "Can reject, answer or modify a slash command", GroupAsking},
 	{hooks.PreApprovalRequest, "Before approval", "Runs before the agent asks you to approve something", GroupAsking},
 	{hooks.PostApprovalResponse, "Approval resolved", "Runs when an approval request is accepted, denied or times out", GroupAsking},

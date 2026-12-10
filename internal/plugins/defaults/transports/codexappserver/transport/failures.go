@@ -2,14 +2,17 @@ package transport
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -181,6 +184,24 @@ func settingsRefused(err error) (*acp.Error, bool) {
 	}
 	return refusal, refusal.Code == appserver.CodeInvalidParams || refusal.Code == appserver.CodeInvalidRequest ||
 		strings.Contains(strings.ToLower(refusal.Message), "config")
+}
+
+// Words of Codex a report of the profile keeps, such as why it refused a server, with every secret masked whatever the profile's switch says,
+// as they may quote the settings Codex was handed
+func quoted(cfg *config.Config, text string) string {
+	return redact.Text(cfg.Profile(), text, redact.Mode{Force: true})
+}
+
+// What a short-lived app server of the profile did not do, in words: Codex's refusal quoted as Codex's and masked, as it may quote the
+// settings Codex read, and a wait that ran out said as one. Any other failure is in icebath's own words already
+func errandFailed(cfg *config.Config, doing string, err error) error {
+	if refusal, ok := errors.AsType[*acp.Error](err); ok {
+		return fmt.Errorf("Codex did not %s. It said: %s", doing, strs.Sentence(quoted(cfg, refusal.Error())))
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("Codex did not %s in time. See that it runs, as /codex status says.", doing)
+	}
+	return err
 }
 
 // The program ended under the turn, in its own last words

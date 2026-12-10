@@ -3,7 +3,7 @@
 // widgets, prompt sections, skills, event subscriptions, services, chat apps, helper tasks, video services, job schedulers, request
 // middlewares, language packs, redaction patterns, and through Kind any other kind icebath takes, on the Host it is handed. Through the same Host the extension asks icebath for what the grants of its manifest allow: its settings, variables,
 // files, the web, the agent's tools and sessions of its profile, the profile's helper models, questions to the user and side questions
-// to the agent, the tools of MCP servers, subagents, what it does in chats, and the folders sessions work in
+// to the agent, the tools of MCP servers, subagents and where they run, what it does in chats, and the folders sessions work in
 package extensionsdk
 
 import (
@@ -197,7 +197,7 @@ type Host interface {
 	// StopSubagent by its id. The life of every subagent of a session is heard by a Hook on subagent_start, subagent_progress and
 	// subagent_stop:
 	//
-	//	sub, err := host.SpawnSubagent(ctx, call.SessionID, extensionsdk.Spawn{Goal: "Find every TODO in the repository and group them by file",
+	//	sub, err := host.SpawnSubagent(ctx, call.SessionID, extensionsdk.Spawn{Goal: "Find every deprecated function in the repository and group them by file",
 	//		Toolsets: []string{"files"}})
 	//	if err != nil {
 	//		return "", err
@@ -221,6 +221,49 @@ type Host interface {
 	SteerSubagent(ctx context.Context, sessionID, id, text string) (bool, string, error)
 	// Stops a subagent the extension started, what it did so far kept as its result
 	StopSubagent(ctx context.Context, sessionID, id string) (Spawned, error)
+	// Every method the subagents of the profile may run with, as /delegation lists them, for a manifest whose requests name delegation:
+	// the built-in one first, the rest by name, those that can't run here with why
+	DelegationMethods(ctx context.Context) ([]DelegationMethod, error)
+	// Sets the method the subagents of the profile's new sessions run with, by its name, for a manifest whose requests name delegation. With
+	// now the session named takes it as well from its next message, which builds its delegate_task tool again once. A method that can't run
+	// here is refused with why, before anything changes:
+	//
+	//	methods, err := host.DelegationMethods(ctx)
+	//	if err != nil {
+	//		return "", err
+	//	}
+	//	for _, method := range methods {
+	//		if method.Name == "fleet" && method.Available {
+	//			if err := host.SetDelegationMethod(ctx, "fleet", call.SessionID, true); err != nil {
+	//				return "", err
+	//			}
+	//			return "Subagents of this session run on the fleet from its next message.", nil
+	//		}
+	//	}
+	//	return "The fleet can't run subagents here.", nil
+	SetDelegationMethod(ctx context.Context, name, session string, now bool) error
+	// Runs the agent of a session of the profile in the background, for a manifest whose requests name session_forks: over the session's
+	// last request, which keeps the provider's prompt cache, with the tools named of those the extension registered and those the user
+	// grants it under Background run tools, every approval denied, bounded by rounds, input tokens and a wall clock, its tokens counted to
+	// the session as the extension's. On a local model it waits while the session replies, and the session's next message cancels it. A
+	// tool the fork may not hold, or one the session is not offered, refuses it at once:
+	//
+	//	fork, err := host.ForkSession(ctx, turn.SessionID, extensionsdk.ForkSpec{Prompt: "Is anything here worth keeping as a note?",
+	//		Tools: []string{"save_note"}, MaxIterations: 4})
+	//	if err != nil {
+	//		return err
+	//	}
+	//	done, err := host.AwaitFork(ctx, fork.ID, 5*time.Minute)
+	//	if err == nil && done.Outcome == extensionsdk.ForkOK {
+	//		host.Log(extensionsdk.LevelInfo, "The fork said: "+done.Result)
+	//	}
+	ForkSession(ctx context.Context, sessionID string, spec ForkSpec) (Forked, error)
+	// A fork the extension started, as it stands
+	ForkStatus(ctx context.Context, id string) (Forked, error)
+	// Waits until a fork the extension started ended, at most the timeout, an hour when zero. Still running when the time ran out first
+	AwaitFork(ctx context.Context, id string, timeout time.Duration) (Forked, error)
+	// Cancels a fork the extension started, and gives it as it stands
+	CancelFork(ctx context.Context, id string) (Forked, error)
 	// Acts in a chat of a chat app the profile is connected to, as the bot, for a manifest whose requests name chats and only in the chats
 	// the user allows the extension under Allowed in its settings: post (text, files the grants let it read, a voice message), edit,
 	// delete, react, unreact, typing, pin, unpin, thread, rename, topic, describe, history. Abilities says which of them the app of the
@@ -256,8 +299,7 @@ type Host interface {
 	//	if err != nil {
 	//		return "", err
 	//	}
-	//	return strings.Join(where.Lines, "
-	// "), nil
+	//	return strings.Join(where.Lines, "\n"), nil
 	MoveSession(ctx context.Context, sessionID, folder string) (SessionWhere, error)
 	// Whether another extension of the name is installed and on in the profile
 	On(ctx context.Context, name string) (bool, error)

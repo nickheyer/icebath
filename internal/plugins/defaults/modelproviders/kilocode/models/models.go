@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/models"
@@ -45,14 +44,17 @@ func Register(registry *models.Registry) {
 // Read takes the facts that only the Kilo gateway's listing states from one listed item.
 func Read(item map[string]any, facts *provider.Facts) {
 	extra := map[string]any{}
-	if free, _ := item["isFree"].(bool); free {
+	pricing, priced := item["pricing"].(map[string]any)
+	switch free, _ := item["isFree"].(bool); {
+	case free:
+		// The free flag holds over the rates, which a free router lists for the models it routes to
 		facts.Price = &provider.Price{Input: "0", Output: "0", Version: models.FromProvider}
-	}
-	pricing, _ := item["pricing"].(map[string]any)
-	for _, key := range []string{"prompt", "completion"} {
-		// A negative price marks a price that depends on the routed model.
-		if n, ok := amount(pricing[key]); ok && n < 0 {
-			facts.Price = nil
+	case priced:
+		// A negative rate marks a price that depends on the routed model, so a rate that is missing or no price leaves the price unknown
+		for _, key := range []string{"prompt", "completion"} {
+			if _, ok := models.Rate(pricing[key]); !ok {
+				facts.Price = nil
+			}
 		}
 	}
 	for key, field := range map[string]string{ExtraImagePrice: "image", ExtraSearchPrice: "web_search"} {
@@ -164,7 +166,7 @@ func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []mod
 // perMillion returns a listed price for a token as decimal text for a million tokens. ok is false when the price is not a positive
 // number.
 func perMillion(v any) (string, bool) {
-	listed, ok := new(big.Rat).SetString(strings.TrimSpace(models.Scalar(v)))
+	listed, ok := models.Rate(v)
 	if !ok || listed.Sign() <= 0 {
 		return "", false
 	}
@@ -172,16 +174,14 @@ func perMillion(v any) (string, bool) {
 	return strings.TrimSuffix(strings.TrimRight(text, "0"), "."), true
 }
 
-// amount returns a listed price, given as a number or as its text.
+// amount returns a listed price, given as a number or as its text. ok is false for a value that is no price.
 func amount(v any) (float64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return t, true
-	case string:
-		n, err := strconv.ParseFloat(strings.TrimSpace(t), 64)
-		return n, err == nil
+	listed, ok := models.Rate(v)
+	if !ok {
+		return 0, false
 	}
-	return 0, false
+	n, _ := listed.Float64()
+	return n, true
 }
 
 func text(v any) string {

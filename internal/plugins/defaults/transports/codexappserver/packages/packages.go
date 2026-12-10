@@ -7,6 +7,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -20,6 +22,10 @@ const (
 	Releases   = "https://github.com/" + repository + "/releases"
 	tagged     = "rust-v"
 )
+
+// What a release of Codex is named, after the start of its tag: a version, which the address of its archives and the folder it is kept in
+// are made of, so a tag of any other shape is none
+var release = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$`)
 
 // Archive each target installs, after codex- in its name: the static Linux builds serve glibc and musl alike
 var archives = map[string]string{
@@ -51,12 +57,19 @@ func codex(pin packages.Pin) packages.Package {
 			if !ok {
 				return nil, fmt.Errorf("Codex does not publish a build for %s.", target)
 			}
+			if !release.MatchString(version) {
+				return nil, fmt.Errorf("%q is no release of Codex.", version)
+			}
 			return []string{fmt.Sprintf("%s/download/%s%s/codex-%s", Releases, tagged, version, archive)}, nil
 		},
 		Latest: func(cfg *config.Config, _, _ string) ([]string, error) {
-			return packages.GitHubTags(cfg, repository, tagged)
+			tags, err := packages.GitHubTags(cfg, repository, tagged)
+			return slices.DeleteFunc(tags, func(tag string) bool { return !release.MatchString(tag) }), err
 		},
 		Digest: func(cfg *config.Config, version, url string) (string, error) {
+			if !release.MatchString(version) {
+				return "", fmt.Errorf("%q is no release of Codex.", version)
+			}
 			digests, err := packages.GitHubDigests(cfg, repository, tagged+version)
 			if err != nil {
 				return "", err

@@ -48,6 +48,8 @@ func (specs) Specs() []provider.Spec {
 		RequestHeaders:            requestHeaders,
 		AccountUsage:              accountUsage,
 		Assist:                    &provider.Assist{Shape: shape, Thinking: signs, Tools: tools, Plain: true},
+		Codes: map[string]provider.Reason{"unavailable": provider.ReasonOverloaded, "deadline_exceeded": provider.ReasonTimeout,
+			"internal": provider.ReasonServerError},
 		Settings: []config.Setting{
 			{Key: antigravityconfig.SignInFlow, Title: "Sign-in method", About: "How you sign in to your Google account.",
 				Help:    "Automatic uses a browser on this computer when one can open here, and pasting the address the browser ends on otherwise.",
@@ -88,9 +90,7 @@ var Rewrites = []string{
 	"You are Hermes Agent, built by Nous Research." + antigravityconfig.RewriteArrow + "You are an AI agent.",
 	"You are Hermes Agent, an intelligent AI assistant created by Nous Research." + antigravityconfig.RewriteArrow + "You are an AI agent.",
 	"# Icebath runtime environment" + antigravityconfig.RewriteArrow + "# Runtime environment",
-	"# Hermes runtime environment" + antigravityconfig.RewriteArrow + "# Runtime environment",
 	"<!-- End Icebath runtime environment -->" + antigravityconfig.RewriteArrow,
-	"<!-- End Hermes runtime environment -->" + antigravityconfig.RewriteArrow,
 	"https://hermes-agent.nousresearch.com" + antigravityconfig.RewriteArrow,
 }
 

@@ -56,7 +56,7 @@ func (l anthropicListing) List(ctx context.Context, env *models.Env) ([]provider
 	}
 	var registered []provider.Facts
 	if env.Host != nil {
-		registered = env.Host.Registered(env.Config, env.Route, true)
+		registered = env.Host.Registered(env.Config, env.Route, !models.IsOffline(ctx))
 	}
 	var makers map[string]provider.Spec
 	madeBy := func(ids ...string) (provider.Spec, bool) {

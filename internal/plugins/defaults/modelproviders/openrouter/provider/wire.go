@@ -38,6 +38,9 @@ var sorts = []string{"throughput", "latency", "price"}
 // toolStreaming is the Anthropic beta that streams tool arguments while they are written. OpenRouter passes it to Anthropic's API.
 const toolStreaming = "fine-grained-tool-streaming-2025-05-14"
 
+// Header that turns OpenRouter's response cache on or off for a request
+const cacheHeader = "X-OpenRouter-Cache"
+
 // setting returns the provider's setting value, or its default for a provider of another kind at OpenRouter's address, which has none of
 // these settings.
 func setting(call *provider.Call, key string) any {
@@ -127,23 +130,23 @@ func defaultReasoning(call *provider.Call) provider.Ask {
 	return provider.Ask{}
 }
 
-// shape returns the reasoning object the ask wants, moved onto the efforts the listing states for the model, and the conversation id that
-// upstreams keeping a conversation's cache by it read.
+// shape returns the reasoning object the ask wants, moved onto the efforts the listing states for the model.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	extra := provider.NestedReasoning(call.Facts, call.Ask)
-	if call.Affinity == "" {
-		return extra, nil
-	}
-	return extra, map[string]any{"extra_headers": map[string]string{"x-grok-conv-id": call.Affinity}}
+	return provider.NestedReasoning(call.Facts, call.Ask), nil
 }
 
 // headers returns OpenRouter's attribution and categories, its response cache when the settings turn it on, and the tool streaming beta that
-// OpenRouter passes to Anthropic's API.
+// OpenRouter passes to Anthropic's API. A request that asks for a fresh answer, as a retry of an empty reply does, skips the response cache
+// whatever the settings say, so the cache cannot hand back the empty reply again, and so does one whose data use limits ask that nothing of
+// it is kept.
 func headers(call *provider.Call) map[string]string {
 	h := provider.Attribution()
 	h["X-OpenRouter-Categories"] = "productivity,cli-agent"
-	if cast.ToBool(setting(call, openrouterconfig.ResponseCache)) {
-		h["X-OpenRouter-Cache"] = "true"
+	switch {
+	case call.Fresh || keepsNothing(call.DataUse):
+		h[cacheHeader] = "false"
+	case cast.ToBool(setting(call, openrouterconfig.ResponseCache)):
+		h[cacheHeader] = "true"
 		if ttl := cast.ToInt(setting(call, openrouterconfig.ResponseCacheTTL)); ttl >= 1 && ttl <= 86400 {
 			h["X-OpenRouter-Cache-TTL"] = strconv.Itoa(ttl)
 		}

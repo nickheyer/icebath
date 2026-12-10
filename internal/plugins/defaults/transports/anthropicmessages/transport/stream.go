@@ -142,6 +142,8 @@ func (a *accumulator) finalize(strict bool) (map[string]any, error) {
 						failure = &inputError{name: transport.Text(block["name"]), detail: err.Error()}
 					}
 					decoded = map[string]any{}
+				} else {
+					transport.Exact([]byte(raw), &decoded)
 				}
 			}
 			block["input"] = decoded
@@ -205,6 +207,7 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	if json.Unmarshal([]byte(f.Data), &payload) != nil {
 		return false, false, transport.FrameError(f.Data, s.header)
 	}
+	transport.ExactFields(payload, []byte(f.Data), "input")
 	event := f.Event
 	if event == "" {
 		event, _ = payload["type"].(string)

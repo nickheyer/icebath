@@ -111,6 +111,7 @@ func (r registrant) Tools() []tools.Def {
 		Housekeeping: true,
 		// Each result draws a card of the whole task list, so it is never cut
 		Preview: tools.Preview{Whole: true},
+		Summary: func(map[string]any, string, int, int) string { return "[todo] updated task list" },
 	}}
 }
 

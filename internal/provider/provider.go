@@ -99,8 +99,11 @@ type Spec struct {
 	ModelsDevID string
 	// Encoding is a tiktoken encoding name that the kind declares for all its models, such as the encoding that every served model uses
 	// to count tokens. It is empty when the kind does not declare an encoding.
-	Encoding           string
-	Hostnames          []string
+	Encoding  string
+	Hostnames []string
+	// Claims reports whether an address that neither Hostnames nor the kind's own address names is the kind's own all the same, such
+	// as its API's host in any region. Nil for a kind with no such addresses
+	Claims             func(address string) bool
 	AmbientCredentials bool
 
 	// Settings lists the settings that every provider with this kind keeps besides its title, base URL, default model and models. Each
@@ -128,6 +131,9 @@ type Spec struct {
 	// SignIn is set when the kind's accounts sign in instead of storing an API key, unless the user gives a key. An account without a
 	// credential shows Not signed in instead of Not connected.
 	SignIn bool
+	// SignInKey reports whether a key given for the kind's address is a sign-in's token and not an API key, for a route of another kind at
+	// that address. Nil for a kind whose keys are all API keys
+	SignInKey func(key string) bool
 
 	SupportsPromptCacheKey     bool
 	NativeReasoningDetailsType string
@@ -154,6 +160,36 @@ type Spec struct {
 	ResponsesDistrustCompletedStatus bool
 	ResponsesNoNativeCompaction      bool
 	ResponsesReasoningFromProfile    bool
+	// ResponsesNewestReasoning reports whether the kind's Responses API takes the encrypted reasoning of one earlier reply only, so only
+	// the newest assistant turn that has some replays it. Compaction checkpoints replay on every turn
+	ResponsesNewestReasoning bool
+	// ResponsesToolReasoningOff reports whether the kind's Responses API refuses encrypted reasoning while the input ends on the results
+	// of the last reply's tool calls, so such a request neither replays nor asks for it
+	ResponsesToolReasoningOff bool
+	// ResponsesAllTurns reports whether the kind's Responses API takes reasoning.context all_turns, which has the model read the replayed
+	// reasoning of earlier user turns
+	ResponsesAllTurns bool
+	// ResponsesCounts reports whether the kind's Responses API counts the input tokens of a request at responses/input_tokens
+	ResponsesCounts bool
+
+	// MessagesPlatform names the cloud that serves the kind's Anthropic Messages requests in its own form: bedrock for Bedrock's
+	// InvokeModel, vertex for Vertex AI's rawPredict. Empty for the Messages API itself
+	MessagesPlatform string
+	// MessagesLongContextBeta reports whether the kind's Messages API gates the 1M window behind its beta, which every request then asks
+	// for until a refusal drops it
+	MessagesLongContextBeta bool
+	// MessagesBasicBetas reports whether the kind's Messages API refuses the fine-grained tool streaming and 1M window betas
+	MessagesBasicBetas bool
+	// MessagesAPIVersion is the api-version query the kind's Messages API takes on every request, sent unless the address names one
+	MessagesAPIVersion string
+	// MessagesCounts reports whether the kind's Messages API counts the input tokens of a request at messages/count_tokens
+	MessagesCounts bool
+	// GeminiService names the Google service whose Gemini API the kind speaks: studio for Google AI Studio, vertex for Vertex AI. Each
+	// takes only its own API keys that start with AQ., and Vertex AI counts a request's contents as they stand. Empty for any other
+	GeminiService string
+	// AddressMode returns the API that an address of the kind serves in place of chat completions, such as a native API that the address
+	// serves alone, and empty where chat completions stand
+	AddressMode func(address string) APIMode
 
 	// ListsContext reports whether the kind's models listing states each model's context window, which icebath reads before any other
 	// source knows the window
@@ -210,6 +246,10 @@ type Spec struct {
 	Shape func(call *Call) (extra, top map[string]any)
 	// ExtraBody returns fields to add to every request body with this kind, such as its session or routing options
 	ExtraBody func(call *Call) map[string]any
+	// Pinned returns the fields every body of a request with this kind keeps whatever changes it on the way to the provider, such as the
+	// routing its data use limits ask: a map value is laid key by key over the object the body holds there, and extra_headers holds headers
+	// the request keeps the same way. nil for none
+	Pinned func(call *Call) map[string]any
 	// OutputCap returns the output cap to send with a request, given the cap the request asks for or 0. A returned 0 sends the request
 	// without a cap. Without the hook, a request that does not ask for a cap takes the kind's DefaultMaxTokens
 	OutputCap func(call *Call, requested int) int
@@ -233,6 +273,8 @@ type Spec struct {
 	// Classify is the kind's own reading of a refusal, which the wire asks before the request's own Classify. It may set the failure's
 	// reason, kind and decisions, such as a relay's throttle of one upstream model that must not bench the key for the others
 	Classify func(failure *APIError)
+	// Codes maps the bare error codes of the kind's own API to the reason each means, read when a body names one and no status decides
+	Codes map[string]Reason
 	// Backoff plans retry n, counted from 1, for a request that the kind refused with the failure, given the known route model facts and
 	// the caller's own wait. It returns the wait, the total retries allowed, the reason for waiting and the schedule name, such as a
 	// longer schedule for an overload that the kind reports. Every caller reads it through Spec.Retry, and ok false keeps the caller's
@@ -255,6 +297,39 @@ type Spec struct {
 	// ModelLimits reports whether the account limits apply to each model separately, so a model that reached its limit is set apart on
 	// the account until the limit resets while the account keeps serving its other models. Google's Code Assist quotas work this way
 	ModelLimits bool
+	// ServedHeaders lists the response headers that name the model or deployment that served a request, read before the shared list
+	ServedHeaders []string
+	// CipherChars is how many characters of the kind's encrypted reasoning make one reasoning token, for a replayed item with no count.
+	// Zero takes the default ratio
+	CipherChars float64
+	// ImageTypes lists the image types the kind's API takes, such as image/png. Empty takes the types every API takes
+	ImageTypes []string
+	// CapField is the body field the kind's chat completions API reads the output cap from, such as max_completion_tokens. Empty sends
+	// max_tokens
+	CapField string
+	// ProgressStream reports whether the kind's server streams its progress through a long prompt when the request asks for it
+	ProgressStream bool
+	// TemplateCount reports whether the kind's server renders a request with the model's chat template at /apply-template and tokenizes
+	// that prompt at /tokenize, which a count of the request's tokens reads
+	TemplateCount bool
+	// CacheCeiling is the longest prompt cache lifetime the kind's API keeps, such as 5m. Empty sets no ceiling
+	CacheCeiling string
+	// AutoTier is the longest lifetime an automatic prompt cache lifetime takes on the kind, such as 5m. A lifetime the user sets is kept
+	AutoTier string
+	// CatalogMarkers reports whether the kind's models listing prices cache writes, which tells whether a model takes cache markers
+	CatalogMarkers bool
+	// ToolCache reports whether the kind's own API takes cache markers on the tool list and on completed exchanges
+	ToolCache bool
+	// CacheSlot is the header that pins a conversation's prompt cache to one server slot. Empty for a kind with no slots
+	CacheSlot string
+	// ResponseCacheOff has the headers that keep a request out of the kind's response cache, sent with a replay that keeps a prompt
+	// cache warm
+	ResponseCacheOff map[string]string
+	// CacheRetention is the prompt cache retention the kind's Responses API is asked for, such as 24h. Empty asks for none
+	CacheRetention string
+	// Evicts returns how long after its last request the kind's managed server unloads the route's model and its prompt cache. Zero, or
+	// a nil Evicts, means no unload on a timer
+	Evicts func(cfg *config.Config, route Route) time.Duration
 	// Assist describes how the kind speaks Google's Code Assist API. It is nil when the kind does not speak that API
 	Assist *Assist
 }
@@ -279,6 +354,18 @@ type Assist struct {
 	Plain bool
 }
 
+// Clouds that serve a kind's Anthropic Messages requests in their own form, as MessagesPlatform names them
+const (
+	PlatformBedrock = "bedrock"
+	PlatformVertex  = "vertex"
+)
+
+// Google services whose Gemini APIs a kind speaks, as GeminiService names them
+const (
+	GeminiStudio = "studio"
+	GeminiVertex = "vertex"
+)
+
 // Schemas describes how a Code Assist API model takes tool schemas
 type Schemas struct {
 	// Strict reports whether only the schema core is sent, with its constraints written into its description, which the Antigravity
@@ -297,6 +384,8 @@ type Price struct {
 	Output     string
 	CacheRead  string
 	CacheWrite string
+	// CacheWriteLong is the price of cache writes kept an hour or longer, empty when the source states none
+	CacheWriteLong string
 	// Request is the price paid once for each request
 	Request string
 	// Threshold is the prompt token count above which every request token takes the Above prices. The Above prices never apply when
@@ -380,15 +469,32 @@ func (s Spec) Label() string {
 	return s.Name
 }
 
+// ModeAt returns the API that an address serves in place of chat completions, as the kinds given say in their order, and empty when none
+// of them says one
+func ModeAt(address string, kinds ...Spec) APIMode {
+	for _, kind := range kinds {
+		if kind.AddressMode == nil {
+			continue
+		}
+		if mode := kind.AddressMode(address); mode != "" {
+			return mode
+		}
+	}
+	return ""
+}
+
 // Owns reports whether the address is the kind's own, where a credential from outside the provider's accounts, such as the kind's key
 // variable or another program's sign-in, may go: the host of the kind's own address or a host below it, a host in a domain the kind names
-// in Hostnames or MetadataHostnames, or any address for a kind whose address is the user's to give
+// in Hostnames or MetadataHostnames, an address Claims says is the kind's, or any address for a kind whose address is the user's to give
 func (s Spec) Owns(address string) bool {
 	if s.Own() {
 		return true
 	}
 	if httpx.BaseHost(address) == "" {
 		return false
+	}
+	if s.Claims != nil && s.Claims(address) {
+		return true
 	}
 	domains := append([]string{httpx.BaseHost(s.BaseURL)}, s.Hostnames...)
 	domains = append(domains, s.MetadataHostnames...)
@@ -590,19 +696,18 @@ type Request struct {
 	// Session describes the request's session for a provider that runs its own turn, such as an agent program that runs commands and
 	// changes files itself. It is nil when the request belongs to no session turn
 	Session *Session
-}
-
-// Reasons maps each reason that a plugin may give a failed request to the failure kind for that reason
-var Reasons = map[string]ErrorKind{
-	"auth": ErrAuth, "auth_permanent": ErrAuth, "billing": ErrQuota, "rate_limit": ErrRateLimit, "upstream_rate_limit": ErrRateLimit,
-	"upstream_blocked": ErrServer, "overloaded": ErrServer, "server_error": ErrServer, "timeout": ErrNetwork, "ssl_cert_verification": ErrNetwork,
-	"context_overflow": ErrContextOverflow, "payload_too_large": ErrContextOverflow, "image_too_large": ErrContextOverflow,
-	"long_context_tier": ErrContextOverflow, "image_corrupt": ErrInvalidRequest, "model_not_found": ErrModelNotFound,
-	"model_entitlement": ErrModelNotFound, "provider_policy_blocked": ErrContentFilter, "data_policy_denied": ErrContentFilter,
-	"content_policy_blocked": ErrContentFilter, "incomplete_response": ErrEmptyResponse, "format_error": ErrInvalidRequest,
-	"role_alternation": ErrInvalidRequest, "invalid_encrypted_content": ErrInvalidRequest, "multimodal_tool_content_unsupported": ErrInvalidRequest,
-	"reasoning_mandatory": ErrInvalidRequest, "thinking_signature": ErrInvalidRequest, "oauth_long_context_beta_forbidden": ErrInvalidRequest,
-	"llama_cpp_grammar_pattern": ErrInvalidRequest, "cancelled": ErrUnknown, "unknown": ErrUnknown,
+	// Fresh asks for an answer from no response cache, as a retry of an empty reply does
+	Fresh bool
+	// Sending receives each attempt of the request as it goes out, with its final body. It may be nil
+	Sending func(Sent)
+	// SessionSystem is the part of the system prompt before the session's own overlay, where a prompt cache splits the prompt. It is
+	// empty when the prompt has no such part
+	SessionSystem string
+	// CacheTier is the prompt cache lifetime that the cache lifecycle picked for an automatic lifetime, such as 5m or 1h. Empty keeps
+	// the transport's own rule
+	CacheTier string
+	// DataUse lists the data use limits that the request's content asks of the provider, such as no_training and zero_retention
+	DataUse []string
 }
 
 // Format is a JSON schema that a reply must follow
@@ -628,6 +733,24 @@ type Response struct {
 	// Refused is the faster requested tier that the provider refused for the model on this account, such as Anthropic's fast mode with
 	// no capacity. The request was then served at the usual tier. It is empty when no tier was refused
 	Refused string
+	// ID is the provider's id of the response, empty when the answer names none
+	ID string
+	// Upstream is who served the request behind a router, as the answer names it, empty when it names none
+	Upstream string
+	// Sent is the attempt that the response answers. It is nil for a wire that does not record what it sends
+	Sent *Sent
+	// Sealed reports reasoning that came as signed thinking or a native assistant carrier: a summary another model wrote, never the
+	// answer
+	Sealed bool
+	// Declined is the provider's own words for a refusal that came with a success status, empty when none came
+	Declined string
+	// Exhausted reports a reply that the provider ended incomplete because it ran out of output tokens
+	Exhausted bool
+	// Dropped lists the digests of replayed reasoning items that the provider refused, which the session drops from its stored rows
+	Dropped []string
+	// Compacted reports that the provider compacted the conversation it keeps on its own while it answered: a compaction the agent only
+	// saw, which it records as the provider's
+	Compacted bool
 }
 
 // Cut describes a reply cut short with the finish reason "length": the stream broke or closed after part of the reply came, or the
@@ -656,6 +779,33 @@ type Usage struct {
 	// Tier is the tier or speed that served the request when it was not the standard tier, such as fast or ultrafast, which bills at its
 	// own prices
 	Tier string
+	// Writes splits the cache writes of this one response by the lifetime they were written for, when the reply names the split
+	Writes Writes
+}
+
+// WriteTiers names the prompt cache lifetimes that a reply may split its cache writes over, in the order Writes counts them
+var WriteTiers = [4]string{"5m", "30m", "1h", "12h"}
+
+// Writes counts the cache write tokens of one response at each lifetime of WriteTiers
+type Writes [4]int64
+
+// Of returns the tokens written for the lifetime, zero for a lifetime that WriteTiers does not name
+func (w Writes) Of(tier string) int64 {
+	if i := slices.Index(WriteTiers[:], tier); i >= 0 {
+		return w[i]
+	}
+	return 0
+}
+
+// WithWriteTier returns the usage with its cache writes counted at the lifetime they were asked for, so that they are priced at that
+// lifetime: only when the lifetime is an hour or longer, the reply named no split and the response wrote to the cache
+func (u Usage) WithWriteTier(tier string) Usage {
+	i := slices.Index(WriteTiers[:], tier)
+	if u.Writes != (Writes{}) || u.CacheWrite <= 0 || i < slices.Index(WriteTiers[:], "1h") {
+		return u
+	}
+	u.Writes[i] = u.CacheWrite
+	return u
 }
 
 // Prompt returns every prompt token, cached or not
@@ -663,10 +813,43 @@ func (u Usage) Prompt() int64 {
 	return u.Input + u.CacheRead + u.CacheWrite
 }
 
-// Add returns the combined usage for two requests, with the tier from the first request that has a tier
+// Add returns the combined usage for two requests, with the tier from the first request that has a tier and no write split, which
+// belongs to one response
 func (u Usage) Add(other Usage) Usage {
 	return Usage{Input: u.Input + other.Input, CacheRead: u.CacheRead + other.CacheRead, CacheWrite: u.CacheWrite + other.CacheWrite,
 		Output: u.Output + other.Output, Reasoning: u.Reasoning + other.Reasoning, Tier: cmp.Or(u.Tier, other.Tier)}
+}
+
+// Sent is one attempt of a request as it went out
+type Sent struct {
+	Route Route
+	Mode  APIMode
+	URL   string
+	// Header has the headers the attempt carried, and Body its final body, after every exchanger and middleware changed it
+	Header http.Header
+	Body   []byte
+	At     time.Time
+	// Attempt is what the body asks of the provider's prompt cache and reasoning
+	Attempt Attempt
+	// Trace has what each request middleware did to the attempt
+	Trace []map[string]any
+	// DataUse has the data use limits the attempt's content asked of the provider, which a replay of the attempt keeps
+	DataUse []string
+}
+
+// Attempt is what a sent body asks of the provider's prompt cache and reasoning: the shortest lifetime of its cache markers, the cache
+// lifetime and retention it asks for, whether it carries any cache marker, reasoning as a token budget and a reasoning effort
+type Attempt struct {
+	Marker, Tier, Retention string
+	Marked, Budget, Effort  bool
+}
+
+// Replayer is a client that sends a recorded attempt again with its output held to a cap, the way a keep-alive of a prompt cache does
+type Replayer interface {
+	// Bounds reports whether the attempt can go again with its output held to the cap
+	Bounds(sent *Sent, cap int) bool
+	// Replay sends the attempt again, not streamed, with its output held to the cap
+	Replay(ctx context.Context, sent *Sent, cap int) (*Response, error)
 }
 
 type EventKind string
@@ -763,10 +946,12 @@ type APIError struct {
 	Body map[string]any
 	Type string
 	Code string
-	// Reason is the reason that a plugin gave the failure, empty when no plugin classified it. Retry, Compress, Rotate and Fallback are
-	// the plugin's decisions: whether the request is tried again, the context compressed, the account rotated past and the session moved
-	// to its fallback, each nil to leave the decision to the kind. Context has the failure details that the plugin adds
-	Reason                            string
+	// Reason is why the request failed, as the classifier read it and a plugin or hook read it over the classifier. It is empty for a
+	// failure that no classifier read. Hints is the classifier's verdict for the reason. Retry, Compress, Rotate and Fallback are a
+	// plugin's or a hook's decisions over the verdict: whether the request is tried again, the context compressed, the account rotated
+	// past and the session moved to its fallback, each nil to keep the verdict. Context has the failure details that a hook adds
+	Reason                            Reason
+	Hints                             Hints
 	Retry, Compress, Rotate, Fallback *bool
 	Context                           map[string]any
 	// Own reports whether the message is icebath's own failure explanation and next step, such as giving up on a silent request,
@@ -775,6 +960,43 @@ type APIError struct {
 	// WindowOpen reports that the provider said the account's own windows stand open, so the refusal is a passing throttle and never a
 	// spent account
 	WindowOpen bool
+	// Unverified reports a billing refusal read from a body that the provider also sends for a content filter
+	Unverified bool
+	// Spent reports a message that names a spent quota or account limit rather than a passing rate limit
+	Spent bool
+	// Upstream is the provider that an aggregator names as the one that refused, empty when it names none
+	Upstream string
+	// Transport is timeout or connection for a failure of the network on the way to the provider, empty for any other
+	Transport string
+	// Structured reports a failure with no HTTP status that still came with an error body of its own
+	Structured bool
+	// QuotaWindow reports a refusal whose words name a spent quota window, such as a daily or weekly limit
+	QuotaWindow bool
+	// RouteRejects reports a refusal whose words say the route does not serve the model
+	RouteRejects bool
+	// Disconnected reports a failure with no HTTP status where the provider's server dropped the connection, and Unexplained a 400 that
+	// no rule of the classifier read: the two refusals a gateway may give a request too large for it
+	Disconnected, Unexplained bool
+	// Window is the plan window that a rejected answer's unified rate limit headers name as refusing, such as five_hour
+	Window string
+}
+
+// Hints is the classifier's verdict on what cures a failure: the same request again, a compressed context, another credential of the
+// provider, another model
+type Hints struct{ Retry, Compress, Rotate, Fallback bool }
+
+// The verdict of a failure that no classifier gave a reason, read from its kind
+var kindHints = map[ErrorKind]Hints{
+	ErrAuth:            {Rotate: true, Fallback: true},
+	ErrQuota:           {Rotate: true, Fallback: true},
+	ErrRateLimit:       {Retry: true, Rotate: true, Fallback: true},
+	ErrServer:          {Retry: true},
+	ErrNetwork:         {Retry: true},
+	ErrEmptyResponse:   {Retry: true},
+	ErrContextOverflow: {Retry: true, Compress: true},
+	ErrModelNotFound:   {Fallback: true},
+	ErrContentFilter:   {Fallback: true},
+	ErrInvalidRequest:  {Fallback: true},
 }
 
 func (e *APIError) Error() string {
@@ -786,28 +1008,9 @@ func (e *APIError) Error() string {
 	if e.StatusCode > 0 {
 		status = fmt.Sprintf(", with HTTP status %d", e.StatusCode)
 	}
-	var lead string
-	switch e.Kind {
-	case ErrAuth:
-		lead = who + " did not accept the account" + status + ". Type /providers to sign in again or change its API key."
-	case ErrRateLimit:
-		lead = who + " is limiting requests for " + model + status + ". Wait a moment, then send your message again."
-	case ErrQuota:
-		lead = who + " says the account is out of credit or usage for " + model + status + "."
-	case ErrContextOverflow:
-		lead = "The session is too long for " + model + " on " + who + status + ". Type /compress to summarize it, or /new to start a new one."
-	case ErrModelNotFound:
-		lead = who + " does not have the model " + model + status + ". Type /model to pick another."
-	case ErrServer:
-		lead = who + " had an internal error" + status + ". Send your message again shortly."
-	case ErrNetwork:
-		lead = "icebath could not get an answer from " + who + status + ". Check your connection, then send your message again."
-	case ErrContentFilter:
-		lead = who + "'s safety filter refused the request" + status + ". Rephrase your message, or type /model to pick another model."
-	case ErrEmptyResponse:
-		lead = who + " sent back an empty reply" + status + ". Send your message again."
-	default:
-		lead = who + " refused the request for " + model + status + "."
+	lead := e.reasonLead(who, model, status)
+	if lead == "" {
+		lead = e.kindLead(who, model, status)
 	}
 	detail := strings.TrimSpace(e.Message)
 	if e.StatusCode > 0 {
@@ -824,19 +1027,106 @@ func (e *APIError) Error() string {
 	return lead + "\n" + who + " said: " + first
 }
 
+// The first line of the error for a reason whose kind's line would say something untrue of it, empty for any other reason
+func (e *APIError) reasonLead(who, model, status string) string {
+	switch e.Reason {
+	case ReasonOverloaded:
+		return who + " is overloaded" + status + ". Send your message again shortly."
+	case ReasonUpstreamRateLimit:
+		return cmp.Or(e.Upstream, "The provider behind "+who) + " is limiting requests for " + model + status +
+			". Wait a moment, or type /model to pick another model."
+	case ReasonUpstreamBlocked:
+		return "A firewall or proxy in front of " + who + " blocked the request" + status +
+			". Try again later, or type /model to pick another provider."
+	case ReasonRegionBlocked:
+		return who + " does not serve " + model + " in your country or region" + status + ". Type /model to pick another provider."
+	case ReasonCertificate:
+		return "icebath could not verify the security certificate of " + who + status +
+			". Check the provider's address and this computer's certificates."
+	case ReasonEntitlement:
+		return who + " does not let this account use " + model + status + ". Type /model to pick another."
+	case ReasonPolicyBlocked:
+		return who + " blocked the request under its policy for the account" + status +
+			". Check the account's settings with the provider, or type /model to pick another model."
+	case ReasonDataPolicy:
+		return who + " has no way to serve " + model + " within the data use limits of this session's content" + status +
+			". Type /model to pick another model or provider."
+	}
+	return ""
+}
+
+// The first line of the error for its kind
+func (e *APIError) kindLead(who, model, status string) string {
+	switch e.Kind {
+	case ErrAuth:
+		return who + " did not accept the account" + status + ". Type /providers to sign in again or change its API key."
+	case ErrRateLimit:
+		return who + " is limiting requests for " + model + status + ". Wait a moment, then send your message again."
+	case ErrQuota:
+		return who + " says the account is out of credit or usage for " + model + status + "."
+	case ErrContextOverflow:
+		return "The session is too long for " + model + " on " + who + status + ". Type /compress to summarize it, or /new to start a new one."
+	case ErrModelNotFound:
+		return who + " does not have the model " + model + status + ". Type /model to pick another."
+	case ErrServer:
+		return who + " had an internal error" + status + ". Send your message again shortly."
+	case ErrNetwork:
+		return "icebath could not get an answer from " + who + status + ". Check your connection, then send your message again."
+	case ErrContentFilter:
+		return who + "'s safety filter refused the request" + status + ". Rephrase your message, or type /model to pick another model."
+	case ErrEmptyResponse:
+		return who + " sent back an empty reply" + status + ". Send your message again."
+	}
+	return who + " refused the request for " + model + status + "."
+}
+
 func (e *APIError) Unwrap() error {
 	return e.Err
 }
 
+// The verdict that the failure's own decisions are laid over: the classifier's for a failure with a reason, otherwise the one its kind
+// implies
+func (e *APIError) verdict() Hints {
+	if e.Reason != "" {
+		return e.Hints
+	}
+	return kindHints[e.Kind]
+}
+
+// Retryable reports whether the same request may go again: a plugin's or a hook's decision, otherwise the verdict, where a failure that a
+// compressed context cures is never sent again unchanged
 func (e *APIError) Retryable() bool {
 	if e.Retry != nil {
 		return *e.Retry
 	}
-	switch e.Kind {
-	case ErrRateLimit, ErrServer, ErrNetwork, ErrEmptyResponse:
-		return true
+	hints := e.verdict()
+	return hints.Retry && !hints.Compress
+}
+
+// Compressible reports whether a compressed context cures the failure: a plugin's or a hook's decision, otherwise the verdict
+func (e *APIError) Compressible() bool {
+	if e.Compress != nil {
+		return *e.Compress
 	}
-	return false
+	return e.verdict().Compress
+}
+
+// Rotates reports whether another credential of the provider may serve the request: a plugin's or a hook's decision, otherwise the
+// verdict
+func (e *APIError) Rotates() bool {
+	if e.Rotate != nil {
+		return *e.Rotate
+	}
+	return e.verdict().Rotate
+}
+
+// FallsBack reports whether the session moves to its fallback model for the failure: a plugin's or a hook's decision, otherwise the
+// verdict
+func (e *APIError) FallsBack() bool {
+	if e.Fallback != nil {
+		return *e.Fallback
+	}
+	return e.verdict().Fallback
 }
 
 func KindOf(status int) ErrorKind {

@@ -106,6 +106,7 @@ func settledDrained(t *testing.T, st *store, at float64) {
 // flags and the usage stay and the copies of the transcript go, the live session stays, and the same input sent again still answers from
 // its settled row
 func TestSettledResultsReplayInsideTheHorizonAndKeepTheReplyAfter(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	horizon := authority.RetryHorizon.Seconds()
@@ -161,6 +162,7 @@ func TestSettledResultsReplayInsideTheHorizonAndKeepTheReplyAfter(t *testing.T) 
 // settlement time from an earlier settlement, and once it settles again its result ages from that settlement, the horizon itself
 // included
 func TestSettledResultsWaitForTheSettlementOfTheirInput(t *testing.T) {
+	t.Parallel()
 	horizon := authority.RetryHorizon.Seconds()
 	for _, c := range []struct{ status, outcome string }{{"started", ""}, {"queued", ""}, {"unknown", ""}, {"terminal", authority.Steering}} {
 		t.Run(strings.TrimSpace(c.status+" "+c.outcome), func(t *testing.T) {
@@ -193,6 +195,7 @@ func TestSettledResultsWaitForTheSettlementOfTheirInput(t *testing.T) {
 
 // Inputs whose turns stay unknown for a long time never hold up the compaction of the inputs that settled
 func TestSettledCompactionPassesLongLivedUnknownInputs(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	horizon := authority.RetryHorizon.Seconds()
@@ -236,6 +239,7 @@ func TestSettledCompactionPassesLongLivedUnknownInputs(t *testing.T) {
 // input that settles later ages from its own settlement, the horizon itself included. Inputs that settled without a stored result spend
 // the row bound of a pass all the same, keep no result and are not visited again
 func TestSettledCompactionIsBoundedPerPass(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	horizon := authority.RetryHorizon.Seconds()
@@ -305,6 +309,7 @@ func TestSettledCompactionIsBoundedPerPass(t *testing.T) {
 // The character bound of a pass counts each result at its stored length before its compaction, and a pass stops once the spent length
 // reaches the bound
 func TestSettledCompactionSpendsTheStoredLength(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	horizon := authority.RetryHorizon.Seconds()
 	var ids []string
@@ -335,6 +340,7 @@ func TestSettledCompactionSpendsTheStoredLength(t *testing.T) {
 // nothing due, and a pass past their horizon visits each settled input once, compacts the one result they kept and leaves the running turn
 // and the input passed to it as they are
 func TestSettledCompactionReachesEverySettlement(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	horizon := authority.RetryHorizon.Seconds()
@@ -409,6 +415,7 @@ func TestSettledCompactionReachesEverySettlement(t *testing.T) {
 // The delete of a session inside the horizon moves its inputs out of the ledger to their retired copies, which keep the result their
 // retirement compacted, and a pass compacts only the inputs of live sessions and leaves each retired copy as the delete wrote it
 func TestSettledCompactionLeavesADeletedSessionToRetirement(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	horizon := authority.RetryHorizon.Seconds()
@@ -450,6 +457,7 @@ func TestSettledCompactionLeavesADeletedSessionToRetirement(t *testing.T) {
 // CompactSettled reads once and writes nothing while no settled input is past the retry horizon, and compacts an input once it is, in one
 // read and one write
 func TestCompactSettledWritesOnlyWhenAnInputIsDue(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	reads := budgetOf(st.path)
@@ -487,6 +495,7 @@ func TestCompactSettledWritesOnlyWhenAnInputIsDue(t *testing.T) {
 // _stored value escaped, leaves a result without an inner result object as it is, writes the same text for a compacted result, and
 // refuses a stored text that is not a JSON object
 func TestCompactStoredKeepsTheReplyAndDropsTheTranscript(t *testing.T) {
+	t.Parallel()
 	stored, err := ledgerResult(map[string]any{"result": map[string]any{"final_response": "done", "completed": true, "last_reasoning": "why",
 		"messages": []any{
 			map[string]any{"role": "user", "content": "go", "api_content": "go with context"},

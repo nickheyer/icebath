@@ -1,13 +1,19 @@
 package sessions
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -15,12 +21,153 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
+// TestMain readies the process once, before any test runs: the administrator's folder of every test is a folder that does not exist and
+// no package manager is named, so no test reads the settings of the computer that runs it; the variable that the test of a database file
+// named by a variable reads is set; and the process logger writes to the log router. Nothing changes them after, so the tests that run
+// beside each other read one environment and one logger, and no test sets a variable or a logger of its own
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "icebath-sessions-test-")
+	if err != nil {
+		panic(err)
+	}
+	for name, value := range map[string]string{config.ManagedDirEnv: filepath.Join(dir, "managed"), config.ManagedSystemEnv: "",
+		saidVariable: saidValue} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	// The process logger keeps its level, its hooks and its fields, and writes through the router to the sink it wrote to before
+	log.Logger = log.Logger.Output(logs)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// logs takes every line logged through the process logger while the tests run. Each line goes on to the sink of the process, as the
+// process logger writes it, and to the capture of each test the line is about, so a test that reads what the store logged reads its own
+// lines alone while other tests log beside it
+var logs = &logRouter{captures: map[*logCapture]bool{}}
+
+// logRouter hands each line written to it to the captures the line is about, and to the sink of the process
+type logRouter struct {
+	mu       sync.Mutex
+	captures map[*logCapture]bool
+}
+
+// WriteLevel hands the line, which zerolog writes whole in one call, to every capture it is about at its level, and writes it to the sink
+// of the process
+func (r *logRouter) WriteLevel(level zerolog.Level, line []byte) (int, error) {
+	r.route(level, line)
+	return logx.Out.WriteLevel(level, line)
+}
+
+// Write hands the line to every capture it is about at the level the line names, and writes it to the sink of the process
+func (r *logRouter) Write(line []byte) (int, error) {
+	var named struct {
+		Level string `json:"level"`
+	}
+	level := zerolog.NoLevel
+	if json.Unmarshal(line, &named) == nil {
+		if parsed, err := zerolog.ParseLevel(named.Level); err == nil {
+			level = parsed
+		}
+	}
+	r.route(level, line)
+	return logx.Out.Write(line)
+}
+
+// route adds the line to every capture whose level it reaches and that it is about, by its path or session field
+func (r *logRouter) route(level zerolog.Level, line []byte) {
+	var about struct {
+		Path    string `json:"path"`
+		Session string `json:"session"`
+	}
+	if json.Unmarshal(line, &about) != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for c := range r.captures {
+		if level >= c.level && c.about(about.Path, about.Session) {
+			c.add(line)
+		}
+	}
+}
+
+// logCapture is what one test reads of the log: the lines at its level or above about a database file in one of its folders, or about one
+// of its sessions, in the order they were logged
+type logCapture struct {
+	level    zerolog.Level
+	folders  []string
+	sessions []string
+	mu       sync.Mutex
+	out      bytes.Buffer
+}
+
+// about reports whether a line about the database file at path, or about the session, is one this capture takes
+func (c *logCapture) about(path, session string) bool {
+	if session != "" && slices.Contains(c.sessions, session) {
+		return true
+	}
+	if path == "" {
+		return false
+	}
+	for _, folder := range c.folders {
+		if path == folder || strings.HasPrefix(path, folder+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// add appends a line to what the test reads
+func (c *logCapture) add(line []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.out.Write(line)
+}
+
+// String returns the lines captured so far
+func (c *logCapture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.out.String()
+}
+
+// Reset drops the lines captured so far
+func (c *logCapture) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.out.Reset()
+}
+
+// captureLog captures, until the test ends, the lines at level or above about a database file in the test's own folders, the folders
+// t.TempDir makes for it, or about one of the sessions
+func captureLog(t *testing.T, level zerolog.Level, sessions ...string) *logCapture {
+	t.Helper()
+	root := filepath.Dir(t.TempDir())
+	c := &logCapture{level: level, folders: []string{root}, sessions: sessions}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
+		c.folders = append(c.folders, resolved)
+	}
+	logs.mu.Lock()
+	logs.captures[c] = true
+	logs.mu.Unlock()
+	t.Cleanup(func() {
+		logs.mu.Lock()
+		delete(logs.captures, c)
+		logs.mu.Unlock()
+	})
+	return c
+}
+
+// openTestStore opens a store in the settings folder dir, in a process of its own, as the server. The administrator's folder is the one
+// TestMain names
 func openTestStore(t *testing.T, dir string) (*store, *running.Self) {
 	t.Helper()
-	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
-	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
 	self, err := running.Join(dir, running.Process{Purpose: running.AsServer})
@@ -51,6 +198,7 @@ func openTestStore(t *testing.T, dir string) (*store, *running.Self) {
 }
 
 func TestExitedCreatorSessionCanBeReclaimedAndCleanedUp(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -99,6 +247,7 @@ func TestExitedCreatorSessionCanBeReclaimedAndCleanedUp(t *testing.T) {
 }
 
 func TestLiveForeignCreatorRemainsIsolatedAndSparedFromCleanup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -134,6 +283,7 @@ func TestLiveForeignCreatorRemainsIsolatedAndSparedFromCleanup(t *testing.T) {
 // TestMintedSessionIDs checks that an id the store mints carries the local second its session started and the width that upstream uses
 // at each mint site: DefaultHex for a created, branched or continued session and ImportHex for an imported session
 func TestMintedSessionIDs(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	const layout = "20060102_150405"

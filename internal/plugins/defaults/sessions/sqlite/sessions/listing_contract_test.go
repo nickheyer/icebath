@@ -40,6 +40,7 @@ func sessionsListed(t *testing.T, st *store, f *sessionsv1.Filter) []string {
 // test_list_default_excludes_archived_and_hidden, test_list_archived_and_hidden_switches, test_list_source_filters,
 // test_list_cwd_prefix_filter, test_session_counts_match_listing, test_kanban_rows_stay_out_of_the_session_list)
 func TestSessionsContractListingSwitches(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	sessionsListingSeed(t, st)
 	visible := []string{"sessions-li-app1", "sessions-li-app2", "sessions-li-ended", "sessions-li-tg"}
@@ -71,6 +72,7 @@ func TestSessionsContractListingSwitches(t *testing.T) {
 // its own place on its page and after the page elsewhere, also a page past the end (upstream test_list_windows_lose_and_duplicate_nothing,
 // test_list_include_pinned_backfills_beyond_the_window)
 func TestSessionsContractPagesLoseAndRepeatNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	sessionsListingSeed(t, st)
 	all := listedIDs(t, st, &sessionsv1.Filter{})
@@ -114,6 +116,7 @@ func TestSessionsContractPagesLoseAndRepeatNothing(t *testing.T) {
 // holds together with a source (upstream test_list_children_hidden_unless_included, test_reset_lineage_child_stays_listed_after_parent_reopen,
 // test_search_sessions_workspace_key_admission)
 func TestSessionsContractChildrenResetsAndWorkspaces(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := storedSession(t, st, &sessionsv1.Session{Id: "sessions-ch-par", Title: "parent"})
@@ -169,6 +172,7 @@ func TestSessionsContractChildrenResetsAndWorkspaces(t *testing.T) {
 // A message stamps the session as active, so a session that started earlier and took a message later lists before one that started later
 // and took none, and its recency is the time of that message (upstream test_search_sessions_exposes_last_active_column)
 func TestSessionsContractAMessageMovesASessionUp(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	active := storedSession(t, st, &sessionsv1.Session{Id: "sessions-active-later", Title: "active later"})
@@ -198,6 +202,7 @@ func TestSessionsContractAMessageMovesASessionUp(t *testing.T) {
 // tests/gateway/test_reset_lineage_session_count.py; the delete of either segment is TestDeleteFootprintWalksChainsSegmentsAndDelegates).
 // The listing rule is the Lead line of seam 20261209T001500Z-G7J2b-to-Lead.md
 func TestSessionsContractALocalResetLineageListsOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	first := storedSession(t, st, &sessionsv1.Session{Id: "sessions-local-s0", Title: "before the reset", Source: "gui"})

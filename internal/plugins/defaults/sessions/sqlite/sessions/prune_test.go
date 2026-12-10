@@ -45,6 +45,7 @@ func sessionCount(t *testing.T, st *store, id string) int {
 // good, and the prune reaps a sweep's marker past the retry horizon (upstream test_delete_session_write_guards.py,
 // test_chunked_prune.py, prune_retired_tombstones)
 func TestPruneSkipsLiveWorkAndMarksWhatItSweeps(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, busy := admOpen(t)
 	ctx := t.Context()
 	quiet := authoritySession(t, st)
@@ -86,6 +87,7 @@ func TestPruneSkipsLiveWorkAndMarksWhatItSweeps(t *testing.T) {
 
 // A prune that selects nothing still reaps the sweep markers past the retry horizon, and a dry run writes nothing
 func TestPruneReapsTombstonesWhenItSelectsNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	fencedExec(t, st, `INSERT INTO retired_sessions (session_id, retired_at, expires) VALUES ('aged', ?, 1)`, beyondHorizon())
@@ -109,6 +111,7 @@ func TestPruneReapsTombstonesWhenItSelectsNothing(t *testing.T) {
 // A pin on any segment of a conversation keeps the whole conversation out of a prune and an archive, counted as pinned, and a prune that
 // takes pinned sessions lists it (upstream _not_pinned_sql with its pinned tail, test_maintenance_contract.py pinned continuations)
 func TestAPinOnAnySegmentKeepsTheConversation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	orphanRow(t, st, "older", map[string]any{"conversation_id": "talk", "pinned": 1, "started_at": now() - 7200, "ended_at": now() - 3600,
@@ -144,6 +147,7 @@ func TestAPinOnAnySegmentKeepsTheConversation(t *testing.T) {
 // explicit delete does, and a document path with a lone surrogate does not stop it (upstream test_runtime_admission.py
 // test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep, maintenance.py prune_sessions media_root)
 func TestPruneRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, first := admOpen(t)
 	ctx := t.Context()
 	second := authoritySession(t, st)
@@ -179,6 +183,7 @@ func TestPruneRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testing.T) {
 
 // The media root of a profile is the native inputs folder among the documents of the profile folder
 func TestMediaRootIsTheNativeInputsOfTheProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	want := fsx.Resolved(filepath.Join(st.config.ProfileDir("work"), "cache", "documents", nativeInputs))
 	if got := st.mediaRoot("work"); got != want {
@@ -190,6 +195,7 @@ func TestMediaRootIsTheNativeInputsOfTheProfile(t *testing.T) {
 // pruneBatch sessions, give a larger conversation a batch of its own, and take each session once (upstream test_chunked_prune.py
 // _group_lineage_batches)
 func TestBatchesKeepConversationsWhole(t *testing.T) {
+	t.Parallel()
 	conversations := map[string]string{}
 	var ids []string
 	add := func(conversation string, n int) {
@@ -233,6 +239,7 @@ func TestBatchesKeepConversationsWhole(t *testing.T) {
 // an open terminal app session and a pinned one. A dry run only reports them (upstream prune_empty_ghost_sessions,
 // prune_stale_open_empty_sessions, test_chunked_prune.py ghost prune keeps the compression root)
 func TestSweepEmptyRemovesGhostsAndStaleOpenSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	day := emptyAge.Seconds()
@@ -288,6 +295,7 @@ func TestSweepEmptyRemovesGhostsAndStaleOpenSessions(t *testing.T) {
 // no message goes with the empty sweep once a day old, as the other sources a person never ends do (upstream
 // test_sweep_orphaned_sessions.py:606 and :630, the two tests of the sessions a rescue makes, issue 114730)
 func TestRescueStandInsAgeOut(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	day := emptyAge.Seconds()
@@ -319,6 +327,7 @@ func TestRescueStandInsAgeOut(t *testing.T) {
 
 // A clean-up of listed sessions deletes each one through the runtime delete, which retires its id for good as a user's delete does
 func TestCleanUpOfAListingDeletesAsTheUser(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := authoritySession(t, st)
@@ -336,6 +345,7 @@ func TestCleanUpOfAListingDeletesAsTheUser(t *testing.T) {
 // profile for 0 days, and refuses a filter beyond the profile and a count of days that is negative or not a number without deleting
 // anything (upstream gateway/session_prune.py never_active_days)
 func TestPruneNeverActiveDays(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	neverActiveRow(t, st, "stale", map[string]any{"started_at": now() - 40*orphanDay})

@@ -65,6 +65,7 @@ func textsAre(t *testing.T, st *store, want map[string]string, args ...any) {
 // the creation id moves. Running work refuses the next reset and writes nothing, and a session without a receipt has nothing to reset
 // (upstream test_mutation_commands_contract.py:207-236, test_target_advance_fence.py:46-72)
 func TestResetPublishesAFreshTarget(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	fencedExec(t, st, `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status, adoption_digest)
@@ -147,6 +148,7 @@ func TestResetPublishesAFreshTarget(t *testing.T) {
 // claimed and the ended execution can't be adopted, while an execution an admission reserved stays unknown (upstream
 // test_worker_lineage_exclusion.py:55 test_reset_revokes_only_orphan_unknown_worker_and_unblocks_fifo, _mutation_publish.py:167-169)
 func TestResetDiscardsTheOrphansOfTheWholeRuntimeLineage(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	reset := func() (applied, error) {
@@ -219,6 +221,7 @@ func TestResetDiscardsTheOrphansOfTheWholeRuntimeLineage(t *testing.T) {
 // refuses session_busy, and editor MCP servers in the parent's settings need a prepared commit for this child id and these servers
 // (upstream test_mutation_commands_contract.py:207-236, _mutation_publish.py branch_in_transaction)
 func TestBranchCopiesTheConversation(t *testing.T) {
+	t.Parallel()
 	st, _, id := picksSession(t)
 	ctx := t.Context()
 	folded := publishMessage(t, st, id, "user", false, true)
@@ -327,6 +330,7 @@ func TestBranchCopiesTheConversation(t *testing.T) {
 // prepared commit is runtime_coordination_required, a snapshot that moved is revision_conflict, and a continuation with no message writes
 // nothing (upstream test_mutation_commands_contract.py:207-236)
 func TestCompressCommitsThePreparedSummary(t *testing.T) {
+	t.Parallel()
 	st, _, id := picksSession(t)
 	ctx := t.Context()
 	if err := st.Own(ctx, id); err != nil {
@@ -406,6 +410,7 @@ func TestCompressCommitsThePreparedSummary(t *testing.T) {
 // The profile of a route is the one its namespace names, with default for the main namespace and for a route outside the agent
 // namespaces, so the route of a branch keeps the namespace of its parent; a routing stamp is a local ISO time ParseISO reads back
 func TestProfileOfKeyAndStamps(t *testing.T) {
+	t.Parallel()
 	for route, want := range map[string]string{
 		"agent:main:local:dm:x": "default", "agent::local:dm:x": "default", "agent:main~:local:dm:x": "main", "agent:work:local:dm:x": "work",
 		"route:req-1": "default", "": "default", "agent": "default", "agent:default:q": "default", "foo:bar": "default",
@@ -436,6 +441,7 @@ func TestProfileOfKeyAndStamps(t *testing.T) {
 // A branch, a compress and a policy command of a session without a local receipt refuse runtime_coordination_required, also with a
 // prepared commit, as a reset does (upstream test_mutation_commands_contract.py test_reset_branch_and_compress_run_their_fences_first)
 func TestPublishNeedsALocalReceipt(t *testing.T) {
+	t.Parallel()
 	st, _, _ := picksSession(t)
 	ctx := t.Context()
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at) VALUES ('bare', 'default', 'tui', 'tui', 1)`)
@@ -457,6 +463,7 @@ func TestPublishNeedsALocalReceipt(t *testing.T) {
 // and with one prepared against no selection, whose servers the copy then takes (upstream _mutation_publish.py branch_in_transaction,
 // _child_policy, test_branch_fork_boundary_reload.py title_source)
 func TestBranchKeepsTheParentsNamesAndServers(t *testing.T) {
+	t.Parallel()
 	st, _, id := picksSession(t)
 	ctx := t.Context()
 	fencedExec(t, st, `UPDATE sessions SET title = 'Auth refactor', title_source = ? WHERE id = ?`, sessions.TitleUser, id)

@@ -10,6 +10,7 @@ import (
 // searched and the child stores its own row, while a grandparent behind two summaries is searched (upstream
 // test_append_delegation_delivery_searches_only_compression_ancestors)
 func TestAppendOnceSearchesOnlyTheSummaryAncestors(t *testing.T) {
+	t.Parallel()
 	st, grand := pruneOwned(t)
 	parent, child, leaf := ownedTestSession(t, st), ownedTestSession(t, st), ownedTestSession(t, st)
 	for _, edge := range [][2]string{{parent, grand}, {child, parent}, {leaf, child}} {

@@ -356,7 +356,7 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 		progress = next
 	}
 	if failure := strings.TrimSpace(progress.GetFailure()); failure != "" {
-		return call.Fail(failure, cmp.Or(progress.GetKind(), "provider_error"))
+		return call.Fail("The extension "+title+" could not upscale the picture: "+strs.Full(failure), cmp.Or(progress.GetKind(), "provider_error"))
 	}
 	picture := progress.GetPicture()
 	if strings.TrimSpace(picture.GetImage()) == "" {

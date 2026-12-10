@@ -139,23 +139,66 @@ func (h *Hooks) TransformReply(ctx context.Context, cfg *config.Config, reply Re
 	return reply.Text, false
 }
 
-// Runs the pre_llm_call hooks: why the first that blocked the turn did, and the context the others gave, each saved to a file and
-// previewed when it is long, joined by blank lines
-func (h *Hooks) PreLLMCall(ctx context.Context, cfg *config.Config, prompt Prompt) (string, string) {
+// Runs the pre_llm_call hooks: why the first that blocked the turn did, the context the others gave, each saved to a file and previewed
+// when it is long, joined by blank lines, and what the others tell the user beside the reply, such as that memory was recalled for it. The
+// work the hooks held until the message was cleared (Prompt.Cleared) runs only when no hook blocked it, its context and notices first. A
+// blocked message gives the block alone
+func (h *Hooks) PreLLMCall(ctx context.Context, cfg *config.Config, prompt Prompt) (block, context string, notices []string) {
+	held := &clearance{}
+	prompt.cleared = held
+	results := h.Fire(ctx, cfg, prompt)
+	later := held.close()
 	var blocks, parts []string
-	for _, r := range h.Fire(ctx, cfg, prompt) {
-		if r.Action == Block {
-			if message := strings.TrimSpace(r.Message); message != "" {
-				blocks = append(blocks, message)
-			}
+	for _, r := range results {
+		if r.Action != Block {
 			continue
+		}
+		if message := strings.TrimSpace(r.Message); message != "" {
+			blocks = append(blocks, message)
+		}
+	}
+	if len(blocks) > 0 {
+		return blocks[0], "", nil
+	}
+	for _, work := range later {
+		if ctx.Err() != nil {
+			break
+		}
+		r := clearedWork(ctx, work)
+		if r == nil {
+			continue
+		}
+		if notice := strings.TrimSpace(r.Message); notice != "" {
+			notices = append(notices, notice)
+		}
+		if strings.TrimSpace(r.Context) != "" {
+			parts = append(parts, r.Context)
+		}
+	}
+	for _, r := range results {
+		if r.Action == Block {
+			continue
+		}
+		if notice := strings.TrimSpace(r.Message); notice != "" {
+			notices = append(notices, notice)
 		}
 		if strings.TrimSpace(r.Context) == "" {
 			continue
 		}
 		parts = append(parts, Spill(cfg, r.Context, prompt.Session, "plugin hook"))
 	}
-	return strs.First(blocks), strings.Join(parts, "\n\n")
+	return "", strings.Join(parts, "\n\n"), notices
+}
+
+// Runs work a pre_llm_call hook held until the message was cleared, a panic of it logged and taken as no result
+func clearedWork(ctx context.Context, work func(ctx context.Context) *Result) (result *Result) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Warn().Msgf("pre_llm_call work held until the message was cleared failed: %v", p)
+			result = nil
+		}
+	}()
+	return work(ctx)
 }
 
 // Runs the pre_verify hooks: the message of the first that keeps the turn going, empty to let it end

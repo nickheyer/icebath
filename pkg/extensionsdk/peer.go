@@ -32,6 +32,11 @@ type peer struct {
 	loaded   bool
 	entries  []*entry
 	unload   []func() error
+	// What hears the calls each fork the extension started makes of its tools, by the fork's id
+	forks map[string]func(ctx context.Context, tool, arguments string)
+	// Starts of forks that hear their calls under way, and the notices of forks not known yet that came meanwhile
+	forking int
+	early   []*protocolv1.ForkTool
 	// Held through a load, so icebath loads the extension once
 	loading sync.Mutex
 	// Held while the set of registrations is read and sent, so the last set icebath reads is the latest
@@ -203,7 +208,7 @@ func (p *peer) load(load *protocolv1.Load) (*protocolv1.Registrations, error) {
 func (p *peer) unloading() error {
 	p.mu.Lock()
 	callbacks := p.unload
-	p.unload = nil
+	p.unload, p.forks = nil, nil
 	var releases []func()
 	for _, e := range p.entries {
 		if release := e.take(); release != nil {
@@ -223,6 +228,14 @@ func (p *peer) unloading() error {
 
 // Hands a request of icebath to the registration of its kind and key
 func (p *peer) call(ctx context.Context, call *protocolv1.Call) (proto.Message, error) {
+	// A fork's call of a tool is told to what the fork was started with, whatever registration icebath asks it of
+	if notice := new(protocolv1.ForkTool); call.GetRequest() != nil && call.GetRequest().MessageIs(notice) {
+		if err := call.GetRequest().UnmarshalTo(notice); err != nil {
+			return nil, err
+		}
+		p.forkTool(ctx, notice)
+		return nil, nil
+	}
 	p.mu.Lock()
 	var b *binding
 	if at := p.find(call.GetKind(), call.GetKey()); at >= 0 {

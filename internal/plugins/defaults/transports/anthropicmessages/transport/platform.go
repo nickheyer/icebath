@@ -21,8 +21,8 @@ import (
 // Where a Messages request is served: Anthropic's API or an endpoint speaking it, Bedrock's runtime, or Vertex AI
 const (
 	direct    = "direct"
-	onBedrock = "bedrock"
-	onVertex  = "vertex"
+	onBedrock = provider.PlatformBedrock
+	onVertex  = provider.PlatformVertex
 )
 
 // Versions of the API the cloud platforms take in the body
@@ -44,20 +44,22 @@ const (
 // Field of a Bedrock reply that says a guardrail replaced it
 const guardrailAction = "amazon-bedrock-guardrailAction"
 
-// Platform the route's requests are served on
-func platform(route provider.Route) string {
+// Platform the route's requests are served on: the one its signing names, else the one the kind claiming its address or the route's kind
+// serves Messages requests on
+func platform(route provider.Route, spec, hosted provider.Spec) string {
+	kind := cmp.Or(hosted.MessagesPlatform, spec.MessagesPlatform)
 	switch {
-	case route.Auth == provider.AuthAWSSigV4 || bedrockRuntime(route.BaseURL):
+	case route.Auth == provider.AuthAWSSigV4 || kind == onBedrock:
 		return onBedrock
-	case route.Auth == provider.AuthGCPOAuth || vertexEndpoint(route.BaseURL):
+	case route.Auth == provider.AuthGCPOAuth || kind == onVertex:
 		return onVertex
 	}
 	return direct
 }
 
-// Betas the endpoint takes: interleaved thinking and tool streaming, the 1M window on Azure and Bedrock unless it was refused, neither of
-// the last two on MiniMax
-func betas(route provider.Route, where string, drop1M bool) []string {
+// Betas the endpoint takes: interleaved thinking and tool streaming, the 1M window on Bedrock and where the kind gates it behind its beta
+// unless it was refused, neither of the last two where the kind refuses them
+func betas(where string, spec, hosted provider.Spec, drop1M bool) []string {
 	out := []string{interleavedBeta, streamingBeta}
 	switch {
 	case where == onBedrock:
@@ -67,10 +69,10 @@ func betas(route provider.Route, where string, drop1M bool) []string {
 		return out
 	case where == onVertex:
 		return out
-	case strings.Contains(strings.ToLower(route.BaseURL), "azure.com") && !drop1M:
+	case (spec.MessagesLongContextBeta || hosted.MessagesLongContextBeta) && !drop1M:
 		out = append(out, longContextBeta)
 	}
-	if minimax(route.BaseURL) {
+	if spec.MessagesBasicBetas || hosted.MessagesBasicBetas {
 		return slices.DeleteFunc(out, func(b string) bool { return b == streamingBeta || b == longContextBeta })
 	}
 	return out
@@ -118,16 +120,16 @@ func (p *prepared) target(stream bool) (string, []byte, error) {
 	} else {
 		delete(body, "stream")
 	}
-	base := normalized(p.route.BaseURL)
-	base = cmp.Or(base, "https://api.anthropic.com")
+	// A route that names no address is on the one its kind gives
+	base := cmp.Or(normalized(p.route.BaseURL), normalized(p.spec.BaseURL))
 	target, err := url.Parse(base)
 	if err != nil || target.Scheme == "" || target.Host == "" {
-		return "", nil, fmt.Errorf("The Base URL %s must be a full address, such as https://host.", p.route.BaseURL)
+		return "", nil, fmt.Errorf("The Base URL %s must be a full address, such as https://host.", cmp.Or(p.route.BaseURL, p.spec.BaseURL))
 	}
 	target.Path = strings.TrimRight(target.Path, "/") + "/v1/messages"
-	if azureAnthropic(base) && !strings.Contains(base, "api-version") {
+	if version := cmp.Or(p.hosted.MessagesAPIVersion, p.spec.MessagesAPIVersion); version != "" && !strings.Contains(base, "api-version") {
 		query := target.Query()
-		query.Set("api-version", "2025-04-15")
+		query.Set("api-version", version)
 		target.RawQuery = query.Encode()
 	}
 	data, err := json.Marshal(body)
@@ -153,19 +155,8 @@ func vertexTarget(base string) (string, string, string, error) {
 	if project == "" {
 		return "", "", "", errors.New("No Google Cloud project is known for Vertex AI. Set the project in /providers or set VERTEX_PROJECT_ID, or use credentials that include a project.")
 	}
-	region = cmp.Or(region, "global")
-	origin := u.Scheme + "://" + u.Host
-	if !strings.Contains(u.Host, "aiplatform") {
-		switch region {
-		case "global":
-			origin = "https://aiplatform.googleapis.com"
-		case "us", "eu":
-			origin = "https://aiplatform." + region + ".rep.googleapis.com"
-		default:
-			origin = "https://" + region + "-aiplatform.googleapis.com"
-		}
-	}
-	return origin, project, region, nil
+	// The host is the route's own, which the provider's plugin sets for the project's region, or which a proxy in front of Vertex AI is at
+	return u.Scheme + "://" + u.Host, project, cmp.Or(region, "global"), nil
 }
 
 // Next Messages event of a Bedrock stream, the Anthropic event inside each chunk frame as a frame of its own. An exception frame as the
@@ -198,6 +189,7 @@ func bedrockEvents(body io.Reader, header http.Header) func() (*transport.Frame,
 			if json.Unmarshal(data, &payload) != nil {
 				return nil, transport.FrameError(string(data), header)
 			}
+			transport.ExactFields(payload, data, "input")
 			event, _ := payload["type"].(string)
 			if event == "ping" {
 				continue

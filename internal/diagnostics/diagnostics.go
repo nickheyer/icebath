@@ -15,12 +15,42 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Status a process that ended itself for lack of memory exits with, the one a kill by the system leaves, so a service manager restarts it
 const memoryExit = 137
+
+// ReasonMemory is the exit reason the process records as the memory watch ends it, so the next start knows why it ended
+const ReasonMemory = "memory"
+
+// How often the watch samples the host memory pressure and the kills for lack of memory into the record of this process, with the time of
+// the sample, which tells the next start when this process was last known alive
+const hostEvery = 30 * time.Second
+
+// One sample of the host memory pressure and of the kills for lack of memory, as the record of the process keeps it, and when it was taken
+type hostSample struct {
+	pressure    string
+	group, host int64
+	cgroup      uint64
+	at          time.Time
+}
+
+// The host memory pressure and the kills for lack of memory as they are now
+func hostNow(now time.Time) hostSample {
+	group, host, _ := proc.OOMKills()
+	cgroup, _ := proc.OOMGroup()
+	return hostSample{pressure: monitoring.Pressure(proc.ReadMemory()), group: group, host: host, cgroup: cgroup, at: now}
+}
+
+// Puts the sample into a record
+func (h hostSample) into(p *running.Process) {
+	p.Pressure, p.OOMGroup, p.OOMHost, p.Cgroup, p.Sampled = h.pressure, h.group, h.host, h.cgroup, h.at
+}
 
 // memSample records one post-warmup heap and resident memory observation.
 type memSample struct {
@@ -50,6 +80,10 @@ type Diagnostics struct {
 	ended *Ended
 	// The newest dump this process wrote, zero for none
 	newest Dump
+	// The record of this process, nil until main hands it over
+	self *running.Self
+	// When the watch last sampled the host into the record, which only the watch reads and writes
+	hosted time.Time
 }
 
 // The process ended itself for lack of memory, which Close says so the process exits with the status a kill by the system leaves
@@ -81,11 +115,41 @@ func (d *Diagnostics) Shedding(shed func(all bool)) {
 	d.shedders = append(d.shedders, shed)
 }
 
-// Takes what ends the process as a stop signal ends it, which the watch calls at its last level
+// Takes what ends the process as a stop signal ends it, which the watch calls at its last level alone. The memory exit goes into the
+// record of the process first, so the next start knows why it ended even when the stop does not finish
 func (d *Diagnostics) Ending(end func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.end = end
+	if end == nil {
+		d.end = nil
+		return
+	}
+	d.end = func() {
+		d.Exiting(memoryExit, ReasonMemory)
+		end()
+	}
+}
+
+// Writes the exit code and reason into the record of this process right before it ends itself, with the host memory pressure and the kills
+// for lack of memory as they are at that moment, so the next start knows whether a watchdog ended it while the computer was critically
+// short of memory. The process ends anyway, so a write that fails leaves the record unchanged without an error
+func (d *Diagnostics) Exiting(code int, reason string) {
+	d.mu.Lock()
+	self := d.self
+	d.mu.Unlock()
+	now := time.Now()
+	sample := hostNow(now)
+	self.Update(func(p *running.Process) {
+		sample.into(p)
+		p.ExitCode, p.ExitReason, p.Exited = code, reason, now
+	})
+}
+
+// Takes the record of this process, which the watch keeps the host memory pressure in and the memory exit is written to
+func (d *Diagnostics) Running(self *running.Self) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.self = self
 }
 
 // Takes how the user is told what the watch found, in the sessions of the profile of the process
@@ -118,7 +182,10 @@ func (d *Diagnostics) Start() {
 			}
 		})
 	}
-	d.done.Go(func() { d.watch(ctx) })
+	d.done.Go(func() {
+		d.sampleHost(time.Now())
+		d.watch(ctx)
+	})
 }
 
 // Stops the profile, writing it whole a last time, and the watch. The process ended itself for lack of memory when it says so, as an
@@ -142,8 +209,10 @@ func (d *Diagnostics) Folder() string {
 	return d.config.GetPath(diagnosticsconfig.DumpFolder)
 }
 
-// recordSample appends a post-warmup memory sample at most once per sampleEvery, retaining at most maxSamples entries.
+// recordSample samples the host into the record of the process at most once per hostEvery, and appends a post-warmup memory sample at most
+// once per sampleEvery, retaining at most maxSamples entries.
 func (d *Diagnostics) recordSample(now time.Time, s snapshot) {
+	d.sampleHost(now)
 	if now.Sub(d.started) < growthWarmup || s.resident <= 0 {
 		return
 	}
@@ -156,6 +225,23 @@ func (d *Diagnostics) recordSample(now time.Time, s snapshot) {
 	if len(d.samples) > maxSamples {
 		copy(d.samples, d.samples[len(d.samples)-maxSamples:])
 		d.samples = d.samples[:maxSamples]
+	}
+}
+
+// sampleHost writes the host memory pressure, the counts of kills for lack of memory and the time of the sample into the record of the
+// process once per hostEvery, so the next start can tell a death for lack of memory and how long ago the process was last alive. A write
+// that fails is tried again at the next sample
+func (d *Diagnostics) sampleHost(now time.Time) {
+	d.mu.Lock()
+	self := d.self
+	d.mu.Unlock()
+	if self == nil || !d.hosted.IsZero() && now.Sub(d.hosted) < hostEvery && !now.Before(d.hosted) {
+		return
+	}
+	d.hosted = now
+	sample := hostNow(now)
+	if err := self.Update(sample.into); err != nil {
+		log.Debug().Err(err).Msg("The host memory pressure could not be written into the record of this process")
 	}
 }
 

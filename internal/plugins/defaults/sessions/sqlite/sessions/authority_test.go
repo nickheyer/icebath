@@ -46,6 +46,7 @@ func refusedWith(t *testing.T, err error, reason, what string) {
 
 // A plain refusal of a shared step takes its authority class with its field and detail, and every other error passes unchanged
 func TestTypedGivesTheAuthorityClass(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{fault.ReasonStaleEpoch, fault.ReasonStaleGeneration, fault.ReasonRevisionConflict} {
 		var stale *fault.Stale
 		err := typed(fault.Refuse(reason, "field", "detail"), "s1")
@@ -76,6 +77,7 @@ func TestTypedGivesTheAuthorityClass(t *testing.T) {
 // returns to its place in the queue, and a transfer bound to another claim is left alone. A cancelled input and every settled transfer
 // carry their settlement time, and a requeued one has none
 func TestSteerTransfersSettleOrReturnToTheQueue(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	session := authoritySession(t, st)
 	claim := authority.Fence{Epoch: 4, Generation: 2}
@@ -122,6 +124,7 @@ func TestSteerTransfersSettleOrReturnToTheQueue(t *testing.T) {
 // A replacement cancels the queued input it replaces and binds itself to it, its exact replay answers only while the binding names that
 // input, and an input that left the queue or never existed is refused
 func TestReplacedInputIsCancelledAndBound(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	session := authoritySession(t, st)
 	ledgerInsert(t, st, "old", session, "[]", "queued", "", 1, nil)
@@ -158,6 +161,7 @@ func TestReplacedInputIsCancelledAndBound(t *testing.T) {
 // The same change sent again gets its stored result, a change never committed gets none, and another change under the same request id
 // is refused
 func TestReplayReceiptAnswersTheSameChangeOnly(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	fencedExec(t, st, `INSERT INTO mutation_receipts (fingerprint, session_id, receipt_json, created_at) VALUES ('fp', 's', ?, 1)`,
 		`{"digest":"d1","result":{"revision":2,"session_id":"s"}}`)
@@ -178,6 +182,7 @@ func TestReplayReceiptAnswersTheSameChangeOnly(t *testing.T) {
 
 // An execution answers only for its own session and for the generation both it and its session are at
 func TestWorkerAssignmentChecksSessionAndGeneration(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	session, other := authoritySession(t, st), authoritySession(t, st)
 	fencedExec(t, st, `UPDATE sessions SET runtime_generation = 3 WHERE id = ?`, session)
@@ -217,6 +222,7 @@ func TestWorkerAssignmentChecksSessionAndGeneration(t *testing.T) {
 // The input whose turn a claim runs is found on its own session and through its lineage, more than one is refused, and settling it ends
 // the executions of its turn on both sessions with their read receipts retired, leaving another turn's execution alone
 func TestAdmissionWorkersFollowTheLineage(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	logical, physical := authoritySession(t, st), authoritySession(t, st)
 	claim := authority.Fence{Epoch: 5, Generation: 1}
@@ -276,6 +282,7 @@ func readDB(t *testing.T, s *store) *sql.DB {
 // differs, and refused when the delete kept none or kept another payload. A live session answers nil, and a stale epoch is refused. The
 // admission row read falls back from the live row to the retired copy
 func TestRetryRetiredAnswersFromTheRetiredCopy(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "retry")
 	in := authority.Input{Epoch: epoch, Principal: "api:key", Session: "gone", Request: "req-1",
@@ -333,6 +340,7 @@ func TestRetryRetiredAnswersFromTheRetiredCopy(t *testing.T) {
 // A row whose stored intent or status is outside the words the ledger writes is refused where it becomes a record, as upstream's record
 // refuses it
 func TestLedgerRowRefusesWordsOutsideTheLedger(t *testing.T) {
+	t.Parallel()
 	for _, r := range []ledgerRow{{Payload: "{}", Intent: "later", Status: "queued"}, {Payload: "{}", Intent: "queue", Status: "finished"}} {
 		_, err := r.admission()
 		refusedWith(t, err, fault.ReasonStorageUnavailable, "the row "+r.Intent+" "+r.Status)

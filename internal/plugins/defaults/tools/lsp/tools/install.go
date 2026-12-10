@@ -41,21 +41,24 @@ type recipe struct {
 	extra    []string
 }
 
-// The last TypeScript line that ships a JavaScript SDK, which the servers that host TypeScript load
-const typescriptSDKPkg = "typescript@6"
+// The last TypeScript release of the line that ships a JavaScript SDK, which the servers that host TypeScript load
+const typescriptSDKPkg = "typescript@6.0.3"
 
-// Recipes by their key
+// Recipes by their key. Each names an exact version, as an install fetches from the registry the first time a file needs it and a bare name
+// or a range takes whatever was published last
 var recipes = map[string]recipe{
-	"pyright":                           {npmInstall, "pyright", "pyright-langserver", nil},
-	"typescript-language-server":        {npmInstall, "typescript-language-server", "typescript-language-server", []string{typescriptSDKPkg}},
-	"@vue/language-server":              {npmInstall, "@vue/language-server@2", "vue-language-server", []string{typescriptSDKPkg}},
-	"svelte-language-server":            {npmInstall, "svelte-language-server", "svelteserver", nil},
-	"@astrojs/language-server":          {npmInstall, "@astrojs/language-server", "astro-ls", nil},
-	"yaml-language-server":              {npmInstall, "yaml-language-server", "yaml-language-server", nil},
-	"bash-language-server":              {npmInstall, "bash-language-server", "bash-language-server", nil},
-	"intelephense":                      {npmInstall, "intelephense", "intelephense", nil},
-	"dockerfile-language-server-nodejs": {npmInstall, "dockerfile-language-server-nodejs", "docker-langserver", nil},
-	"gopls":                             {goInstall, "golang.org/x/tools/gopls@latest", "gopls", nil},
+	"ty":                                {pipInstall, "ty==0.0.112", "ty", nil},
+	"pyright":                           {npmInstall, "pyright@1.1.414", "pyright-langserver", nil},
+	"tsrs":                              {npmInstall, "tsrs@7.1.0-beta.tsrs3", "tsrs", nil},
+	"typescript-language-server":        {npmInstall, "typescript-language-server@6.0.2", "typescript-language-server", []string{typescriptSDKPkg}},
+	"@vue/language-server":              {npmInstall, "@vue/language-server@2.2.12", "vue-language-server", []string{typescriptSDKPkg}},
+	"svelte-language-server":            {npmInstall, "svelte-language-server@0.18.5", "svelteserver", nil},
+	"@astrojs/language-server":          {npmInstall, "@astrojs/language-server@2.17.3", "astro-ls", nil},
+	"yaml-language-server":              {npmInstall, "yaml-language-server@2.0.0", "yaml-language-server", nil},
+	"bash-language-server":              {npmInstall, "bash-language-server@5.8.1", "bash-language-server", nil},
+	"intelephense":                      {npmInstall, "intelephense@1.18.5", "intelephense", nil},
+	"dockerfile-language-server-nodejs": {npmInstall, "dockerfile-language-server-nodejs@0.15.0", "docker-langserver", nil},
+	"gopls":                             {goInstall, "golang.org/x/tools/gopls@v0.24.0", "gopls", nil},
 	"rust-analyzer":                     {manualInstall, "", "rust-analyzer", nil},
 	"clangd":                            {manualInstall, "", "clangd", nil},
 	"lua-language-server":               {manualInstall, "", "lua-language-server", nil},
@@ -484,8 +487,9 @@ var nodeArgs = map[string]func(dir string) []string{
 // Node package manager the settings name, empty for one that isn't known so installs fail closed, which is told by the setting as it is
 // written
 func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg string) string {
-	pm := strings.ToLower(strings.TrimSpace(cfg.GetString(lspconfig.PackageManager)))
-	if pm == "" {
+	raw := cfg.GetString(lspconfig.PackageManager)
+	pm := strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
 		pm = "npm"
 	}
 	if _, ok := nodeArgs[pm]; !ok {
@@ -629,14 +633,15 @@ func (m *Manager) installPython(ctx context.Context, cfg *config.Config, pkg, na
 	return path, nil
 }
 
-// Servers that spawn but stay silent for want of a companion tool
-func (l *look) warnings() ([]string, error) {
-	bash, err := l.existing("bash-language-server")
-	if err != nil {
-		return nil, err
+// Servers of the profile that are not started, or not with the companion tool their options name, by the rule their start follows: a
+// bash-language-server that is not off needs a shellcheck it can run
+func (l *look) warnings(s *service) []string {
+	const bash = "bash-language-server"
+	if s.settings.disabled[bash] {
+		return nil
 	}
-	if bash != "" && l.which("shellcheck") == "" {
-		return []string{"Shell scripts are not checked because shellcheck is missing. Install shellcheck."}, nil
+	if _, text := shellcheckWarning(shellcheckOf(s.settings.inits[bash], l.which)); text != "" {
+		return []string{text}
 	}
-	return nil, nil
+	return nil
 }

@@ -86,7 +86,7 @@ func (r *registrant) finish(ctx context.Context, call *tools.Call, lease *termin
 	// The transform_terminal_output hooks may replace the output before it is cut to fit and the model reads it
 	code := res.Code
 	output = r.hooks.TransformTerminal(ctx, cfg, hooks.TerminalOutput{Command: command, Output: output, ReturnCode: &code,
-		Task: cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), Backend: lease.Backend.Name, ID: call.ToolCallID})
+		Task: cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), Backend: lease.Backend.Name, ID: call.ToolCallID, DataUse: hooks.TurnOf(ctx).DataUse})
 	// The values held for the profile are masked before the cut, which would otherwise leave a fragment of one that no later scrub matches
 	output = term.StripANSI(terminal.Truncate(cfg.Profile(), output, outputLimit(cfg), ""))
 	output = terminal.Redact(cfg, strings.TrimSpace(output), command, false)

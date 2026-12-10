@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
+	"github.com/nickheyer/icebath/v2/internal/promptcache"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -47,45 +48,61 @@ const latencies = 10
 // Records the tokens a call of the session took and what they cost, by the route it ran on and the task it ran for, none for the main
 // model's own calls
 func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *provider.Usage, took time.Duration) {
+	a.count(r, route, task, usage, took, nil)
+}
+
+// countReply records a model call that answered as countUsage does, from its response: the log line names the response by the provider's
+// id and by who served it behind a router, and cache writes the request declared a lifetime of an hour or longer for are priced at it
+func (a *Agent) countReply(r *run, route provider.Route, task string, response *provider.Response, took time.Duration) {
+	a.count(r, route, task, response.Usage, took, response)
+}
+
+// count records the tokens of a call and what they cost, with its response, nil where the caller has only the usage
+func (a *Agent) count(r *run, route provider.Route, task string, usage *provider.Usage, took time.Duration, response *provider.Response) {
 	calls := int64(1)
 	// A call of the session's own turn the voice mode model runs is kept under that task, while it counts as the session's
 	tag := task
 	if tag == "" {
 		tag = r.routeTask()
 	}
-	if usage == nil {
-		log.Info().
-			Msgf("API call: model=%s provider=%s task=%s in=? out=? usage=unavailable", route.Model, route.Provider, cmp.Or(tag, "main"))
+	reported := usage != nil
+	if !reported {
 		usage = &provider.Usage{}
-	} else {
-		cache := ""
-		if prompt := usage.Prompt(); usage.CacheRead != 0 && prompt != 0 {
-			cache = fmt.Sprintf(" cache=%d/%d (%.0f%%)", usage.CacheRead, prompt, 100*float64(usage.CacheRead)/float64(prompt))
-		}
-		if usage.CacheWrite != 0 {
-			cache += fmt.Sprintf(" write=%d", usage.CacheWrite)
-		}
-		log.Info().Msgf("API call: model=%s provider=%s task=%s in=%d out=%d total=%d%s", route.Model, route.Provider, cmp.Or(tag, "main"),
-			usage.Prompt(), usage.Output, usage.Prompt()+usage.Output, cache)
 	}
+	// Calls of the session's own turns made here so far, this one included, which number it in the log. 0 for a helper's call
+	number := 0
+	// The prompt cache event the reply folded and where its request stopped extending the one answered before it, which cacheReply left
+	// for a call of the session's own turn
+	var event *promptcache.Event
+	diverged := ""
 	if task == "" {
 		r.mu.Lock()
+		event, diverged = r.clock, r.diverged
+		r.clock, r.diverged = nil, ""
 		r.spent.Usage = r.spent.Add(*usage)
 		r.spent.calls++
+		number = r.spent.calls
 		if prompt := usage.Prompt(); prompt > 0 {
 			r.spent.prompt = prompt
 		}
-		log.Info().Str("session", r.sessionID()).Float64("seconds", took.Seconds()).Msg("API call latency")
-		r.spent.latency = append(r.spent.latency, took)
-		r.spent.output = append(r.spent.output, usage.Output)
-		if len(r.spent.latency) > latencies {
-			r.spent.latency = r.spent.latency[len(r.spent.latency)-latencies:]
-		}
-		if len(r.spent.output) > latencies {
-			r.spent.output = r.spent.output[len(r.spent.output)-latencies:]
+		// The status bar's averages take only the calls whose tokens the provider reported
+		if reported {
+			r.spent.latency = append(r.spent.latency, took)
+			r.spent.output = append(r.spent.output, usage.Output)
+			if len(r.spent.latency) > latencies {
+				r.spent.latency = r.spent.latency[len(r.spent.latency)-latencies:]
+			}
+			if len(r.spent.output) > latencies {
+				r.spent.output = r.spent.output[len(r.spent.output)-latencies:]
+			}
 		}
 		r.mu.Unlock()
 	}
+	line := callLine(route, cmp.Or(tag, "main"), number, usage, reported, took, response)
+	if diverged != "" {
+		line += " diverged=" + diverged
+	}
+	log.Info().Str("session", r.sessionID()).Msg(line)
 	// A helper call that reported no tokens leaves no row
 	if task != "" && *usage == (provider.Usage{}) {
 		return
@@ -97,7 +114,17 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 	row := &sessionsv1.Usage{Input: usage.Input, Output: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Reasoning: usage.Reasoning,
 		ApiCalls: calls, Tier: tierServed(usage.Tier)}
 	if *usage != (provider.Usage{}) {
-		cost := a.models.Host().Cost(a.ctx, a.settings(r), route, *usage)
+		settings := a.settings(r)
+		priced := *usage
+		// A route that keeps the lifetime it was asked for and reports no split of the writes bills them at that lifetime: the one its request
+		// asked, else the one the clock's event declares
+		switch {
+		case response != nil && response.Sent != nil && usage.CacheWrite > 0:
+			priced = priced.WithWriteTier(promptcache.RequestTier(response.Sent, a.transports.Ceiling(settings, route), usage.CacheWrite))
+		case usage.CacheWrite > 0:
+			priced = priced.WithWriteTier(promptcache.DeclaredTier(event))
+		}
+		cost := a.models.Host().Cost(a.ctx, settings, route, priced)
 		row.EstimatedCost, row.CostStatus, row.CostSource, row.PricingVersion = cost.Amount(), cost.Status, cost.Source, cost.Version
 	} else {
 		row.CostStatus, row.CostSource = "unknown", "none"
@@ -121,7 +148,7 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 		r.mu.Unlock()
 		delta := sessions.UsageDelta{Tokens: tokens, Calls: calls, Estimated: row.GetEstimatedCost(), CostStatus: row.GetCostStatus(),
 			CostSource: row.GetCostSource(), PricingVersion: row.GetPricingVersion(), Route: billed, Source: surface,
-			Profile: r.profileName(), Task: tag}
+			Profile: r.profileName(), Task: tag, Clock: event.JSON()}
 		if !a.recordUsage(ctx, store, r, delta) {
 			// Without a receipt stream the session's store applies the call's usage on its own writer, so the reply never waits for the
 			// database
@@ -133,6 +160,68 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 	}
 }
 
+// callLine is the log line of one model call: its number among the session's own calls when it is one, the route and task, the tokens it
+// took or that its provider reported none, how long it took when that is known, what it read from and wrote to the cache, and the
+// response's id at the provider and who served it behind a router where the response names them
+func callLine(route provider.Route, task string, number int, usage *provider.Usage, reported bool, took time.Duration,
+	response *provider.Response) string {
+	var line strings.Builder
+	line.WriteString("API call")
+	if number > 0 {
+		fmt.Fprintf(&line, " #%d", number)
+	}
+	fmt.Fprintf(&line, ": model=%s provider=%s task=%s", route.Model, cmp.Or(route.Provider, "unknown"), task)
+	if reported {
+		fmt.Fprintf(&line, " in=%d out=%d total=%d", usage.Prompt(), usage.Output, usage.Prompt()+usage.Output)
+	} else {
+		line.WriteString(" in=? out=? total=?")
+	}
+	if took > 0 {
+		fmt.Fprintf(&line, " latency=%.1fs", took.Seconds())
+	}
+	switch prompt := usage.Prompt(); {
+	case !reported:
+		line.WriteString(" usage=unavailable")
+	case usage.CacheRead != 0 && prompt != 0:
+		fmt.Fprintf(&line, " cache=%d/%d (%.0f%%)", usage.CacheRead, prompt, 100*float64(usage.CacheRead)/float64(prompt))
+	}
+	if reported && usage.CacheWrite != 0 {
+		fmt.Fprintf(&line, " write=%d", usage.CacheWrite)
+	}
+	if response != nil && response.ID != "" {
+		fmt.Fprintf(&line, " id=%s", response.ID)
+	}
+	if response != nil && response.Upstream != "" {
+		fmt.Fprintf(&line, " upstream=%s", response.Upstream)
+	}
+	return line.String()
+}
+
+// confirmWindow saves the context window the session stepped down to after the provider refused a larger one, once a reply came back on
+// the route under it, so later sessions start within it. The run stops holding it apart then. A window not below the one the route's
+// model is known for was not found on this route and is dropped unsaved
+func (a *Agent) confirmWindow(r *run, route provider.Route) {
+	r.mu.Lock()
+	window := r.cx.probed
+	if r.cx.boundOn != routeKey(route) {
+		window = 0
+	}
+	r.mu.Unlock()
+	host := a.models.Host()
+	if window <= 0 || host == nil || route.Model == "" {
+		return
+	}
+	settings := a.settings(r)
+	if known := a.window(a.ctx, settings, route); known <= 0 || window < known {
+		host.LearnWindow(settings, route, window)
+	}
+	r.mu.Lock()
+	if r.cx.probed == window {
+		r.cx.probed = 0
+	}
+	r.mu.Unlock()
+}
+
 // recordUsage records the usage of a model call of the running turn as a write of the receipt stream the run writes through, so the usage
 // of a turn that is over is refused with its other writes, and reports whether the stream took it. It reports false, with nothing sent,
 // while the run writes through no stream and for a delta the stream would refuse, which the store's own writer then takes, and false for
@@ -141,7 +230,7 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 func (a *Agent) recordUsage(ctx context.Context, store sessions.Store, r *run, delta sessions.UsageDelta) bool {
 	stream := r.writesThrough()
 	texts := []string{delta.CostStatus, delta.CostSource, delta.PricingVersion, delta.Route.Model, delta.Route.Provider, delta.Route.BaseURL,
-		delta.Route.Mode, delta.Task, delta.Source}
+		delta.Route.Mode, delta.Task, delta.Source, delta.Clock}
 	if stream == nil || delta.Validate() != nil || delta.Estimated > workers.UsageCostMax ||
 		slices.ContainsFunc(texts, func(text string) bool { return len(text) > workers.UsageTextMax }) {
 		return false
@@ -156,7 +245,7 @@ func (a *Agent) recordUsage(ctx context.Context, store sessions.Store, r *run, d
 		CacheWrite: &delta.Tokens.CacheWrite, Reasoning: &delta.Tokens.Reasoning, Calls: &delta.Calls, Estimated: &delta.Estimated,
 		CostStatus: text(delta.CostStatus), CostSource: text(delta.CostSource), Pricing: text(delta.PricingVersion),
 		Provider: text(delta.Route.Provider), BaseURL: text(delta.Route.BaseURL), Mode: text(delta.Route.Mode), Task: text(delta.Task),
-		Source: text(delta.Source)}
+		Source: text(delta.Source), Clock: text(delta.Clock)}
 	if delta.Route.HasModel {
 		usage.Model = &delta.Route.Model
 	}
@@ -272,9 +361,13 @@ func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 	if s.prompt > 0 {
 		line := fmt.Sprintf("- **Context** %s tokens at the last call", strs.Thousands(s.prompt))
 		if _, route, err := a.currentBy(r, a.viewing(r)); err == nil {
-			if window := int64(a.window(a.ctx, a.settings(r), route)); window > 0 {
-				line = fmt.Sprintf("- **Context** %s of %s tokens at the last call, %.0f%% full", strs.Thousands(s.prompt), strs.Thousands(window),
-					100*float64(s.prompt)/float64(window))
+			if window := int64(a.shownWindow(a.ctx, r, a.settings(r), route)); window > 0 {
+				suffix := ""
+				if marker := a.windowMarker(a.ctx, a.settings(r), route, int(window)); marker != "" {
+					suffix = " (" + marker + ")"
+				}
+				line = fmt.Sprintf("- **Context** %s of %s tokens%s at the last call, %.0f%% full", strs.Thousands(s.prompt),
+					strs.Thousands(window), suffix, 100*float64(s.prompt)/float64(window))
 			}
 		}
 		out.WriteString(line + "\n")
@@ -288,6 +381,19 @@ func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 			strs.Count(len(s.latency), "call"))
 	}
 	return out.String()
+}
+
+// The window the session's context is shown against, as the dial shows it: the one the session's context engine runs on, a window stepped
+// down after the provider refused a larger one included, otherwise the route's
+func (a *Agent) shownWindow(ctx context.Context, r *run, settings *config.Config, route provider.Route) int {
+	if a.contexts != nil {
+		if engine := a.contexts.Engine(r.sessionID()); engine != nil {
+			if window := engine.Status().Window; window > 0 {
+				return window
+			}
+		}
+	}
+	return a.window(ctx, settings, route)
 }
 
 // What the session's calls cost as the store counts them: an estimate, or included in a subscription. Empty when not known
@@ -390,8 +496,9 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 			lines = append(lines, fmt.Sprintf("All together: %s tokens in %s", strs.Thousands(all), strs.Count(int(calls), "model call")))
 		}
 		if routeErr == nil && last > 0 {
-			if window := int64(a.window(ctx, settings, route)); window > 0 {
-				// The provider's count of the newest request with what came since, as the context dial reads it
+			if window := int64(a.shownWindow(ctx, r, settings, route)); window > 0 {
+				// The provider's count of the newest request with what came since, as the context dial reads it, which a request never holds
+				// more of than the window
 				used, mark := last, ""
 				if history, err := store.Messages(ctx, id, sessions.Model); err == nil && len(history) > 0 {
 					occupied, estimated := a.occupancy(ctx, r, history)
@@ -400,12 +507,26 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 						mark = "about "
 					}
 				}
+				used = min(used, window)
 				line := fmt.Sprintf("Context: %s%s of %s tokens, %.0f%% full", mark, strs.Thousands(used), strs.Thousands(window), 100*float64(used)/float64(window))
-				if a.facts(ctx, settings, route).Window <= 0 {
+				switch a.windowMarker(ctx, settings, route, int(window)) {
+				case models.MarkerPinned:
+					line += ". The window is pinned by your settings"
+				case models.MarkerFallback:
 					line += ". The model's window is " + notPublished + ", so icebath assumes " + strs.Thousands(window) + " tokens"
 				}
 				lines = append(lines, line)
 			}
+		}
+		if a.contexts != nil {
+			if engine := a.contexts.Engine(r.sessionID()); engine != nil {
+				if count := engine.Status().Compressions; count > 0 {
+					lines = append(lines, "Summaries in this session: "+strs.Number(float64(count)))
+				}
+			}
+		}
+		if line := a.usageLine(r); line != "" {
+			lines = append(lines, line)
 		}
 	}
 	if len(account) > 0 {
@@ -456,6 +577,8 @@ func (a *Agent) modelFacts(ctx context.Context, settings *config.Config, route p
 		window.Value = strs.Thousands(int64(planned)) + " tokens"
 		if _, set := host.WindowSet(settings, route); set {
 			window.Value += ", from your model limits in /providers"
+		} else if host.Marker(models.Offline(ctx), settings, route) == models.MarkerPinned {
+			window.Value += ", from your model overrides for every provider"
 		}
 	} else if planned > 0 {
 		window.Value += ", so icebath assumes " + strs.Thousands(int64(planned)) + " tokens"

@@ -21,6 +21,7 @@ const Manage = "manage_connections"
 // of the servers and their values goes through. The engine behind them, for the plugin's other parts
 func Register(registry *tools.Registry, profiles *profile.Registry, cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
 	m := newManager(cfg, catalog, helpers, owner)
+	m.tools = registry
 	registry.Register(m)
 	profiles.Register(m)
 	cfg.Register(sections{m: m})

@@ -3,7 +3,6 @@ package sessions
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -22,8 +21,6 @@ import (
 func crossingStore(t *testing.T) (*store, string) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
-	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
 	self, err := running.Join(dir, running.Process{Purpose: running.AsServer})
@@ -105,6 +102,7 @@ func storedObject(t *testing.T, st *store, query string, args ...any) map[string
 // moved into a profile namespace keeps what follows the namespace it left (upstream session_key_profile and
 // profile_from_session_key_namespace)
 func TestKeyProfileReadsTheChatNamespace(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]string{"agent:main:telegram:dm:1": "default", "agent:main~:telegram:dm:1": "main",
 		"agent:work:telegram:dm:1": "work", "agent:work:": "work", "agent:default:x": "default"} {
 		if got, ok := KeyProfile(key); !ok || got != want {
@@ -145,6 +143,7 @@ func TestKeyProfileReadsTheChatNamespace(t *testing.T) {
 // namespace cross nothing. Each crossing counts every message row of its session and marks a session the admission or worker ledger refers
 // to (upstream find_crossed_profile_sessions)
 func TestCrossedListsEachKind(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	said := func(text string) *sessionsv1.Message {
@@ -196,6 +195,7 @@ func TestCrossedListsEachKind(t *testing.T) {
 // A store with no file reads empty and its fixers change nothing, and none of them makes the file (upstream
 // test_a_read_only_handle_on_a_missing_store_reads_empty_and_creates_nothing)
 func TestProfileRepairReadsNothingWithoutAFile(t *testing.T) {
+	t.Parallel()
 	st, path := crossingStore(t)
 	ctx := t.Context()
 	a := admin{st}
@@ -233,6 +233,7 @@ func TestProfileRepairReadsNothingWithoutAFile(t *testing.T) {
 // writing nothing then, and DropRoutingRows deletes by scope and key (upstream list_gateway_routing_rows, gateway_routing_row,
 // insert_gateway_routing_rows_if_absent and delete_gateway_routing_rows)
 func TestRoutingRowsReadAddAndDrop(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	a := admin{st}
@@ -305,6 +306,7 @@ func TestRoutingRowsReadAddAndDrop(t *testing.T) {
 // of the chat on the app carry, leaving out a key in no profile namespace, another app and another chat (upstream count_messages_all and
 // key_profiles_for_chat)
 func TestMessageRowsAndChatProfiles(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	a := admin{st}
@@ -337,6 +339,7 @@ func TestMessageRowsAndChatProfiles(t *testing.T) {
 // its own profile, no profile namespace or a profile that does not exist stays, and a second relabel changes nothing (upstream
 // relabel_sessions_to_key_profile)
 func TestRelabelMovesToTheKeyProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	a := admin{st}
@@ -388,6 +391,7 @@ func TestRelabelMovesToTheKeyProfile(t *testing.T) {
 // session whose parent is in its own profile, also one whose parent came back to its profile since, stays as it is, and a second sever
 // changes nothing (upstream sever_crossed_parents)
 func TestSeverDetachesOnlyWhileTheParentIsElsewhere(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	a := admin{st}

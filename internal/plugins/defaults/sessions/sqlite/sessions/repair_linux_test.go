@@ -16,6 +16,7 @@ import (
 // Another process that holds a rollback journal database refuses the repair, forced or not, before anything is probed, copied or
 // counted, even though such a holder takes no lock SQLite's own probe would see, and the damaged file stays as it was
 func TestRepairRefusesAFileAnotherProcessHolds(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	rawRun(t, path, "PRAGMA journal_mode=DELETE")
 	doubleSearchEntry(t, path)
@@ -38,6 +39,7 @@ func TestRepairRefusesAFileAnotherProcessHolds(t *testing.T) {
 // Another process that keeps the write-ahead log and the shared memory of the file open after their names were removed writes a
 // generation of the file that the path no longer names, and refuses the repair before anything is copied or counted
 func TestRepairRefusesWhileAnotherProcessHoldsARemovedLog(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	logs := []*os.File{reapTestFile(t, path+"-wal"), reapTestFile(t, path+"-shm")}
@@ -61,6 +63,7 @@ func TestRepairRefusesWhileAnotherProcessHoldsARemovedLog(t *testing.T) {
 // A journal whose size can't be read for a reason other than its absence stops the copy before it starts, so the repair never copies a
 // database whose files it can't account for
 func TestSnapshotDeadlineOfAnUnreadableJournal(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	if err := os.WriteFile(path, []byte("small"), 0o600); err != nil {
 		t.Fatal(err)

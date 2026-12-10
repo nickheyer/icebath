@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,12 @@ const requestDeadline = 15 * time.Second
 
 // bodyLimit caps the bytes read from one body
 const bodyLimit = 64 << 20
+
+// What is read of the body of a rejection, which is not waited on: what of it comes within half a second, at most 64 KiB
+const (
+	rejectionLimit = 64 << 10
+	rejectionWait  = 500 * time.Millisecond
+)
 
 // routing has what a route carries on the provider requests made outside its transport, such as a model listing or a window probe,
 // when they go to the route's origin. headers has what the provider adds (ANTHROPIC_CUSTOM_HEADERS, OpenAI-Project and the provider's
@@ -257,10 +264,14 @@ func (a *answer) object() map[string]any {
 // redirect that is not followed is the answer
 func send(ctx context.Context, env httpx.Env, method, target string, headers map[string]string, body []byte, timeout time.Duration, follow bool) (*answer,
 	error) {
+	// Nothing is sent inside the offline scope, and nothing is noted for a listing either
+	if IsOffline(ctx) {
+		return nil, ErrOffline
+	}
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, min(requestDeadline, 3*timeout))
+	ctx, cancel := context.WithTimeout(ctx, requestDeadline)
 	defer cancel()
 	target, headers = carried(ctx, target, headers)
 	var reader io.Reader
@@ -313,19 +324,57 @@ func send(ctx context.Context, env httpx.Env, method, target string, headers map
 			u.Status = response.StatusCode
 		}
 	})
-	stream := io.Reader(response.Body)
-	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") && !response.Uncompressed {
-		zipped, err := gzip.NewReader(response.Body)
-		if err != nil {
-			return nil, err
-		}
-		stream = zipped
+	answered := &answer{status: response.StatusCode, header: response.Header}
+	read := &paced{body: response.Body, wait: timeout}
+	read.timer = time.AfterFunc(timeout, func() {
+		read.idle.Store(true)
+		cancel()
+	})
+	defer read.timer.Stop()
+	limit := int64(bodyLimit)
+	if !answered.ok() {
+		// A rejection is not waited on for its body: what of it comes at once is kept, for a reader that tells refusals apart by their
+		// words, and the rest is left unread
+		limit = rejectionLimit
+		cut := time.AfterFunc(rejectionWait, cancel)
+		defer cut.Stop()
 	}
-	data, err := io.ReadAll(io.LimitReader(stream, bodyLimit))
-	if err != nil {
+	stream := io.Reader(read)
+	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") && !response.Uncompressed {
+		zipped, err := gzip.NewReader(read)
+		switch {
+		case err == nil:
+			stream = zipped
+		case answered.ok():
+			return nil, err
+		default:
+			return answered, nil
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(stream, limit))
+	answered.body = data
+	if err != nil && answered.ok() {
 		return nil, err
 	}
-	return &answer{status: response.StatusCode, header: response.Header, body: data}, nil
+	return answered, nil
+}
+
+// paced reads the body of an answer and cancels its request once a read waits longer than wait for the next bytes, as a read timeout of
+// the socket would; that read then fails with os.ErrDeadlineExceeded
+type paced struct {
+	body  io.Reader
+	wait  time.Duration
+	timer *time.Timer
+	idle  atomic.Bool
+}
+
+func (p *paced) Read(b []byte) (int, error) {
+	p.timer.Reset(p.wait)
+	n, err := p.body.Read(b)
+	if err != nil && !errors.Is(err, io.EOF) && p.idle.Load() {
+		err = os.ErrDeadlineExceeded
+	}
+	return n, err
 }
 
 // trusted sends each hop of a request to the route's origin through the transport that checks the server as the provider's settings say,

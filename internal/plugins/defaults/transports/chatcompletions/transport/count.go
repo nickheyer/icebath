@@ -32,8 +32,8 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	root := strings.TrimSuffix(c.base(), "/v1")
 	bounded, cancel := context.WithTimeout(ctx, countTimeout)
 	defer cancel()
-	if p.llamacpp {
-		return c.llamaCount(bounded, p, root)
+	if p.templated {
+		return c.renderedCount(bounded, p, root)
 	}
 	body := map[string]any{"model": p.body["model"], "messages": p.body["messages"], "add_generation_prompt": true}
 	for _, field := range []string{"tools", "chat_template_kwargs"} {
@@ -53,9 +53,9 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	return *answer.Count, nil
 }
 
-// The tokens llama.cpp's server reads for the request: the prompt its chat template renders, tokenized as a completion is, with the
-// special tokens it adds and those the prompt writes
-func (c *client) llamaCount(ctx context.Context, p *prepared, root string) (int, error) {
+// The tokens a server that renders requests with the model's chat template reads for the request: the prompt the template renders,
+// tokenized as a completion is, with the special tokens it adds and those the prompt writes
+func (c *client) renderedCount(ctx context.Context, p *prepared, root string) (int, error) {
 	body := map[string]any{}
 	for key, value := range p.body {
 		switch key {

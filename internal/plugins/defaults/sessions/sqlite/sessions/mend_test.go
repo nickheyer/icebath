@@ -41,6 +41,7 @@ func mendRowCount(t *testing.T, st *store, id string) int {
 // the new version; sent again as it was read, it writes nothing; sent with a version the row no longer has, the row as stored is adopted
 // and stays. A uid with a version names the newest active row of the uid the same way (upstream test_row_snapshot_contract.py)
 func TestAppendBatchRepairsAndAdoptsByVersion(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "q"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "first"})
 	read := pruneRows(t, st, id, sessions.Model)[1]
@@ -90,6 +91,7 @@ func TestAppendBatchRepairsAndAdoptsByVersion(t *testing.T) {
 // it, and leaves a row of another role as it is. An id of another session or of a row of another role names nothing, so the message is
 // stored as new (upstream resolve_and_repair_transcript_batch)
 func TestAppendBatchNamesRowsByID(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "q"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "kept"})
 	read := pruneRows(t, st, id, sessions.Model)
@@ -141,6 +143,7 @@ func TestAppendBatchNamesRowsByID(t *testing.T) {
 // row's text as a load hands it out, and a token count, call uids and a summary flag it left out stand for the row's. It takes the row
 // state of that row. A restored message with other text is an edit and is stored (upstream test_restored_from_store_contract.py)
 func TestAppendBatchSkipsRestoredReplays(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "  hello  "},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Tokens: 7, ToolCalls: []*sessionsv1.ToolCall{{Id: "c1", Name: "terminal", Arguments: "{}"}}})
 	read := pruneRows(t, st, id, sessions.Model)
@@ -167,6 +170,7 @@ func TestAppendBatchSkipsRestoredReplays(t *testing.T) {
 // gets a new uid, and the session counts the tool calls again. A display kind another writer stamped on the row is lent to a message that
 // lacks it, and a typed ask goes with the text it was taken from
 func TestAppendBatchRepairKeepsCallUIDsAndLendsTheDisplay(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "run"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "calling", ToolCalls: []*sessionsv1.ToolCall{
 			{Id: "x", Name: "terminal", Arguments: "{}"}, {Id: "y", Name: "terminal", Arguments: "{}"}}})
@@ -203,6 +207,7 @@ func TestAppendBatchRepairKeepsCallUIDsAndLendsTheDisplay(t *testing.T) {
 
 // A message that names a row a compaction folded names the one active copy of it with the same stored columns, which takes the repair
 func TestAppendBatchNamesTheActiveCopyOfAFoldedRow(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "q"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "a"})
 	read := pruneRows(t, st, id, sessions.Model)[1]
@@ -226,6 +231,7 @@ func TestAppendBatchNamesTheActiveCopyOfAFoldedRow(t *testing.T) {
 
 // The part of a row an append lent reaches a worker's annotation as the JSON object the wire carries, with the marker that names a part
 func TestLendRowsWritesTheWireObjects(t *testing.T) {
+	t.Parallel()
 	notes := make([]workers.Annotation, 4)
 	whole := &sessionsv1.Message{Id: 4, Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "won", Version: "v4"}
 	done := []rowOutcome{
@@ -272,6 +278,7 @@ func mendRestored(t *testing.T, st *store, id string, restored bool) []*sessions
 // that carries its own display kind leaves the row's as stored and is lent nothing. A reaction is no part of the row, so the version still
 // holds after one, and a typed ask stays while the text it was taken from stays (upstream test_row_snapshot_contract.py)
 func TestAppendBatchLendsOnlyTheDisplayTheMessageLacks(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "ask", Refused: "refused for safety"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "draft", Display: "hidden"})
 	read := pruneRows(t, st, id, sessions.Model)
@@ -308,6 +315,7 @@ func TestAppendBatchLendsOnlyTheDisplayTheMessageLacks(t *testing.T) {
 // stored token count, while the same message named by its id without a version adopts the reply's stored text. A fresh message that copies
 // a stored uid carries no version and is not marked Restored, so it names no row and is stored (upstream test_unaddressed_rewrite_identity.py)
 func TestAppendBatchKeepsTheStoredTokenCount(t *testing.T) {
+	t.Parallel()
 	for _, addressed := range []bool{false, true} {
 		st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "before repair", Tokens: 42})
 		read := pruneRows(t, st, id, sessions.Model)[0]
@@ -338,6 +346,7 @@ func TestAppendBatchKeepsTheStoredTokenCount(t *testing.T) {
 // model or provider records changed, and a restored copy of a row that was rewound, while a restored copy that replays its active row is
 // not (upstream test_restored_from_store_contract.py and test_restored_row_reinsert_guard.py)
 func TestAppendBatchStoresRestoredCopiesThatDiffer(t *testing.T) {
+	t.Parallel()
 	seeded := func() (*store, string) {
 		return pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first turn"},
 			&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "first reply", Sent: "first reply [wire]",
@@ -385,6 +394,7 @@ func TestAppendBatchStoresRestoredCopiesThatDiffer(t *testing.T) {
 // holding bytes that are no UTF-8 are written with the replacement character, so the version the message takes is the one its row reads
 // back with. A restored result replays its row whatever reasoning it carries, since storing it again would store none
 func TestAppendBatchRewritesAsInsertStores(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	reply := proto.CloneOf(turn[1])
 	reply.Reasoning, reply.FinishReason = "plan \xff b", "stop\xff"
@@ -410,6 +420,7 @@ func TestAppendBatchRewritesAsInsertStores(t *testing.T) {
 // The effect disposition of a result is a column the message owns: a repair that changes it writes it and moves the version, the same value
 // sent again writes nothing, and a restored copy that holds another one is stored as new (upstream transcript_repair.py _OWNED_COLUMNS)
 func TestAppendBatchOwnsTheEffectDisposition(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	result := proto.CloneOf(turn[2])
 	result.EffectDisposition = "unknown"
@@ -443,6 +454,7 @@ func TestAppendBatchOwnsTheEffectDisposition(t *testing.T) {
 // owns, and its refusal notice, admission and once key, the parts of the display metadata a copy keeps. A copy that differs in one of them
 // is not that row's copy, so the repair lands on the folded row it named and the copy keeps its text (upstream _active_message_row)
 func TestAppendBatchTakesOnlyAnExactCopyOfAFoldedRow(t *testing.T) {
+	t.Parallel()
 	for _, differs := range []string{
 		"",
 		`display_metadata = '{"content_refused":{"notice":"refused"}}'`,

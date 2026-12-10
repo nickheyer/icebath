@@ -7,6 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
@@ -140,14 +143,60 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	case bot.Peer == "" && bot.Profile == me.Profile:
 		return refused("You can't message yourself. Pick a teammate from the roster.", "self", nil, nil), nil
 	}
-	from := mail.Author{Kind: mail.FromBot, Profile: me.Profile, Handle: me.Handle, Name: me.Name, Session: call.SessionID}
-	sent, _, err := r.relay.Send(ctx, relay.Compose(from, bot, body))
+	// The recipient by the author id a turn its message starts there carries
+	key := tools.BotID(bot.Profile, "")
+	if bot.Peer != "" {
+		key = tools.BotID(bot.There, bot.Peer)
+	}
+	chains := r.relay.Chains()
+	// A turn that answers a notice icebath sent itself goes on with the exchange rather than ending it as a person's message does
+	if call.Env.Notice {
+		if err := chains.Woke(ctx, me.Profile, hooks.TurnOf(ctx).ID, mail.ChainGuardOf(cfg)); err != nil {
+			return refused(strs.Full(err.Error())+" The message was NOT sent, so it is safe to send it again.", "not_sent", nil, nil), nil
+		}
+	}
+	admission, err := chains.Admit(ctx, me.Profile, []string{key}, body, hooks.TurnOf(ctx).ID, call.Env.Author, mail.ChainGuardOf(cfg))
 	if err != nil {
 		return refused(strs.Full(err.Error())+" The message was NOT sent, so it is safe to send it again.", "not_sent", nil, nil), nil
 	}
+	if admission.Refusal != "" {
+		return refused(admission.Refusal, "exchange_limit", nil, nil), nil
+	}
+	if why, ok := admission.Refused[key]; ok {
+		return refused(why, "exchange_refused", nil, nil), nil
+	}
+	message := body
+	if admission.Quiet[key] && !strings.Contains(body, roster.NoReply) {
+		message = roster.NoReply + " " + body
+	}
+	// The bot that receives a message marked as needing no answer sends nothing back, whoever marked it
+	quiet := strings.Contains(message, roster.NoReply)
+	release := func() {
+		if err := chains.Release(context.WithoutCancel(ctx), admission, key); err != nil {
+			log.Warn().Str("to", key).Err(err).Msg("A bot message that was not sent could not be taken back from its exchange")
+		}
+	}
+	if n := utf8.RuneCountInString(message); n > mail.MaxMessage {
+		release()
+		return refused(fmt.Sprintf("message too long (%d characters with the %s mark > %d). Send the essentials, and share large "+
+			"content as a file path instead.", n, roster.NoReply, mail.MaxMessage), "invalid", nil, nil), nil
+	}
+	from := mail.Author{Kind: mail.FromBot, Profile: me.Profile, Handle: me.Handle, Name: me.Name, Session: call.SessionID,
+		Hops: admission.Hops()}
+	sent, _, err := r.relay.Send(ctx, relay.Compose(from, bot, message))
+	if err != nil {
+		release()
+		return refused(strs.Full(err.Error())+" The message was NOT sent, so it is safe to send it again.", "not_sent", nil, nil), nil
+	}
 	if sent.Status == mail.Refused {
+		release()
 		return tools.JSON(map[string]any{"status": sent.Status, "delivery_id": sent.ID, "to": "@" + bot.Handle, "reason": sent.Reason,
 			"error": sent.Error + " The message was NOT sent, so it is safe to send it again later."}), nil
+	}
+	if quiet {
+		return tools.JSON(map[string]any{"status": mail.Queued, "delivery_id": sent.ID, "to": "@" + bot.Handle, "expects_reply": false,
+			"detail": "Sent to @" + bot.Handle + " as a message that needs no answer: no reply comes back and nothing will wake you for it. " +
+				"Do NOT wait, poll or resend. Finish your reply now."}), nil
 	}
 	return tools.JSON(map[string]any{"status": mail.Queued, "delivery_id": sent.ID, "to": "@" + bot.Handle,
 		"detail": "Message queued for @" + bot.Handle + ": this acknowledges the handoff, not a reply. Do NOT wait, poll or resend. Finish " +

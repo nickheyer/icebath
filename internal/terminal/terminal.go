@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -224,6 +225,9 @@ type Terminal struct {
 	Jobs *Jobs
 	// Hook points the output of background processes passes through on its way to the model
 	hooks *hooks.Hooks
+	// Name of the tool whose log action reads the whole output of a background process, as the plugin offering it set it, which a notice
+	// with its output cut points the agent at
+	logTool atomic.Value
 	// Variables the providers, the speech services and the secret stores read their keys, addresses and headers from for a profile. They
 	// are managed: no command of the profile gets one and no passthrough list gives one. Read as each command starts
 	managing func(cfg *config.Config) []string
@@ -320,6 +324,18 @@ func checkProfileFiles(_ *config.Config, _ string, value any) error {
 		}
 	}
 	return nil
+}
+
+// Names the tool whose log action reads the whole output of a background process, so a notice whose output was cut tells the agent where
+// the rest is
+func (t *Terminal) Logging(tool string) {
+	t.logTool.Store(strings.TrimSpace(tool))
+}
+
+// Tool whose log action reads the whole output of a background process, empty while no plugin named one
+func (t *Terminal) logging() string {
+	tool, _ := t.logTool.Load().(string)
+	return tool
 }
 
 // Adds a registrant. A registry nested in the host reaches it through Host
@@ -1139,6 +1155,10 @@ func (t *Terminal) Probe(ctx context.Context, cfg *config.Config, backend Backen
 		return probed
 	}
 	probed = t.probe(ctx, cfg, backend)
+	if ctx.Err() != nil {
+		// A probe the build stopped told nothing of the backend, so the next build probes again
+		return probed
+	}
 	t.mu.Lock()
 	t.probes[key] = probed
 	t.mu.Unlock()

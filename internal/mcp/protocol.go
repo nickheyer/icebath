@@ -145,10 +145,11 @@ type ContentBlock struct {
 
 // Payload of an embedded resource or of one resources/read entry
 type ResourceContents struct {
-	URI      string  `json:"uri"`
-	MimeType string  `json:"mimeType,omitempty"`
-	Text     *string `json:"text,omitempty"`
-	Blob     *string `json:"blob,omitempty"`
+	URI      string         `json:"uri"`
+	MimeType string         `json:"mimeType,omitempty"`
+	Text     *string        `json:"text,omitempty"`
+	Blob     *string        `json:"blob,omitempty"`
+	Meta     map[string]any `json:"_meta,omitempty"`
 }
 
 // Answer of tools/call
@@ -284,6 +285,7 @@ type Resource struct {
 // Answer of resources/read
 type ReadResourceResult struct {
 	Contents []*ResourceContents `json:"contents"`
+	Meta     map[string]any      `json:"_meta,omitempty"`
 }
 
 type PromptArgument struct {
@@ -309,6 +311,7 @@ type PromptMessage struct {
 type GetPromptResult struct {
 	Description string           `json:"description,omitempty"`
 	Messages    []*PromptMessage `json:"messages"`
+	Meta        map[string]any   `json:"_meta,omitempty"`
 }
 
 // notifications/progress

@@ -20,7 +20,7 @@ import (
 const (
 	// How often the supervisor looks at the server, at the idle models, and at the windows the free memory allows
 	watchEvery = 2 * time.Second
-	sweepEvery = 2 * time.Minute
+	SweepEvery = 2 * time.Minute
 	refitEvery = 30 * time.Second
 	// standbyEvery pauses a retry after the supervise lock failed to open.
 	standbyEvery = 15 * time.Second
@@ -151,7 +151,7 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 			e.Stop(cfg)
 			continue
 		}
-		if unload := e.idleUnload(); unload > 0 && time.Since(swept) > min(sweepEvery, unload/2) {
+		if unload := e.IdleUnload(); unload > 0 && time.Since(swept) > min(SweepEvery, unload/2) {
 			swept = time.Now()
 			used := e.Used()
 			for _, m := range listed {

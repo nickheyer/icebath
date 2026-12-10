@@ -155,6 +155,7 @@ var (
 // view when the copy is shown to the user, kept as folded history when the copy is for the model alone, so the user sees each message once
 // either way, and the rest is folded (upstream test_carried_noncontiguous_originals_are_rewound_and_the_rest_archived)
 func TestCompactionSupersedesTheMessagesItCarries(t *testing.T) {
+	t.Parallel()
 	for _, modelOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("copies for the model alone %v", modelOnly), func(t *testing.T) {
 			st, id, _, _ := compressionStore(t, "")
@@ -211,6 +212,7 @@ func TestCompactionSupersedesTheMessagesItCarries(t *testing.T) {
 // without anything to go on, or with a time two rows share, it names nothing and its row stays folded history
 // (upstream test_carried_identity_resolution_matrix)
 func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
+	t.Parallel()
 	at := func(second int) *timestamppb.Timestamp {
 		return timestamppb.New(time.Date(2026, 9, 28, 10, 0, second, 250_000_000, time.UTC))
 	}
@@ -292,6 +294,7 @@ func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
 // are moved behind the summary, and a held message that was never stored keeps the proof (upstream
 // test_a_holding_proof_archives_only_what_it_covers_and_clones_the_rest)
 func TestAProofFoldsOnlyWhatItCoversAndMovesTheRest(t *testing.T) {
+	t.Parallel()
 	st, id, _, row := compressionStore(t, "")
 	a, gap, c := plainMessage(sessionsv1.Role_ROLE_USER, "held a"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "unseen gap"),
 		plainMessage(sessionsv1.Role_ROLE_USER, "held c")
@@ -330,6 +333,7 @@ func TestAProofFoldsOnlyWhatItCoversAndMovesTheRest(t *testing.T) {
 // The messages a compaction stores lead the model's view under the ids it stamped on them, none of them an id a message had before
 // (upstream test_compaction_returns_the_ids_its_replacement_rows_received)
 func TestCompactionStampsTheIdsOfItsMessages(t *testing.T) {
+	t.Parallel()
 	st, id, _, _ := compressionStore(t, "")
 	one, two := plainMessage(sessionsv1.Role_ROLE_USER, "one"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "two")
 	coverageAppend(t, st, id, one, two)
@@ -356,6 +360,7 @@ func TestCompactionStampsTheIdsOfItsMessages(t *testing.T) {
 // A proof that holds nothing folds nothing: every active message moves behind the summary (upstream
 // test_an_empty_proof_preserves_every_active_row)
 func TestAnEmptyProofKeepsEveryActiveMessage(t *testing.T) {
+	t.Parallel()
 	st, id, _, _ := compressionStore(t, "")
 	coverageAppend(t, st, id, plainMessage(sessionsv1.Role_ROLE_USER, "one"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "two"))
 	if err := coverageCompact(t, st, id, compaction{through: math.MaxInt64, messages: []*sessionsv1.Message{coverageSummary(sessionsv1.Role_ROLE_ASSISTANT,
@@ -371,6 +376,7 @@ func TestAnEmptyProofKeepsEveryActiveMessage(t *testing.T) {
 // nothing, and a stored message that matches no row, text two rows share and a message with pictures give up the proof, so the watermark
 // folds everything (upstream test_unresolved_held_decides_between_the_proof_and_the_watermark_path)
 func TestHeldMessagesWithoutAnIdDecideBetweenTheProofAndTheWatermark(t *testing.T) {
+	t.Parallel()
 	picture := []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1, 2, 3}}}
 	cases := []struct {
 		name string
@@ -413,6 +419,7 @@ func TestHeldMessagesWithoutAnIdDecideBetweenTheProofAndTheWatermark(t *testing.
 // A compaction whose summary lock another holder has is refused before any row moves, and its settings patch is not written either
 // (upstream test_a_refused_held_compaction_changes_nothing)
 func TestARefusedProvedCompactionChangesNothing(t *testing.T) {
+	t.Parallel()
 	st, id, exec, row := compressionStore(t, "")
 	one, two := plainMessage(sessionsv1.Role_ROLE_USER, "one"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "two")
 	coverageAppend(t, st, id, one, two)
@@ -437,6 +444,7 @@ func TestARefusedProvedCompactionChangesNothing(t *testing.T) {
 // shown takes the original out of view; a copy for the model alone, the way the agent carries a message, leaves the original shown
 // (upstream test_held_row_above_watermark_is_carried_once, #137197)
 func TestAMessageCarriedPastTheWatermarkIsStoredOnce(t *testing.T) {
+	t.Parallel()
 	summaryText := "[CONTEXT COMPACTION] summary of the earlier turns"
 	for _, agent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("copies for the model alone %v", agent), func(t *testing.T) {
@@ -497,6 +505,7 @@ func TestAMessageCarriedPastTheWatermarkIsStoredOnce(t *testing.T) {
 // A carried message stands only for the stored message it is: a message with the same text and time, a newer message under its uid and a
 // message another writer stored with its text each stay in the model's view (upstream test_a_colliding_stored_row_is_never_dropped)
 func TestACollidingStoredMessageIsNeverDropped(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "")
 	coverageAppend(t, st, id, coverageTurns()...)
@@ -537,6 +546,7 @@ func TestACollidingStoredMessageIsNeverDropped(t *testing.T) {
 // stored now, with the row's text kept whole inside the summary, carries it and the row stays folded history
 // (upstream test_a_rewritten_carry_claims_only_what_the_compressor_rewrote)
 func TestARewrittenCarryClaimsOnlyWhatTheCompressorRewrote(t *testing.T) {
+	t.Parallel()
 	summaryText := "[CONTEXT COMPACTION] summary of the earlier turns"
 	for _, versioned := range []bool{false, true} {
 		t.Run(fmt.Sprintf("a copy with the version of its row %v", versioned), func(t *testing.T) {
@@ -581,6 +591,7 @@ func TestARewrittenCarryClaimsOnlyWhatTheCompressorRewrote(t *testing.T) {
 // repair left, so the messages another writer stored that the compressor never held stay in the model's view, and a carried tail leaves
 // none of its originals summarized beside its copy (upstream test_repaired_history_commit_coverage.py)
 func TestARepairedHistoryCommitFoldsOnlyTheHeldMessages(t *testing.T) {
+	t.Parallel()
 	const summaryText = "summary of the held rows"
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
 	say := plainMessage
@@ -700,6 +711,7 @@ func TestARepairedHistoryCommitFoldsOnlyTheHeldMessages(t *testing.T) {
 // text: a merged run and a record of a dropped message match their stored messages either way, a record two rows match names none, and a
 // held message that counts more messages than it records gives up the proof
 func TestMergedRunsAndRecordsMatchEitherText(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "")
 	first := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first", Sent: "first as sent"}
@@ -746,6 +758,7 @@ func TestMergedRunsAndRecordsMatchEitherText(t *testing.T) {
 
 // Two runs of stored user messages that join to the merged text can't be told apart, so the run names nothing
 func TestAMergedRunTwoRunsShareNamesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "")
 	coverageAppend(t, st, id, plainMessage(sessionsv1.Role_ROLE_USER, "a"), plainMessage(sessionsv1.Role_ROLE_USER, "b"),
@@ -770,6 +783,7 @@ func TestAMergedRunTwoRunsShareNamesNothing(t *testing.T) {
 
 // A text sits in another as whole lines only with nothing but white space between it and the line edges, at any of its occurrences
 func TestHoldsAsBlock(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		inner, outer string
 		want         bool
@@ -793,6 +807,7 @@ func TestHoldsAsBlock(t *testing.T) {
 // A copy has its pictures replaced when it keeps fewer of them, in order, and its model text is the stored one with one line of note after
 // it; another kept text or a longer note is another version
 func TestImagesReplaced(t *testing.T) {
+	t.Parallel()
 	one, two := &sessionsv1.Media{MimeType: "image/png", Data: []byte{1}}, &sessionsv1.Media{MimeType: "image/png", Data: []byte{2}}
 	stored := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "  look", Media: []*sessionsv1.Media{one, two}}
 	note := "[Attached image stripped after compression]"
@@ -827,6 +842,7 @@ func TestImagesReplaced(t *testing.T) {
 
 // Time stamps a gateway writes at the start of a text are left out, each with the white space after it, and anything else stays
 func TestStripStamps(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"[Mon 2026-09-28 10:00:00 UTC] [2026-09-28T10:00:00+02:00]  hi": "hi",
 		"[Mon 2026-09-28 10:00:00] hi":                                  "hi",
@@ -845,6 +861,7 @@ func TestStripStamps(t *testing.T) {
 // The tail window widens by each message merged away inside it, the uncounted messages of a tail count the merges it does not list and the
 // drops it counts, and the slots count the claims of tail messages
 func TestTailWindowsAndCounts(t *testing.T) {
+	t.Parallel()
 	summarized := []int64{1, 2, 3, 4, 5, 6}
 	for _, c := range []struct {
 		merged map[int64]bool
@@ -876,6 +893,7 @@ func TestTailWindowsAndCounts(t *testing.T) {
 // messages join to, a count of one, and a count below zero (upstream test_a_merged_user_run_is_named_and_an_unheld_row_survives and
 // test_a_merged_run_that_names_no_rows_abandons_the_proof)
 func TestAMergedUserRunIsNamedAndAnUnheldMessageMoves(t *testing.T) {
+	t.Parallel()
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
 	cases := []struct {
 		name   string
@@ -923,6 +941,7 @@ func TestAMergedUserRunIsNamedAndAnUnheldMessageMoves(t *testing.T) {
 // alone names two messages. A record that matches no single message gives up the proof, so the watermark folds every message (upstream
 // test_a_retired_row_is_named_by_its_tool_call_id and test_a_retired_row_matching_no_single_row_abandons_the_proof)
 func TestARecordNamesTheDroppedMessageByItsCallID(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, call string
 		want       []string
@@ -968,6 +987,7 @@ func TestARecordNamesTheDroppedMessageByItsCallID(t *testing.T) {
 // them, and the message before them stays summarized. A tail copy the user is shown under the uid of its message takes the original out of
 // view, and so the folded message whose text it holds (upstream test_a_folded_rows_own_record_names_it_in_the_carried_tail)
 func TestAFoldedMessagesOwnRecordNamesItInTheTail(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "")
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
@@ -1030,6 +1050,7 @@ func TestAFoldedMessagesOwnRecordNamesItInTheTail(t *testing.T) {
 // message, whose text the shown tail copy holds, leaves the view in every case (upstream
 // test_the_watermark_path_rewinds_every_row_a_carried_message_stands_for)
 func TestTheWatermarkTailWidensByWhatACarriedMessageStandsFor(t *testing.T) {
+	t.Parallel()
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
 	cases := []struct {
 		name    string
@@ -1075,6 +1096,7 @@ func TestTheWatermarkTailWidensByWhatACarriedMessageStandsFor(t *testing.T) {
 // the user keeps seeing each stored message once, at its own row, the way the agent's compactions, whose copies are all for the model alone,
 // leave the display
 func TestAModelOnlyTailCopyLeavesTheMergedMessageShown(t *testing.T) {
+	t.Parallel()
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
 	st, id, _, _ := compressionStore(t, "")
 	a, b, r := plainMessage(user, "a"), plainMessage(user, "b"), plainMessage(assistant, "r")
@@ -1106,6 +1128,7 @@ func TestAModelOnlyTailCopyLeavesTheMergedMessageShown(t *testing.T) {
 // a leading message is kept as it is stored only with the row's pictures; and a held copy with other pictures claims no row stored past the
 // watermark (upstream _row_identity, whose content holds the pictures)
 func TestARowIdentityHoldsItsPictures(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "")
 	at := timestamppb.New(time.Date(2026, 9, 28, 10, 0, 0, 0, time.UTC))

@@ -5,10 +5,15 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
+
+// KeepWait is the longest the bookkeeping of a helper call that answered may take, its price looked up and its usage stored, whatever
+// stopped the caller
+const KeepWait = 10 * time.Second
 
 // What the calls of one task of a profile took in this process, on every route they answered on
 type Spent struct {
@@ -53,7 +58,9 @@ func (a *Auxiliary) spend(ctx context.Context, cfg *config.Config, task, of stri
 	}
 	usd, priced := 0.0, false
 	if a.models != nil && used != (provider.Usage{}) {
-		cost := a.models.Cost(context.WithoutCancel(ctx), cfg, route, used)
+		pricing, cancel := context.WithTimeout(context.WithoutCancel(ctx), KeepWait)
+		cost := a.models.Cost(pricing, cfg, route, used)
+		cancel()
 		usd, priced = cost.Amount(), cost.USD != nil
 	}
 	a.spent.mu.Lock()

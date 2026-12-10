@@ -14,16 +14,18 @@ import (
 // Whether every connection of the process tries the IPv4 addresses of a host first, as network.force_ipv4 says, changed while it runs
 var ipv4 atomic.Bool
 
-// Makes http.DefaultTransport dial as every connection of icebath dials, once: what a library builds its own client from, cloning it
+// Makes http.DefaultTransport dial and ping its HTTP/2 connections as every connection of icebath does, once: what a library builds its
+// own client from, cloning it
 var defaulted sync.Once
 
 // Has every connection the process opens from now on try the IPv4 addresses of a host first, or its addresses in the order the system
 // gives them, clients made before included: for networks whose IPv6 route only times out. The first call has http.DefaultTransport dial
-// as Dial does, so it is made before anything else of the process dials
+// as Dial does and ping its quiet HTTP/2 connections as Lively says, so it is made before anything else of the process dials
 func PreferIPv4(on bool) {
 	defaulted.Do(func() {
 		if transport, ok := http.DefaultTransport.(*http.Transport); ok {
 			transport.DialContext = Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
+			transport.HTTP2 = Lively()
 		}
 	})
 	ipv4.Store(on)

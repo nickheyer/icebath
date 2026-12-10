@@ -173,7 +173,7 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	a.tell(ask.Profile, SudoEvent{Ask: ask})
 	a.mu.Unlock()
 	human := hooks.HumanInput{Kind: "sudo", ID: ask.ID, Session: session, SessionKey: session, Platform: "cli", Prompt: ask.Command,
-		Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
+		Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx), DataUse: hooks.TurnOf(ctx).DataUse}
 	t.hooks.Fire(ctx, cfg, human)
 	wait, cancel := context.WithTimeout(ctx, sudoAskWait)
 	defer cancel()

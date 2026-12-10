@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -137,9 +140,12 @@ func (f *follow) answer(ctx context.Context) {
 		return
 	}
 	request := runner.Request{Profile: d.Target, Source: Source, Origin: origin(d.ID, d.Tries+1), Title: f.title(), Session: session,
-		Text: d.Text, Watch: f.watch}
+		Text: d.Text, Author: f.author(), Watch: f.watch}
+	guard := mail.ChainGuardOf(r.config.In(d.Target))
+	f.handed(ctx, request.Author, guard)
 	run, err := r.host.Dispatch(ctx, request, f.ran)
 	if err != nil {
+		f.returned(ctx, "", guard)
 		if errors.Is(err, runner.ErrStopping) {
 			f.requeue(ctx, false)
 			return
@@ -162,14 +168,83 @@ func (f *follow) answer(ctx context.Context) {
 		f.lost = true
 		f.mu.Unlock()
 		f.stop(lostWhy, false, false)
-		<-f.ended
+		if f.awaited(ctx) {
+			f.returned(ctx, run.Reply.Turn, guard)
+		}
 		return
 	}
 	f.delivery = launched
 	log.Info().Str("delivery", d.ID).Str("to", d.Target).Str("from", d.Author.Handle).Int("try", launched.Tries).Str("run", run.ID).
 		Msg("A bot answers a message")
-	f.follow(ctx)
+	if !f.follow(ctx) {
+		// The relay or icebath stops while the run goes on: the claim is let go where it stands, and the icebath that takes the delivery
+		// up next settles it from the record of the run
+		f.free(ctx)
+		return
+	}
+	f.returned(ctx, run.Reply.Turn, guard)
 	f.conclude(ctx, run.Reply)
+}
+
+// Waits for the run of the delivery to end, while the relay and the runner host go on. Whether it ended
+func (f *follow) awaited(ctx context.Context) bool {
+	select {
+	case <-f.ended:
+		return true
+	case <-ctx.Done():
+	case <-f.relay.host.Context().Done():
+	}
+	select {
+	case <-f.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Who wrote what the run of the delivery answers, as its turn names it: a bot of this icebath as bot:<profile> and a bot of a peer as
+// bot:<handle there> under the peer's name, each with the message of the exchange its chain counted. The answering bot for an answer. A
+// bot of an icebath the profile does not know, which can't be messaged back, and a person of another icebath or a job by name alone. Zero
+// for a person of this icebath, whose message reads as though typed in the Bot Session
+func (f *follow) author() tools.Author {
+	d := f.delivery
+	id := ""
+	switch {
+	case d.Author.Kind == mail.FromBot && d.Author.Profile != "":
+		id = tools.BotID(d.Author.Profile, "")
+	case d.Author.Kind == mail.FromPeer && d.Author.Origin != "":
+		id = tools.BotID(d.Author.Handle, d.Author.Origin)
+	case d.Author.Kind == mail.FromPerson && d.Author.Profile != "":
+		return tools.Author{}
+	}
+	bot := d.Author.Kind == mail.FromBot || d.Author.Kind == mail.FromPeer
+	author, _ := tools.CleanAuthor(id, strs.Filled(d.Author.Name, d.Author.Handle), bot, d.Author.Hops, "")
+	return author
+}
+
+// Tells the chain of the bot that the delivery hands it a turn: as a bot's message, as what came of a message the bot sent or of a run,
+// or as a person's message, which ends the exchange
+func (f *follow) handed(ctx context.Context, author tools.Author, guard mail.ChainGuard) {
+	d := f.delivery
+	start := mail.ChainStart{Kind: mail.FromPerson, Author: author, Quiet: strings.Contains(d.Message, roster.NoReply)}
+	switch {
+	case d.Category == mail.Answer || d.Category == mail.Result || d.Category == mail.Failure:
+		start.Kind = mail.Answer
+	case d.Author.Kind == mail.FromBot || d.Author.Kind == mail.FromPeer:
+		start.Kind = mail.FromBot
+	}
+	if err := f.relay.store.Chains().Started(context.WithoutCancel(ctx), d.Target, start, guard); err != nil {
+		log.Warn().Str("delivery", d.ID).Err(err).Msg("The start of a bot's turn could not be counted in its exchange")
+	}
+}
+
+// Tells the chain of the bot that the run of the turn the delivery handed it is over: turn is the id of the turn that ran, empty when
+// none did
+func (f *follow) returned(ctx context.Context, turn string, guard mail.ChainGuard) {
+	d := f.delivery
+	if err := f.relay.store.Chains().Ran(context.WithoutCancel(ctx), d.Target, turn, guard); err != nil {
+		log.Warn().Str("delivery", d.ID).Err(err).Msg("The end of a bot's turn could not be counted in its exchange")
+	}
 }
 
 // Session the delivery goes into: the one it names, at its newest continuation, while it is a session of its profile. Otherwise the Bot
@@ -224,50 +299,67 @@ func (f *follow) title() string {
 }
 
 // Follows the run until it ended: the reply beginning noted, the claim renewed, a stop asked of the delivery passed on to its run, and the
-// run stopped once its queue wait passed before its reply began. A claim lost stops the run and nothing more is written of it here
-func (f *follow) follow(ctx context.Context) {
+// run stopped once its queue wait passed before its reply began. A claim lost stops the run and nothing more is written of it here. False
+// when the relay or the runner host stopped before the run ended
+func (f *follow) follow(ctx context.Context) bool {
 	r := f.relay
 	d := f.delivery
-	tick := time.NewTicker(followPoll)
-	defer tick.Stop()
+	renew := time.NewTimer(renewEvery)
+	defer renew.Stop()
+	var due <-chan time.Time
+	if !d.Until.IsZero() {
+		wait := time.NewTimer(time.Until(d.Until))
+		defer wait.Stop()
+		due = wait.C
+	}
 	begun := f.begun
-	renewed := time.Now()
 	for {
 		select {
 		case <-f.ended:
-			return
+			return true
+		case <-ctx.Done():
+			return f.awaited(ctx)
+		case <-r.host.Context().Done():
+			return f.awaited(ctx)
 		case <-begun:
-			begun = nil
+			// Once the reply began the queue wait no longer holds
+			begun, due = nil, nil
 			if _, err := r.store.Begin(context.WithoutCancel(ctx), d.ID, r.process); err != nil {
 				log.Warn().Str("delivery", d.ID).Err(err).Msg("The start of a reply to a bot message could not be recorded")
 			}
-			continue
-		case <-tick.C:
-		}
-		if time.Since(renewed) >= renewEvery {
-			found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
-			switch {
-			case err == nil && !held:
-				f.mu.Lock()
-				f.lost = true
-				f.mu.Unlock()
-				f.stop(lostWhy, false, false)
-			case err == nil:
-				renewed = time.Now()
-				if found.Stop != "" {
-					f.stop(found.Stop, false, true)
-				}
-			default:
-				log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a bot message could not be renewed")
+		case <-due:
+			due = nil
+			f.mu.Lock()
+			began := f.began
+			f.mu.Unlock()
+			if !began {
+				f.stop(f.busyWhy(), true, false)
 			}
-		}
-		f.mu.Lock()
-		began := f.began
-		f.mu.Unlock()
-		if !began && !d.Until.IsZero() && !time.Now().Before(d.Until) {
-			f.stop(f.busyWhy(), true, false)
+		case <-renew.C:
+			renew.Reset(f.renew(ctx))
 		}
 	}
+}
+
+// Renews the claim on the delivery followed here: a claim lost stops its run, and a stop asked of the delivery is passed on to it. How
+// long until the next renewal, sooner after one that failed
+func (f *follow) renew(ctx context.Context) time.Duration {
+	r := f.relay
+	d := f.delivery
+	found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
+	switch {
+	case err != nil:
+		log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a bot message could not be renewed")
+		return renewRetry
+	case !held:
+		f.mu.Lock()
+		f.lost = true
+		f.mu.Unlock()
+		f.stop(lostWhy, false, false)
+	case found.Stop != "":
+		f.stop(found.Stop, false, true)
+	}
+	return renewEvery
 }
 
 // Settles the delivery by what came of its run, or puts it back to wait for another. Nothing is written of one whose claim was lost

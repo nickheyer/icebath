@@ -51,10 +51,14 @@ func (n *notes) Tools() []tools.Def {
 		Search:  tools.Listed,
 		// The agent's own notes
 		Housekeeping: true,
+		Summary: func(args map[string]any, content string, _, _ int) string {
+			return fmt.Sprintf("[%s] %s on %s", Name, tools.SummaryText(args, "action", "?"), tools.SummaryText(args, "target", "?")) +
+				tools.SummaryFailure(content)
+		},
 	}}
 }
 
-// Counts each call toward the reviews of its session
+// A call of the memory tool or of skill_manage starts again what the reviews of its session wait for
 func (n *notes) Dispatched(call *tools.Call) {
 	n.reviews.Called(call.SessionID, call.Name)
 }

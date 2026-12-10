@@ -14,7 +14,7 @@ type settings struct {
 	provider, model, effort string
 	// Word of the speed tier the job asks for, empty for normal
 	speed string
-	// How long a call may go without output, and once the reply started
+	// How long a call may go without output, the task's floor applied, and once the reply started
 	timeout, stall time.Duration
 	extra          map[string]any
 	chain          []string
@@ -76,7 +76,18 @@ func (c *Client) resolve(task Task, depth int) settings {
 	if _, _, declared := c.Config.Setting(task.Key(auxiliaryconfig.Timeout)); !declared {
 		s.timeout, s.stall = task.limit(), unsetStall
 	}
+	s.timeout = max(s.timeout, task.Least)
+	// A time limit that follows the base task's setting keeps the base's floor too
+	if _, own := stored(auxiliaryconfig.Timeout); inherits && !own {
+		s.timeout = max(s.timeout, inherited.timeout)
+	}
 	return s
+}
+
+// Timeout returns how long a call of the task may go without output when the caller names no time of its own: the task's setting, never
+// below the floor the task declares
+func (c *Client) Timeout(task string) time.Duration {
+	return c.settings(c.task(task)).timeout
 }
 
 // Whether the task names its own route rather than leaving the choice to icebath

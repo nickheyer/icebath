@@ -417,6 +417,14 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 	if t.ReadOnly() {
 		def.Effect = tools.ReadOnly
 	}
+	// A server tool named as a browser driver drives a live page, and one named as a poller is polled, as the conventions of MCP tool
+	// names say
+	named := sanitize(t.Name)
+	if at := strings.LastIndex(named, "__"); at >= 0 {
+		named = named[at+2:]
+	}
+	def.Live = strings.HasPrefix(named, "browser_")
+	def.Polls = strings.HasSuffix(named, "_poll") || strings.HasSuffix(named, "_get_result")
 	if s.Trust == TrustUntrusted && !t.ReadOnly() {
 		def.Risks = []string{trustKey(s.Name, t.Name)}
 	}

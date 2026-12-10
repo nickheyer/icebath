@@ -47,6 +47,10 @@ type Call struct {
 	Images bool
 	// First request of a turn the user started
 	UserTurn bool
+	// The request asks for an answer from no response cache, as a retry of an empty reply does
+	Fresh bool
+	// Data use limits the request's content asks of the provider, such as no_training and zero_retention
+	DataUse []string
 	// Where the session comes from, such as cli, tui, cron or subagent. Empty when not known
 	Source string
 	// Context window to ask an Ollama server for, 0 for the server's own

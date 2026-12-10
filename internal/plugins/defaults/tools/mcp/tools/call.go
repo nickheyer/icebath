@@ -116,6 +116,8 @@ func (p *pool) call(ctx context.Context, call *tools.Call, server string, tool *
 	if !tools.Failed(text) {
 		call.Media = append(call.Media, r.images...)
 	}
+	// An error result carries the server's words as well, so its data use limits ride the call either way
+	call.DataUse = r.use
 	return text
 }
 

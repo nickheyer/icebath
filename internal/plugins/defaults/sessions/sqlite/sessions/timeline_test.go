@@ -127,6 +127,7 @@ func (h hookedReads) QueryContext(ctx context.Context, query string, args ...any
 // result is an entry. A preview keeps at most 120 characters, the last an ellipsis, the next page starts after the slot the page before
 // gave, and the last page gives none (upstream test_session_timeline.py test_timeline_pages_project_human_prompts_without_tool_payloads)
 func TestTimelinePagesThePromptsAPersonTyped(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -174,6 +175,7 @@ func TestTimelinePagesThePromptsAPersonTyped(t *testing.T) {
 // with the spaces before the cut trimmed. A jump starts only at a prompt (upstream test_session_timeline.py
 // test_compacted_timeline_and_jump_share_display_order_and_visibility)
 func TestTimelineListsOnlyWhatAPersonTyped(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -256,6 +258,7 @@ func TestTimelineListsOnlyWhatAPersonTyped(t *testing.T) {
 // test_session_timeline.py test_compacted_timeline_and_jump_share_display_order_and_visibility and
 // test_cursor_survives_compaction_between_pages)
 func TestTimelineAndJumpReadTheDisplayOrderOfACompaction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -339,6 +342,7 @@ func TestTimelineAndJumpReadTheDisplayOrderOfACompaction(t *testing.T) {
 // 0 and a preview length of 0 are refused, and an unknown session has an empty timeline (upstream test_session_timeline.py
 // test_exact_owner_lineage_validation_and_bounded_jump)
 func TestJumpIsBoundedToItsConversation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -399,6 +403,7 @@ func TestJumpIsBoundedToItsConversation(t *testing.T) {
 // lineage shows, and pages through them by place. A jump into an ancestor reads the display page's list from that prompt on (upstream
 // test_session_timeline.py test_rotated_lineage_timeline_lists_every_segment_and_jumps_into_ancestors)
 func TestLineageTimelineListsEverySegment(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -463,6 +468,7 @@ func TestLineageTimelineListsEverySegment(t *testing.T) {
 // longer shows (upstream test_session_timeline.py test_rotated_lineage_pages_in_display_order_after_a_transcript_rewrite and
 // test_cursor_survives_compaction_between_pages)
 func TestTimelineCursorOfAPromptThatIsGone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -521,6 +527,7 @@ func TestTimelineCursorOfAPromptThatIsGone(t *testing.T) {
 // copy shows in place of its original at the original's place, and the page after the cursor goes on with the prompts after it. The summary
 // of the continuation is no prompt (upstream test_session_timeline.py test_cursor_and_prompt_marks_survive_a_rotation_between_pages)
 func TestTimelineCursorSurvivesARotation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -551,6 +558,7 @@ func TestTimelineCursorSurvivesARotation(t *testing.T) {
 // gives no page, never an empty one (upstream test_session_timeline.py test_lineage_jump_never_returns_a_page_with_a_hole and
 // test_lineage_jump_reads_one_snapshot_when_a_rewrite_lands_mid_read)
 func TestJumpNeverReturnsAPageWithAHole(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -634,6 +642,7 @@ func TestJumpNeverReturnsAPageWithAHole(t *testing.T) {
 // prompt, so no prompt is skipped (upstream test_session_timeline.py
 // test_rotated_lineage_pages_in_display_order_after_a_transcript_rewrite)
 func TestTimelineAfterARewriteOfTheLineage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -702,6 +711,7 @@ func TestTimelineAfterARewriteOfTheLineage(t *testing.T) {
 // opening ends where the text does or at a character that is no letter, digit or underscore of any script, so a prompt that only starts
 // like a notice is listed with its text (upstream timeline.py _prompt_preview and _SYNTHETIC_PROMPT)
 func TestTimelinePreviewReadsLikeThePrompt(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ text, want string }{
 		{"a\x1fb\x1c\x1d c\x1e", "a b c"},
 		{"split \t\n lines ", "split lines"},
@@ -728,6 +738,7 @@ func TestTimelinePreviewReadsLikeThePrompt(t *testing.T) {
 // test_session_timeline.py test_lineage_jump_reads_one_snapshot_when_a_rewrite_lands_mid_read and
 // test_lineage_jump_ignores_appends_landing_mid_read)
 func TestJumpReadsOneView(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -790,6 +801,7 @@ func TestJumpReadsOneView(t *testing.T) {
 // text and gives it no version, and a jump without previews reads it whole (upstream test_session_timeline.py
 // test_lineage_jump_honors_tool_preview_chars)
 func TestJumpCutsLongToolResults(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := ownedTestSession(t, st)
@@ -834,6 +846,7 @@ func TestJumpCutsLongToolResults(t *testing.T) {
 // A reaction written with React comes back from a jump on its message with its emoji, its author, its time and whether it was seen, with
 // previews or without, and once the author was told of it the jump shows it seen
 func TestJumpShowsTheReactionsOnItsMessages(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -887,6 +900,7 @@ func TestJumpShowsTheReactionsOnItsMessages(t *testing.T) {
 // read as one, and reading the timeline and a jump changes nothing stored (upstream test_session_timeline.py
 // test_timeline_sql_never_reads_tool_columns_or_writes)
 func TestTimelineReadsWithoutWriting(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)

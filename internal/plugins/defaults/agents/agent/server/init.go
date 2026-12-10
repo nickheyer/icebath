@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -55,18 +56,26 @@ type initFinding struct {
 	target   string
 	existing *string
 	others   []string
+	// The AGENTS.md is there but leads outside the project or to a file the tools may not read, so /init leaves it alone
+	refused bool
 }
 
 // The instruction files of the folder: AGENTS.md or agents.md to update, otherwise AGENTS.md to write, and every other file of the one list
 // the prompt reads that the folder holds
-func initFind(folder string) initFinding {
+func (a *Agent) initFind(settings *config.Config, folder string) initFinding {
 	found := initFinding{target: filepath.Join(folder, agentsFile)}
 	for _, name := range agentsFiles {
 		path := filepath.Join(folder, name)
-		if !fsx.IsFile(path) {
+		// A link whose target is gone counts too, so /init never has the model write through one that leads outside the project
+		if !fsx.Lexists(path) {
 			continue
 		}
-		if data, err := os.ReadFile(path); err == nil {
+		target, ok := agentprompt.Admitted(settings, a.tools, folder, path)
+		if !ok {
+			found.target, found.refused = path, true
+			break
+		}
+		if data, err := os.ReadFile(target); err == nil {
 			text := strings.ToValidUTF8(strings.TrimPrefix(string(data), "\xef\xbb\xbf"), "\xef\xbf\xbd")
 			found.target, found.existing = path, &text
 			break
@@ -80,7 +89,7 @@ func initFind(folder string) initFinding {
 			}
 		}
 	}
-	rules, _ := filepath.Glob(filepath.Join(folder, agentprompt.CursorRules))
+	rules := agentprompt.CursorRuleFiles(folder)
 	for _, rule := range rules {
 		found.others = append(found.others, ".cursor/rules/"+filepath.Base(rule))
 	}
@@ -168,7 +177,11 @@ func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 		return "", errors.New("This session's folder is gone, so /init has no project to study. Start a session in the project's folder.")
 	}
 	folder, _ = filepath.Abs(folder)
-	found := initFind(folder)
+	found := a.initFind(a.settings(r), folder)
+	if found.refused {
+		return "", errors.New(filepath.Base(found.target) + " in this folder leads outside the project or to a file the tools may not read, so " +
+			"/init leaves it alone. Replace it with a file inside the project and run /init again.")
+	}
 	verb := "Generating"
 	if found.existing != nil {
 		verb = "Updating"

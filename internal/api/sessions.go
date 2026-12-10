@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -74,7 +75,8 @@ func (a *API) transcript(ctx context.Context, store sessions.Store, session stri
 	}
 	var out []said
 	for _, message := range messages {
-		text := strings.TrimSpace(message.GetText())
+		// A message a pre_llm_call hook withheld is compared by what the user typed, which is what the program tells
+		text := strings.TrimSpace(cmp.Or(message.GetWithheld(), message.GetText()))
 		if message.GetRemoved() || message.GetDisplay() == "hidden" || text == "" {
 			continue
 		}

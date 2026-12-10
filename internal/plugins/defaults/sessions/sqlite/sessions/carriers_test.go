@@ -73,6 +73,7 @@ func shedCheckpoints(carrier []byte) ([]byte, bool) {
 // leaves alone, another key and the replies from the given row on are not written, a second shed rewrites nothing, and the version of a
 // rewritten row follows its payload (upstream _drop_shadowed_checkpoint_rows and _prune_shadowed_checkpoints)
 func TestShedCarriersDropsWhatANewerReplyShadows(t *testing.T) {
+	t.Parallel()
 	carried := func(role sessionsv1.Role, text string, carriers map[string][]byte) *sessionsv1.Message {
 		return &sessionsv1.Message{Role: role, Text: text, Carriers: carriers}
 	}

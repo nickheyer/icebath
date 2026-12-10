@@ -103,8 +103,8 @@ func (r *registrant) Tools() []tools.Def {
 		Effect:  tools.MayChange,
 		// Desktop control has nothing to do with code
 		Unfocused: true,
-		Fallible:  true,
 		Search:    tools.Rare,
+		Live:      true,
 	}}
 }
 

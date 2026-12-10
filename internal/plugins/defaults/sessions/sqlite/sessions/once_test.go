@@ -24,6 +24,7 @@ func onceStored(t *testing.T, st *store, id, key, text string) (int64, bool) {
 // row was rewound, and the session counts the one row. An empty key is refused (upstream test_message_verbs_contract.py:78 and
 // test_reference_message_parity.py:75)
 func TestAppendOnceStoresAResultOnce(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	key, err := sessions.DeliveryKey("task-1", "")
 	if err != nil {
@@ -70,6 +71,7 @@ func TestAppendOnceStoresAResultOnce(t *testing.T) {
 // A continuation finds the result its parent stored before the summary, and a new result for the closed parent refuses with the tip and
 // writes nothing to either session (upstream test_message_verbs_contract.py:78 and test_reference_message_parity.py:98)
 func TestAppendOnceLooksOverTheCompressionLineage(t *testing.T) {
+	t.Parallel()
 	st, parent := pruneOwned(t)
 	key, err := sessions.CompletionKey("adm-2")
 	if err != nil {
@@ -106,6 +108,7 @@ func TestAppendOnceLooksOverTheCompressionLineage(t *testing.T) {
 // the reason without an end time, as an import of a transcript without an end leaves it, takes a new result, while the same reason with an
 // end time refuses with the tip and writes nothing
 func TestAppendOnceTakesASummaryEndWithoutATime(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	key, err := sessions.CompletionKey("adm-untimed")
 	if err != nil {
@@ -134,6 +137,7 @@ func TestAppendOnceTakesASummaryEndWithoutATime(t *testing.T) {
 // A new result refuses with a lost turn lease while a live turn lease is held on the conversation or a live process runs a turn on an
 // input of the session, and a replay is still answered. Once the turn ends the result is stored (upstream test_message_verbs_contract.py:97)
 func TestAppendOnceWaitsForARunningTurn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	key, err := sessions.DeliveryKey("task-2", "notice")

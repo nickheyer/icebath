@@ -1,8 +1,6 @@
 package tools
 
 import (
-	"path/filepath"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -14,11 +12,8 @@ func (r *registrant) Unwritable(cfg *config.Config, path string) string {
 	if refusal := o.denied(path, "Write", false); refusal != "" {
 		return refusal
 	}
-	p := o.canonical(path)
-	for _, home := range o.homes(path) {
-		if p == fsx.Resolved(filepath.Join(home, ".ssh", "config")) {
-			return "Write denied: '" + path + "' is the SSH client config, which is written only once the user approves it."
-		}
+	if at := o.asked(path, path); at >= 0 {
+		return "Write denied: '" + path + "' is the user's " + askedWrites[at].noun + ", which is written only once the user approves it."
 	}
 	return ""
 }

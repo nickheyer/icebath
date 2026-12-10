@@ -3,9 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -13,6 +11,8 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -36,8 +36,9 @@ const (
 
 // Replies a turn ends with when a cut reply can't be continued, as the user reads them
 const (
-	overflowPartial = "The request no longer fits the model's context window, so the reply was not continued. Go on in a new session with /new."
-	thinkingSpent   = "The model spent its whole output limit on reasoning and had nothing left for an answer. Lower the effort with " +
+	overflowPartial = "The request no longer fits the model's context window, so the reply was not continued. Go on in a new session with " +
+		"/new. A chat app moves on to a new session by itself."
+	thinkingSpent = "The model spent its whole output limit on reasoning and had nothing left for an answer. Lower the effort with " +
 		"/reasoning low, or pick another model with /model."
 	loopDropped = "The model fell into a loop of repeated text, so its reply was dropped instead of continued. Pick another model with " +
 		"/model, or send your message again."
@@ -45,12 +46,6 @@ const (
 		"send your message again."
 	ceilingNoText = "The model reached its output limit on every try without writing an answer, because its reasoning used all of it. " +
 		"Lower the effort with /reasoning low, or raise the model's output limit."
-	truncatedCall = "The model's reply was cut off at its output limit before it finished, so icebath did not run the unfinished action. " +
-		"Nothing changed. Send “continue”, ask for the work in smaller steps, or raise the model's output limit."
-	droppedCall = "The connection to %s kept dropping while the model wrote a large action, so nothing ran. Check your network and send " +
-		"/retry. Asking for the file in smaller parts also helps."
-	closedCall = "%s kept closing the stream before the model finished writing its action, so nothing ran. The provider or a proxy in " +
-		"front of it is likely cutting long replies short. Send /retry, or ask for the work in smaller steps."
 )
 
 const (
@@ -60,10 +55,12 @@ const (
 	continueHeadroom = 512
 	// Shortest seam between two fragments of a cut stream that counts as text sent twice
 	minOverlap = 32
+	// Tools a nudge about calls a broken stream dropped names at most
+	droppedNames = 3
+	// Output cap a boost starts from when neither the settings nor the request set one, and the room a boost may always reach
+	boostBase  = 4096
+	boostFloor = 32768
 )
-
-// Opening tag of a block of reasoning written into the text
-var thinkOpen = regexp.MustCompile(`(?i)<(?:think|thinking|reasoning|REASONING_SCRATCHPAD)[^>]*>`)
 
 // What a stream delivered before it broke: its text and the tools whose calls it started
 type partialStream struct {
@@ -72,9 +69,9 @@ type partialStream struct {
 }
 
 // Reply of a stream that broke or closed early after it delivered part of the reply, cut at its length so the turn continues from where it
-// stopped, as the transport cuts every wire's. nil to fail the request, for a content filter the session's fallback model takes over from
+// stopped, as the transport cuts every wire's. nil to fail the request, for a content filter a fallback model not tried yet takes over from
 func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIError, partial *partialStream, err error) *provider.Response {
-	if failure != nil && failure.Kind == provider.ErrContentFilter && len(a.chain(settings)) > 0 {
+	if failure != nil && failure.Kind == provider.ErrContentFilter && a.fallbackLeft(r, settings) {
 		return nil
 	}
 	text := strings.TrimSpace(partial.text.String())
@@ -200,18 +197,24 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	response *provider.Response, window, asked int) (bool, error) {
 	reply, cut := response.Message, response.Cut
 	label := a.providerTitle(settings, route.Provider)
-	end := func(text string) (bool, error) {
+	// The turn ends unfinished with what came, under the exit that says why (upstream _Trunc.end_turn through partial_result). A reply the
+	// store could not keep ends as that failure instead
+	end := func(text, exit string) (bool, error) {
 		*c = continuation{}
-		return false, a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
+		err := a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
 			FinishReason: "length"})
+		if th := turningOf(ctx); th != nil && err == nil {
+			th.exit = exit
+		}
+		return false, err
 	}
 	if cut != nil && cut.Runaway {
 		log.Warn().Str("session", r.sessionID()).Msg("Response dominated by repeated text, stopping the stream mid-loop.")
-		return end(loopStopped)
+		return end(loopStopped, agentfailure.ExitTruncated)
 	}
-	prompt := 0
+	prompt, output := 0, 0
 	if response.Usage != nil {
-		prompt = int(response.Usage.Prompt())
+		prompt, output = int(response.Usage.Prompt()), int(response.Usage.Output)
 	}
 	filled := window > 0 && prompt > 0 && window-prompt < continueHeadroom
 	switch {
@@ -225,23 +228,32 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	default:
 		log.Warn().Msg("Response truncated (finish_reason='length'): model hit max output tokens")
 	}
+	calls := 0
+	if th := turningOf(ctx); th != nil {
+		calls = th.calls
+	}
+	log.Info().Str("session", r.sessionID()).Msgf("API call #%d truncated: finish_reason=length out=%d cap=%d model=%s", calls, output, asked,
+		route.Model)
 	if cut != nil && cut.Overflow {
 		*c = continuation{}
-		return false, errors.New(overflowPartial)
+		log.Warn().Str("session", r.sessionID()).Msg("Stream ended on a context-overflow error after partial delivery, not continuing (the " +
+			"request no longer fits the model's context window).")
+		return false, a.overflowEnd(ctx, store, r)
 	}
-	text, calls := reply.GetText(), reply.GetToolCalls()
-	if len(calls) == 0 {
-		if text != "" && thinkOpen.MatchString(text) && strings.TrimSpace(thinkBlocks.ReplaceAllString(text, "")) == "" {
+	text := reply.GetText()
+	if len(reply.GetToolCalls()) == 0 {
+		visible := strings.TrimSpace(transport.StripReasoning(text))
+		if text != "" && transport.OpensReasoning(text) && visible == "" {
 			log.Warn().Msg("Reasoning exhausted the output token budget, no visible response was produced.")
-			return end(thinkingSpent)
+			return end(thinkingSpent, agentfailure.ExitTruncated)
 		}
-		if visible := strings.TrimSpace(thinkBlocks.ReplaceAllString(text, "")); visible != "" && transport.Repetitive(visible) {
+		if visible != "" && transport.Repetitive(visible) {
 			log.Warn().Msg("Response dominated by repeated text, stopping instead of continuing a degenerate response.")
-			return end(loopDropped)
+			return end(loopDropped, agentfailure.ExitTruncated)
 		}
 	}
 	stream := cut != nil && cut.Stream
-	if len(calls) > 0 {
+	if len(reply.GetToolCalls()) > 0 {
 		if c.calls < continueTries {
 			c.calls++
 			if stream {
@@ -250,20 +262,20 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 				a.tell(r, fmt.Sprintf("The model's tool call was cut off at its output limit. Asking again with more room, try %d of %d.", c.calls,
 					continueTries))
 			}
-			c.boost = boosted(asked, c.calls)
+			c.boost = boosted(asked, a.ownCap(r, route), a.facts(ctx, settings, route).MaxOutput, c.calls)
 			r.restart()
 			return true, nil
 		}
 		switch {
 		case stream && cut.CleanEOF:
 			log.Warn().Msg("Server kept closing the stream mid tool-call after 4 retries, the action was not executed.")
-			return end(fmt.Sprintf(closedCall, label))
+			return end(agentfailure.Site(agentfailure.ClosedCall, agentfailure.Fields{Label: label}), agentfailure.ExitTruncated)
 		case stream:
 			log.Warn().Msg("Stream kept dropping mid tool-call after 4 retries, the action was not executed.")
-			return end(fmt.Sprintf(droppedCall, label))
+			return end(agentfailure.Site(agentfailure.DroppedCall, agentfailure.Fields{Label: label}), agentfailure.ExitCallDropped)
 		}
 		log.Warn().Msg("Truncated tool call response detected again, refusing to execute incomplete tool arguments.")
-		return end(truncatedCall)
+		return end(agentfailure.Site(agentfailure.Truncated, agentfailure.Fields{}), agentfailure.ExitTruncated)
 	}
 	c.nudges++
 	if text == "" && !stream {
@@ -271,14 +283,16 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	}
 	if text != "" {
 		// The fragment is joined as written with what follows it, so text a cut stream sent twice is found at the seam, and the joined reply
-		// is masked where it is kept. The model is sent the fragment masked, as the session keeps a reply
+		// is masked where it is kept. The model is sent the fragment masked with its reasoning and the provider's record of it, as the
+		// session keeps a reply
 		c.parts = append(c.parts, fragment{text: text, cut: stream})
-		c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text)})
+		c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
+			Reasoning: terminal.RedactReply(settings, reply.GetReasoning()), Carriers: reply.GetCarriers()})
 	}
 	if c.nudges < continueTries && !filled {
 		var dropped []string
 		if cut != nil {
-			dropped = cut.Dropped
+			dropped = cut.Dropped[:min(droppedNames, len(cut.Dropped))]
 		}
 		nudge := continueLimit
 		switch {
@@ -296,27 +310,74 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 		return true, nil
 	}
 	tries := c.nudges
-	partial := strings.TrimSpace(thinkBlocks.ReplaceAllString(c.absorb(""), ""))
+	partial := strings.TrimSpace(transport.StripReasoning(c.absorb("")))
 	switch {
 	case filled:
 		a.tell(r, "The reply is not continued, since each try would only make the request larger.")
 		notice := fmt.Sprintf("The context window is full. The request used %s out of the model's %s tokens, with no room for an answer. Run "+
 			"/compress, or start a new session with /new.", strs.Thousands(prompt), strs.Thousands(window))
-		return end(strings.TrimSpace(partial + "\n\n" + notice))
+		return end(strings.TrimSpace(partial+"\n\n"+notice), agentfailure.ExitTruncated)
 	case partial != "":
 		a.tell(r, fmt.Sprintf("The reply was still cut off after %s to continue, so the partial reply is kept.", strs.Count(tries, "try")))
-		return end(partial)
+		return end(partial, agentfailure.ExitTruncated)
 	}
 	a.tell(r, fmt.Sprintf("The reply was still cut off after %s to continue, and it has no text.", strs.Count(tries, "try")))
-	return end(ceilingNoText)
+	return end(ceilingNoText, agentfailure.ExitTruncated)
 }
 
-// Output cap of retry n of a cut tool call: the cap asked for, or 4,096, doubled n times, at least the cap asked for and at most 32,768 or
-// twice it
-func boosted(asked, n int) int {
-	base := cmp.Or(asked, 4096)
-	return min(max(base<<n, asked), max(32768, base*2))
+// Ends a turn whose stream broke on a context overflow after part of the reply came: a session that ends on a tool result is closed first
+// with a reply the windows do not show, which the model reads as why the turn ended, and the turn fails with the window spent, so what the
+// session is sent next goes to a new session
+func (a *Agent) overflowEnd(ctx context.Context, store sessions.Store, r *run) error {
+	ended := &exhaustedWindow{text: overflowPartial}
+	history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
+	if err != nil {
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not read the session to close its tool results before the turn ended")
+		return ended
+	}
+	if closing := contexts.Close(history, overflowPartial, false); closing != nil {
+		closing.Display = "hidden"
+		if err := a.append(store, r, closing); err != nil {
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not close the session's tool results before the turn ended")
+		}
+	}
+	return ended
 }
+
+// Output cap the settings give the route's requests, 0 for none
+func (a *Agent) ownCap(r *run, route provider.Route) int {
+	own := 0
+	if spec, ok := a.providers.RouteSpec(route); ok {
+		own = spec.DefaultMaxTokens
+	}
+	return r.outputCap(own)
+}
+
+// Output cap of try n to get past an output limit: base doubled n times, at least the cap the request asked and at most 32,768 or twice
+// that cap, never past the model's limit. base is the cap the settings give, else the one asked, else 4,096. A request whose cap already
+// reaches the limit keeps it, since doubling can't help. 0 for the cap asked, the base or the limit is none
+func boosted(asked, base, limit, n int) int {
+	base = cmp.Or(base, asked, boostBase)
+	anchor := cmp.Or(asked, base)
+	if limit > 0 && anchor >= limit {
+		return anchor
+	}
+	boost := min(max(base<<n, asked), max(boostFloor, anchor*2))
+	if limit > 0 {
+		return min(boost, limit)
+	}
+	return boost
+}
+
+// Turn that ended because its session no longer fits the model's context window: the words the user is told, which unwrap to
+// contexts.ErrExhausted, so what the session is sent next goes to a new session
+type exhaustedWindow struct {
+	text string
+}
+
+func (e *exhaustedWindow) Error() string { return e.text }
+
+func (e *exhaustedWindow) Unwrap() error { return contexts.ErrExhausted }
 
 // Request that failed after every retry, or whose limit lifts later than retries could wait: what it is told as is the failure in the
 // user's words, with when the limit lifts and what to do
@@ -326,64 +387,48 @@ type exhausted struct {
 	tries   int
 	// When the provider says its limit lifts, zero when it said nothing
 	resets time.Time
-	// The connection kept dropping, as it does when the model writes a very large file in one call
-	dropping bool
 	// The session has no fallback model to take over
 	alone bool
+	// The request went to a model that reasons, so a connection cut before anything came is its thinking outlasting the wait of a proxy
+	thinking bool
+	// Model and provider the request went to
+	model, provider string
 }
 
 func (e *exhausted) Unwrap() error { return e.failure }
 
 func (e *exhausted) Error() string {
-	label, tries := cmp.Or(e.label, "The provider"), strs.Count(e.tries, "try")
-	var lead string
-	switch first := e.tries == 1; {
-	case e.failure.Kind == provider.ErrRateLimit && first:
-		lead = label + " is limiting requests right now."
-	case e.failure.Kind == provider.ErrRateLimit:
-		lead = fmt.Sprintf("%s limited every one of %s.", label, tries)
-	case e.failure.Kind == provider.ErrServer && overloaded(e.failure):
-		lead = fmt.Sprintf("%s said it was overloaded on all %s.", label, tries)
-	case e.failure.Kind == provider.ErrServer:
-		lead = fmt.Sprintf("%s returned a server error on all %s.", label, tries)
-	case e.failure.Kind == provider.ErrNetwork:
-		lead = fmt.Sprintf("%s did not answer in time on any of %s.", label, tries)
-	case e.failure.Kind == provider.ErrEmptyResponse:
-		lead = fmt.Sprintf("%s sent back empty replies on all %s.", label, tries)
-	default:
-		lead = fmt.Sprintf("%s did not answer after %s.", label, tries)
+	text := agentfailure.Exhausted(e.failure.Reason, e.label, e.tries, e.resets, e.failure, e.alone, "")
+	if !e.thinking || !thinkingKilled(e.failure) {
+		return text
 	}
-	next := "It looks unavailable at the moment. Wait a minute and send /retry, or pick another model with /model."
-	if left := time.Until(e.resets); !e.resets.IsZero() && (left >= 2*time.Minute || e.tries == 1 && left > 0) {
-		next = fmt.Sprintf("Its limit lifts at %s, in %s. Send /retry after that, or pick another model with /model.", e.resets.Local().Format("15:04"),
-			strs.About(left))
-	}
-	said := strings.TrimSpace(e.failure.Message)
-	if said == "" {
-		said = e.failure.Error()
-	}
-	text := lead + " " + next
-	if e.alone {
-		text += " Add a fallback model in /settings and it takes over next time."
-	}
-	text += "\n\nThe provider said: " + strs.Sentence(said)
-	if e.dropping {
-		text += "\n\nThe connection kept dropping while the model was writing. This often happens when it writes a very large file in one go. " +
-			"Ask the agent to write the file in smaller parts."
-	}
-	return text
+	// A model whose thinking outlasted the idle wait of a proxy is told so, in place of the advice for a stream that kept dropping
+	return strings.TrimSuffix(text, "\n\n"+agentfailure.Dropping) + "\n\n" +
+		thinkingGuidance(cmp.Or(e.model, e.failure.Model, "The model"), cmp.Or(e.label, e.provider, "the provider"))
 }
 
-// Whether a failure is a stream a proxy or CDN cut mid reply, with no status
-func dropping(failure *provider.APIError) bool {
-	if failure.StatusCode != 0 {
+// Words of a connection the transport lost, as a proxy that cuts an idle connection leaves it
+var killWords = []string{"broken pipe", "errno 32", "remote protocol", "connection reset", "connection lost", "peer closed", "server disconnected"}
+
+// thinkingKilled reports whether a failure is a connection the transport lost on a timeout with no status, as when a proxy cuts the idle
+// connection of a model that is still thinking before it wrote anything
+func thinkingKilled(failure *provider.APIError) bool {
+	if failure == nil || failure.StatusCode != 0 || reasonOf(failure) != provider.ReasonTimeout {
 		return false
 	}
-	message := strings.ToLower(failure.Message + " " + errorText(failure.Err))
-	for _, marker := range []string{"connection lost", "connection reset", "connection closed", "network connection", "network error", "terminated"} {
-		if strings.Contains(message, marker) {
+	said := strings.ToLower(failure.Message + " " + errorText(failure.Err))
+	for _, word := range killWords {
+		if strings.Contains(said, word) {
 			return true
 		}
 	}
 	return false
+}
+
+// What to do about a model whose thinking outlasted the connection: less reasoning first, the model's own idle timeout at the provider of
+// the label last
+func thinkingGuidance(model, label string) string {
+	return fmt.Sprintf("%[1]s was thinking so long that the connection timed out before it wrote anything, as happens with reasoning models "+
+		"behind proxies that cut idle connections. Easiest fixes: /reasoning low, or a faster model with /model. Or set the Idle timeout of "+
+		"%[1]s under Model timeouts of %[2]s in /providers to 900 seconds, so icebath waits longer.", model, label)
 }

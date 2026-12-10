@@ -25,11 +25,14 @@ type Author struct {
 	Bot      bool
 }
 
-// A turn of a session as it begins: its number among the session's turns, 1 for the first, the message, and who wrote it
+// A turn of a session as it begins: its number among the session's turns, 1 for the first, the message, who wrote it, the model that
+// answers it, and the last message the user sent before it, empty for none
 type Turn struct {
-	Number  int
-	Message string
-	Author  Author
+	Number   int
+	Message  string
+	Author   Author
+	Model    string
+	Previous string
 }
 
 // What memory is searched with for a turn: the message the user sent, and the question a helper model made of it with what memory
@@ -235,7 +238,8 @@ func (m *Memory) settle(profile string, wait time.Duration) bool {
 	}
 }
 
-// Tells the service of the profile a turn of the session begins, waited for up to the bound of a recall: alpha's on_turn_start
+// Tells the service of the profile a turn of the session begins, waited for up to the bound of a recall: alpha's on_turn_start. The
+// message and the one before it leave with their secrets masked, who wrote it and the model as they are
 func (m *Memory) Begin(ctx context.Context, cfg *config.Config, session string, turn Turn) {
 	service, name, ok := m.serving(cfg)
 	if !ok {
@@ -245,7 +249,7 @@ func (m *Memory) Begin(ctx context.Context, cfg *config.Config, session string, 
 	if !ok {
 		return
 	}
-	turn.Message = masked(turn.Message)
+	turn.Message, turn.Previous = masked(turn.Message), masked(turn.Previous)
 	if _, _, err := m.bounded(ctx, cfg, name, "turn", func(ctx context.Context) (string, error) {
 		return "", starter.Started(ctx, session, turn)
 	}); err != nil {
@@ -256,9 +260,12 @@ func (m *Memory) Begin(ctx context.Context, cfg *config.Config, session string, 
 // What the service of the profile recalls for the turn's message, the one recall of a turn: none for a message that gives nothing to
 // search with. Else searched with the question a helper model makes of it, as the session's helper models on the context make it, and
 // waited for up to the profile's bound. A long recall is saved to a file the model reads when the settings say so. The turn's ask is kept
-// for the recall queued once the turn ends
+// for the recall queued once the turn ends, and a message with nothing to search with leaves none, so no ask of an earlier turn is queued
 func (m *Memory) Recall(ctx context.Context, cfg *config.Config, session, message string) string {
 	if Trivial(message) {
+		m.amu.Lock()
+		delete(m.asked, session)
+		m.amu.Unlock()
 		return ""
 	}
 	service, name, ok := m.serving(cfg)
@@ -295,9 +302,22 @@ func (m *Memory) remember(session string, ask Ask) {
 // Most sessions whose last ask is kept at once
 const mostAsked = 1024
 
+// Unask forgets the ask of the session's turn that ended with nothing to keep, such as one stopped or failed, so no later turn queues a
+// recall on it
+func (m *Memory) Unask(session string) {
+	m.amu.Lock()
+	defer m.amu.Unlock()
+	delete(m.asked, session)
+}
+
 // Keep sends the service the exchange that ended a session turn, then makes it recall in the background for the next turn using this
-// turn's request, both in order on the profile's worker. A turn without searchable text in its message does not queue a recall.
+// turn's request, both in order on the profile's worker. A turn without searchable text in its message does not queue a recall, and the
+// ask is taken once, so a turn that recalled nothing never queues the ask of an earlier one.
 func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
+	m.amu.Lock()
+	ask, asked := m.asked[session]
+	delete(m.asked, session)
+	m.amu.Unlock()
 	service, name, ok := m.serving(cfg)
 	if !ok {
 		return
@@ -307,9 +327,6 @@ func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
 		m.gated(cfg, name, "sync", func() error { return service.Sync(ctx, session, turn) })
 	})
 	queuer, queues := service.(Queuer)
-	m.amu.Lock()
-	ask, asked := m.asked[session]
-	m.amu.Unlock()
 	if !queues || !asked || Trivial(ask.Message) {
 		return
 	}

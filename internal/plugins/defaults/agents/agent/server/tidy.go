@@ -92,11 +92,12 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 	case err != nil:
 		out.Failure = maskedFailure(settings.Profile(), err.Error())
 	case done.stored:
-		counter := r.counted()
-		out.Tokens = requestTokens(counter, nil, sent(done.before), nil)
-		out.Remaining = requestTokens(counter, nil, sent(done.after), nil)
+		p := r.pricing()
+		left := p.sized(sent(done.after))
+		out.Tokens = requestTokens(p, nil, sent(done.before), nil)
+		out.Remaining = left.Tokens
 		if held := a.contexts.Engine(env.Session); held != nil {
-			held.Settled(contexts.Outcome{Stored: true, Tokens: out.Remaining})
+			held.Settled(contexts.Outcome{Stored: true, Size: left, Elsewhere: true})
 		}
 	case done.reason == "timeout":
 		out.Stalled, out.Overran = !done.overran, done.overran

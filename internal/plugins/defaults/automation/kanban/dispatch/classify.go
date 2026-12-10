@@ -19,7 +19,9 @@ import (
 // What follows a turn, read from how it ended: the message of the next turn, or false once the attempt is over, settled, blocked or handed
 // back. A run that is no longer the task's open run, or that closed with an outcome, was closed by the worker's own handoff or by someone
 // else, and is left as it is. A turn that did not start settles as the attempt chose when it was stopped, and as a stop of the run in its
-// place when the worker's profile or session is gone
+// place when the worker's profile or session is gone. A turn that failed is read by its reason and whether sending it again may work: a
+// reason only a user mends blocks the task at once, a failure that may pass is sent again in place unless only time cures it, and what is
+// not sent again settles by whether it passes with time
 func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	run, open, readErr := a.store.Current(a.quiet, a.task.ID, a.run.ID)
 	if readErr != nil {
@@ -35,6 +37,8 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	if ran != nil {
 		reply = ran.Reply
 	}
+	// Why the turn failed, in the words of the failure reasons, as the turn's result keeps it
+	reason := provider.Reason(reply.Reason)
 	a.mu.Lock()
 	if text := strings.TrimSpace(reply.Text); text != "" {
 		a.output = text
@@ -66,6 +70,9 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 		a.settle(a.timedOut())
 	case reply.Halt == runner.HaltIdle:
 		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: reply.Failure, Counts: true})
+	case reply.Exhausted:
+		// A turn that took every step it may take settles the task timed out however it ended there, so it is never sent again in place
+		a.settle(exhausted(reply))
 	case reply.Waiting && len(questions) > 0:
 		a.block(questionWords + strings.Join(questions, "\n"))
 	case reply.Waiting:
@@ -75,18 +82,13 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	case reply.Stopped:
 		a.settle(board.Ending{Outcome: board.OutcomeReclaimed, Error: stoppedInSessionWords(reply.Failure),
 			Detail: map[string]any{"manual": true}})
-	case reply.Failure != "" && throttled(reply.Cause):
-		a.settle(board.Ending{Outcome: board.OutcomeRateLimited, Error: limitedWords(reply.Failure)})
-	case reply.Failure != "" && rejected(reply.Cause):
-		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: refusedWords(a.task.Assignee, reply.Failure, a.task.ID), Counts: true,
+	case reply.Failure != "" && parked(reason):
+		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: parkedWords(reason, a.task.Assignee, reply.Failure, a.task.ID), Counts: true,
 			Trip: true, Detail: map[string]any{"terminal_provider": true}})
-	case reply.Failure != "" && futile(reply.Cause):
-		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: reply.Failure, Counts: true})
-	case reply.Failure != "":
+	case reply.Failure != "" && reply.Retryable && !limited(reason):
 		return a.retry(reply)
-	case reply.Exhausted:
-		a.settle(board.Ending{Outcome: board.OutcomeTimedOut, Error: exhaustedWords, Counts: true,
-			Detail: map[string]any{"budget_exhausted": true}})
+	case reply.Failure != "":
+		a.settle(unrecovered(reply))
 	case a.task.Goal:
 		return a.judge(reply)
 	default:
@@ -95,21 +97,78 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	return message{}, false
 }
 
-// Whether the provider failed on a limit of its requests or of what may be spent, which passes with time
-func throttled(cause string) bool {
-	return cause == string(provider.ErrRateLimit) || cause == string(provider.ErrQuota)
+// Whether the provider failed on a limit of its requests or of what may be spent, which only time cures, so the turn is not sent again in
+// place
+func limited(reason provider.Reason) bool {
+	return reason == provider.ReasonRateLimit || reason == provider.ReasonUpstreamRateLimit || reason == provider.ReasonBilling
 }
 
-// Whether the provider refused the credential or the model of the profile, which only a user mends
-func rejected(cause string) bool {
-	return cause == string(provider.ErrAuth) || cause == string(provider.ErrModelNotFound)
+// Whether the provider failed in a way that passes with time: a limit, or a timeout, an overload or an internal error it is expected back
+// from. Such a failure says nothing of the task, so it requeues the task after the pause without counting
+func passing(reason provider.Reason) bool {
+	return limited(reason) || reason.Transient()
 }
 
-// Whether the provider refused the request itself, which the same session sent again only meets again: too long for the model, malformed,
-// or held back by its filter
-func futile(cause string) bool {
-	return cause == string(provider.ErrContextOverflow) || cause == string(provider.ErrInvalidRequest) ||
-		cause == string(provider.ErrContentFilter)
+// Whether the provider failed for a reason only a user mends, which no retry gets past: the credential or the model of the profile was
+// refused, the provider's certificate did not verify, or a firewall in front of it blocks the requests. The task is blocked at the first
+func parked(reason provider.Reason) bool {
+	switch reason {
+	case provider.ReasonAuth, provider.ReasonAuthPermanent, provider.ReasonModelNotFound, provider.ReasonEntitlement, provider.ReasonCertificate,
+		provider.ReasonUpstreamBlocked:
+		return true
+	}
+	return false
+}
+
+// Ending of a run whose turn failed and is not sent again in place, or no more: requeued after the pause and not counted when the failure
+// passes with time, otherwise a counted crash with the turn's words
+func unrecovered(reply runner.Reply) board.Ending {
+	if reason := provider.Reason(reply.Reason); passing(reason) {
+		return board.Ending{Outcome: board.OutcomeRateLimited, Error: pausedWords(reason, reply.Failure)}
+	}
+	return board.Ending{Outcome: board.OutcomeCrashed, Error: reply.Failure, Counts: true}
+}
+
+// Ending of a run whose worker took every step it may take for one reply without finishing the task: timed out and counted, with the steps
+// it took against its step limit
+func exhausted(reply runner.Reply) board.Ending {
+	detail := map[string]any{"budget_exhausted": true}
+	if reply.Budget <= 0 {
+		return board.Ending{Outcome: board.OutcomeTimedOut, Error: exhaustedWords, Counts: true, Detail: detail}
+	}
+	detail["budget_used"], detail["budget_max"] = reply.Budget, reply.Budget
+	return board.Ending{Outcome: board.OutcomeTimedOut, Error: budgetWords(reply.Budget, reply.Budget), Counts: true, Detail: detail}
+}
+
+// Words of a run whose worker took every step it may take for one reply, with the steps it took and its limit
+func budgetWords(used, most int) string {
+	return fmt.Sprintf("The worker reached its step limit for one reply (%d/%d steps) without finishing the task.", used, most)
+}
+
+// Words of a run whose provider failed in a way that passes with time, by its reason
+func pausedWords(reason provider.Reason, failure string) string {
+	switch reason {
+	case provider.ReasonRateLimit, provider.ReasonUpstreamRateLimit:
+		return limitedWords(failure)
+	case provider.ReasonBilling:
+		return fmt.Sprintf("The provider's account is out of credit or usage (%s). The task restarts after the pause.",
+			strings.TrimSuffix(failure, "."))
+	}
+	return fmt.Sprintf("The provider kept failing with an error that passes with time (%s). The task restarts after the pause.",
+		strings.TrimSuffix(failure, "."))
+}
+
+// Words of a run whose provider failed for a reason only a user mends, by its reason
+func parkedWords(reason provider.Reason, profile, failure, id string) string {
+	switch reason {
+	case provider.ReasonCertificate:
+		return fmt.Sprintf("The provider's security certificate could not be verified for the profile %s (%s). Check the provider's "+
+			"address and this computer's certificates, then /kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
+	case provider.ReasonUpstreamBlocked:
+		return fmt.Sprintf("A firewall or proxy in front of the provider blocked the requests of the profile %s (%s). Change the profile's "+
+			"provider in /providers, then /kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
+	}
+	return refusedWords(profile, failure, id)
 }
 
 // Notes in the task's log how its run closed without the dispatcher: the worker's own handoff, or someone else's change. Nothing for a
@@ -152,14 +211,15 @@ const maxRecovery = 10
 var recoveryWaits = []time.Duration{15 * time.Second, 45 * time.Second, 90 * time.Second}
 
 // Goes on in the same session after the model failed, once the wait of the retry passed and the run is still the task's open run; settles
-// the attempt crashed once it went on as often as the profile lets it. A failure before any session was made starts the first turn again
+// the attempt once it went on as often as the profile lets it, as a failure that is not sent again in place settles. A failure before any
+// session was made starts the first turn again
 func (a *attempt) retry(reply runner.Reply) (message, bool) {
 	if _, stopped := a.halted(); stopped {
 		return message{}, true
 	}
 	most := min(max(a.config.GetInt(kanbanconfig.Recovery), 0), maxRecovery)
 	if a.retries >= most {
-		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: reply.Failure, Counts: true})
+		a.settle(unrecovered(reply))
 		return message{}, false
 	}
 	a.retries++

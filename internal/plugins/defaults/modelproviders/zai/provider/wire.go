@@ -1,6 +1,18 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import (
+	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/provider"
+)
+
+// classify reads the kind's code for a refused request parameter, 1210, which names no field, as the shared code of an unsupported
+// parameter, so a helper call that sent an output cap sends it again without the cap, as a vision model of the kind refuses one
+func classify(failure *provider.APIError) {
+	if strings.TrimSpace(failure.Code) == "1210" {
+		failure.Code = "unsupported_parameter"
+	}
+}
 
 // shape returns Z.AI's thinking switch for the ask, keeping replayed reasoning, with reasoning_effort when a source states the efforts the
 // model takes. Nothing is sent when the request asks nothing, when a source says the model does not reason, or when it can't turn reasoning

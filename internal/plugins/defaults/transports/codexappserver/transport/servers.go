@@ -62,7 +62,7 @@ func (c *Codex) handover(ctx context.Context, cfg *config.Config, folder string)
 		return h
 	}
 	owned, problem := codexServers(c.folder(cfg))
-	h.report.Problem = problem
+	h.report.Problem = quoted(cfg, problem)
 	taken := map[string]bool{}
 	for name := range owned {
 		taken[name] = true
@@ -189,9 +189,9 @@ func (c *Codex) pluginsListed(ctx context.Context, cfg *config.Config) ([]Plugin
 	defer cancel()
 	var list appserver.PluginList
 	if err := prog.Call(asking, appserver.MethodPluginList, map[string]any{}, &list); err != nil {
-		return nil, err
+		return nil, errandFailed(cfg, "list its plugins", err)
 	}
-	return listedPlugins(list), nil
+	return listedPlugins(cfg, list), nil
 }
 
 // The settings of the thread that have Codex run the server as icebath would run it, under the keys Codex's MCP servers take

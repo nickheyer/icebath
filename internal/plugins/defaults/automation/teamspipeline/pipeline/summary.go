@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"html"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
@@ -22,7 +23,7 @@ const summaryPrompt = "You summarize meeting transcripts. Return only valid JSON
 // The helper task of the summaries
 func Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: Task, Title: "Teams meeting summaries", About: "Summaries of Microsoft Teams meetings from their transcripts",
-		Timeout: 120, MinTimeout: 60}}
+		Timeout: 120, Least: time.Minute}}
 }
 
 // prompt gives what the model is handed: the meeting's id and title, its artifacts and its full transcript.

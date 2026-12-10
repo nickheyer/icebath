@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -34,16 +37,6 @@ const (
 		"/new, or check the summary model with /settings summaries, then try /compress."
 	// Reply of a turn whose compaction left only the reference handoff to answer
 	handoffSkipReply = "Older messages were summarized. The last reply was already complete, so the agent waits for your next message."
-	// Failure texts a turn ends with when the session can't be made to fit
-	overflowCopy = "This session has grown too long for %s, and icebath couldn't summarize enough of it. Start a new session with /new, " +
-		"which keeps this one, or try /compress again.\nA model with a bigger context window also works."
-	tooLargeCopy = "This session, including its attachments, is too large to send to %s, and icebath couldn't shrink it enough. " +
-		"Start a new session with /new, which keeps this one, or try /compress again."
-	disabledCopy = "This session is too long for %s, and Shorten long sessions is off, which /settings shorten long sessions turns on. Type " +
-		"/compress to summarize it now, /new to start a new session, or pick a model with a bigger context window."
-	rejectionCopy = "The model server refused this request as too large, though the session only uses about %s out of the %s tokens that icebath " +
-		"expects %s to read, so summarizing would not help. Another request on the same server may have been using its room, or the server " +
-		"runs %s with a smaller context window.\nWait a moment and send /retry. If it keeps happening, check the context size set on the server."
 	// Replies of a turn whose compression was held off for a moment, which does not count against its attempts
 	transientReply = "Summarizing older messages is paused for a moment after an attempt failed. Send your message again shortly, or type " +
 		"/compress to try now."
@@ -121,8 +114,6 @@ type compaction struct {
 	overflow bool
 	// The last compression gave up for want of progress or time
 	timedOut bool
-	// Compressions in a row the watchdog gave up on, which no stored compression has cleared since
-	stalls int
 	// Why the last automatic compression did not run: lock:<holder> while another one runs, transient:<reason> while a cooldown or backoff
 	// holds it off. Empty when it ran
 	deferred string
@@ -150,6 +141,189 @@ type compaction struct {
 	usage *contexts.Anchor
 	// What counts tokens for the model of the session's newest step, nil before its first
 	counter contexts.Counter
+	// Window the route's long-context tier was refused above, which the session keeps within until its route changes. 0 for none
+	tierCap int
+	// Window found by stepping down after the provider refused a larger one, used at once and saved once a reply comes back under it.
+	// 0 for none
+	probed int
+	// Key of the route the tier cap and the stepped-down window were found on, which neither bounds another route
+	boundOn string
+	// Tokens one image costs the model of the session's newest step as its provider's usage taught, which the session's engines read as
+	// well, and the key of the route it was read for this turn, empty until it is read again
+	image   contexts.ImageCost
+	imageOn string
+	// What the reasoning of the session's stored messages costs on the wire of its newest step
+	replay replays
+	// Tool results whose images the send path retired, which stay retired for the rest of the session
+	retired contexts.Retired
+	// Replies that read or wrote the provider's prompt cache, and what the last offload on a changed route was weighed at
+	cached    int
+	offloaded offloadKey
+	// The session was warned that its prune is withheld while summaries require a memory checkpoint
+	withheld bool
+}
+
+// What an offload on a changed route was weighed at: the route, and the replies that read or wrote the provider's cache by then
+type offloadKey struct {
+	route  string
+	cached int
+}
+
+// What the reasoning of the session's stored messages costs on the wire of a route: the tokens each stored message replays in the order
+// they are stored, and the same by id. nil where the wire prices none
+type replays struct {
+	stored []int
+	byID   map[int64]int
+}
+
+// Whether both price the same reasoning the same
+func (p replays) same(other replays) bool {
+	return slices.Equal(p.stored, other.stored) && maps.Equal(p.byID, other.byID) && (p.byID == nil) == (other.byID == nil)
+}
+
+// Tokens of reasoning each message replays, aligned with them: what the wire gave for a stored message it priced, and the readable reasoning
+// of a reply stored since, which it was not asked about. nil where the wire prices no replayed reasoning, which prices the reasoning of the
+// newest reply alone
+func (p replays) of(messages []*sessionsv1.Message) []int {
+	if p.byID == nil {
+		return nil
+	}
+	out := make([]int, len(messages))
+	for i, m := range messages {
+		if cost, ok := p.byID[m.GetId()]; ok && m.GetId() > 0 {
+			out[i] = cost
+		} else if m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+			out[i] = contexts.EstimateText(m.GetReasoning())
+		}
+	}
+	return out
+}
+
+// What the run prices a request of the session's newest step with: the provider's count of the newest request, the counter of the step's
+// model, the price of an image learned for its route, 0 for none, and the reasoning the stored messages replay on its wire
+type pricing struct {
+	anchor  *contexts.Anchor
+	counter contexts.Counter
+	image   int
+	replay  replays
+}
+
+// What the run prices the requests of the session's newest step with
+func (r *run) pricing() pricing {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return pricing{anchor: r.cx.usage, counter: r.cx.counter, image: r.cx.image.Learned(), replay: r.cx.replay}
+}
+
+// What a request on a route the session's steps are not bound to is priced with: the counter of its model and the price of an image learned
+// for it, with no count of the provider's and the reasoning of the newest reply alone
+func (a *Agent) priced(settings *config.Config, route provider.Route) pricing {
+	return pricing{counter: a.counter(settings, route), image: a.imageCost(settings, route)}
+}
+
+// Tokens an image costs: the price learned for the route, else the default
+func (p pricing) price() int {
+	return provider.ImagePrice(p.image)
+}
+
+// Size of the context the messages make on the provider's count of the newest request: the count with the messages since counted with the
+// model's tokenizer where the counter has it, otherwise estimated, images and replayed reasoning priced as p prices them. Whether the count
+// holds for the messages, and whether any of it is estimated
+func (p pricing) anchored(history []*sessionsv1.Message) (int, bool, bool) {
+	return p.anchor.Counted(history, p.counter, p.price(), p.replay.of(history))
+}
+
+// Size of a request of the system messages, the messages and the tool definitions, counted with the model's tokenizer where the counter has
+// it and estimated otherwise, images and replayed reasoning priced as p prices them. Whether the tokenizer counted it
+func (p pricing) request(system, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool) {
+	text := ""
+	for _, m := range system {
+		text += contexts.Text(m) + "\n"
+	}
+	replayed := p.replay.of(messages)
+	if p.counter != nil {
+		if n, exact := p.counter.Request(strings.TrimSuffix(text, "\n"), messages, definitions, p.price(), replayed); exact {
+			return n, true
+		}
+	}
+	return contexts.Size(text, messages, definitions, p.price(), replayed), false
+}
+
+// Size of a request of the messages alone as request gives it, with the pictures it priced and the price it gave each
+func (p pricing) sized(messages []*sessionsv1.Message) contexts.Sized {
+	tokens, _ := p.request(nil, messages, nil)
+	return contexts.Sized{Tokens: tokens, Pictures: contexts.Pictures(messages), Image: p.price()}
+}
+
+// Rough tokens of messages, priced as p prices them
+func (p pricing) estimate(messages []*sessionsv1.Message) int {
+	return contexts.Estimate(messages, p.price(), p.replay.of(messages))
+}
+
+// Size of a request in tokens as the run prices the requests of the session's newest step
+func (r *run) weigh(system, messages []*sessionsv1.Message, definitions []map[string]any) int {
+	tokens, _ := r.pricing().request(system, messages, definitions)
+	return tokens
+}
+
+// Size of a request of the stored messages, as a prune with no measure of its own weighs it and as contextSize gives it
+func (r *run) requestSize(history []*sessionsv1.Message) int {
+	p := r.pricing()
+	r.mu.Lock()
+	built, last := r.system, r.sent
+	r.mu.Unlock()
+	tokens, _ := contextSize(p, built, last, history)
+	return tokens
+}
+
+// Tokens one image costs the route's model as its provider's usage taught, 0 when nothing was learned for it
+func (a *Agent) imageCost(settings *config.Config, route provider.Route) int {
+	if host := a.models.Host(); host != nil {
+		if cost, ok := host.ImageCost(settings, route); ok {
+			return cost
+		}
+	}
+	return 0
+}
+
+// What the reasoning of the session's stored messages costs on the route's wire, as the route's client prices a request of them. Worked out
+// for every step, as what the wire learned of the model, such as a refusal of replayed reasoning, changes the price with the same messages
+func (a *Agent) priceReplays(ctx context.Context, r *run, store sessions.Store, settings *config.Config, route provider.Route) replays {
+	id := r.sessionID()
+	if store == nil || a.transports == nil || id == "" {
+		return replays{}
+	}
+	client, err := a.transports.Client(route)
+	if err != nil {
+		return replays{}
+	}
+	history, err := store.Messages(ctx, id, sessions.Model)
+	if err != nil {
+		return replays{}
+	}
+	costs := transport.ReplayedTokens(ctx, client, &provider.Request{Model: route.Model, Messages: sent(history), Config: settings, SessionID: id})
+	if len(costs) != len(history) {
+		return replays{}
+	}
+	out := replays{stored: costs, byID: make(map[int64]int, len(history))}
+	for i, m := range history {
+		if m.GetId() > 0 {
+			out.byID[m.GetId()] = costs[i]
+		}
+	}
+	return out
+}
+
+// The line a tool's own definition keeps a pruned result of it as, false for a tool that gives none
+func (a *Agent) toolLine(tool string, args map[string]any, content string, length, lines int) (string, bool) {
+	if a.tools == nil {
+		return "", false
+	}
+	def, ok := a.tools.Def(tool)
+	if !ok || def.Summary == nil {
+		return "", false
+	}
+	return def.Summary(args, content, length, lines), true
 }
 
 // Takes the host that counts tokens with each model's own tokenizer
@@ -189,13 +363,6 @@ func (a *Agent) Counting(ctx context.Context, settings *config.Config, name, mod
 	return "Estimated from the text length because this model has no published tokenizer."
 }
 
-// What counts tokens for the model of the session's newest step
-func (r *run) counted() contexts.Counter {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.cx.counter
-}
-
 // Window of the route's model, as icebath knows the model
 func (a *Agent) window(ctx context.Context, settings *config.Config, route provider.Route) int {
 	if host := a.models.Host(); host != nil && route.Model != "" {
@@ -222,6 +389,13 @@ func (a *Agent) learn(settings *config.Config, route provider.Route, change func
 	}
 }
 
+// Binds the tier cap and the stepped-down window to the route about to get one, under r.mu: what was found on another route goes
+func (r *run) boundTo(route provider.Route) {
+	if key := routeKey(route); r.cx.boundOn != key {
+		r.cx.tierCap, r.cx.probed, r.cx.boundOn = 0, 0, key
+	}
+}
+
 // What the session's engine works with for a step of its turn on the route
 func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	aux *auxiliary.Client) *contexts.Env {
@@ -233,9 +407,36 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 	counter := a.counter(settings, route)
 	window := a.window(ctx, settings, route)
 	facts := a.facts(ctx, settings, route)
+	key := routeKey(route)
+	r.mu.Lock()
+	bound := r.cx.imageOn == key
+	r.mu.Unlock()
+	// The price of an image is read once a turn and on a change of route, as the session's own usage teaches it in between
+	image := 0
+	if !bound {
+		image = a.imageCost(settings, route)
+	}
+	replay := a.priceReplays(ctx, r, store, settings, route)
 	r.mu.Lock()
 	id, oneshot, native := r.sessionID(), r.oneshot, !r.cx.nativeOff
-	r.cx.counter = counter
+	r.cx.counter, r.cx.replay = counter, replay
+	if !bound && r.cx.imageOn != key {
+		// A size measured on the route before is priced otherwise than the next one, so the pass it was measured for is not compared again
+		if r.cx.imageOn != "" {
+			r.cx.pressure = 0
+		}
+		r.cx.image.Set(image)
+		r.cx.imageOn = key
+	}
+	// A refused tier and a stepped-down window bound the window of the route they were found on, also where no source states one
+	if r.cx.boundOn == routeKey(route) {
+		if r.cx.tierCap > 0 && (window <= 0 || r.cx.tierCap < window) {
+			window = r.cx.tierCap
+		}
+		if r.cx.probed > 0 && (window <= 0 || r.cx.probed < window) {
+			window = r.cx.probed
+		}
+	}
 	r.mu.Unlock()
 	return &contexts.Env{
 		Tokens:     counter,
@@ -257,6 +458,9 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 		Native:   native && nativeCompaction(settings, route, facts) != nil,
 		Ending:   oneshot,
 		Notify:   func(text string) { a.tell(r, text) },
+		Image:    &r.cx.image,
+		Replayed: replay.stored,
+		Summary:  a.toolLine,
 	}
 }
 
@@ -339,34 +543,19 @@ func (r *run) rearm() {
 	r.mu.Unlock()
 }
 
-// Size of a request in tokens, as requestCount gives it
-func requestTokens(counter contexts.Counter, system []*sessionsv1.Message, messages []*sessionsv1.Message, definitions []map[string]any) int {
-	n, _ := requestCount(counter, system, messages, definitions)
+// Size of a request in tokens: the system prompt, the messages and the tool definitions, priced as p prices them
+func requestTokens(p pricing, system []*sessionsv1.Message, messages []*sessionsv1.Message, definitions []map[string]any) int {
+	n, _ := p.request(system, messages, definitions)
 	return n
-}
-
-// Size of a request in tokens: the system prompt, the messages and the tool definitions, counted with the model's own tokenizer where
-// the counter has it, otherwise estimated. Whether it was counted
-func requestCount(counter contexts.Counter, system []*sessionsv1.Message, messages []*sessionsv1.Message, definitions []map[string]any) (int,
-	bool) {
-	text := ""
-	for _, m := range system {
-		text += contexts.Text(m) + "\n"
-	}
-	if counter != nil {
-		if n, exact := counter.Request(strings.TrimSuffix(text, "\n"), messages, definitions); exact {
-			return n, true
-		}
-	}
-	return contexts.Size(text, messages, definitions), false
 }
 
 // Longest the provider is waited for to count a request a decision rests on
 const measureWait = 10 * time.Second
 
 // Size of a request in tokens for a decision that rests on the exact number: the provider's count where Ask the provider is on and the
-// provider counts requests, otherwise the count from the model's own tokenizer. The estimate given and false where neither counted it
-func (a *Agent) measured(ctx context.Context, settings *config.Config, route provider.Route, system, messages []*sessionsv1.Message,
+// provider counts requests, otherwise the count from the model's own tokenizer with each picture at the price the run holds. The estimate
+// given and false where neither counted it
+func (a *Agent) measured(ctx context.Context, r *run, settings *config.Config, route provider.Route, system, messages []*sessionsv1.Message,
 	definitions []map[string]any, estimate int) (int, bool) {
 	if a.tokenizers == nil {
 		return estimate, false
@@ -377,8 +566,9 @@ func (a *Agent) measured(ctx context.Context, settings *config.Config, route pro
 	}
 	ctx, cancel := context.WithTimeout(ctx, measureWait)
 	defer cancel()
+	p := r.pricing()
 	count := a.tokenizers.Measure(ctx, settings, route, tokenizers.Request{System: strings.TrimSuffix(text, "\n"), Messages: messages,
-		Tools: definitions})
+		Tools: definitions}, p.price(), p.replay.of(messages))
 	if count.How == tokenizers.Estimated {
 		return estimate, false
 	}

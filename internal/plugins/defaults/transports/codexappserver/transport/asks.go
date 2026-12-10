@@ -152,7 +152,7 @@ func (t *thread) unanswered(method string) (any, error) {
 	case appserver.AskUserInput:
 		return appserver.UserInputAnswer{Answers: map[string]appserver.AnswerList{}}, nil
 	case appserver.AskElicitation:
-		return appserver.ElicitationAnswer{Action: appserver.ElicitDecline}, nil
+		return appserver.ElicitationAnswer{Action: appserver.ElicitCancel}, nil
 	case appserver.AskV1Command, appserver.AskV1Patch:
 		return t.v1Decision(false, "No icebath session is answering now."), nil
 	}
@@ -240,16 +240,16 @@ func commanded(ctx context.Context, host *provider.Session, ask appserver.Comman
 		}
 		err := host.Approve(ctx, provider.Action{Key: "Codex reaches " + ask.Network.Host, Description: cmp.Or(reason,
 			"Codex asks to reach a site its sandbox keeps it from"), Target: target})
-		return decided(err)
+		return decided(ctx, err)
 	}
 	if ask.Kind == "writeStdin" {
 		err := host.Approve(ctx, provider.Action{Key: "Codex writes to a running command", Description: cmp.Or(reason,
 			"Codex asks to type into a command that runs"), Target: ask.Command})
-		return decided(err)
+		return decided(ctx, err)
 	}
-	asked, err := host.Command(ctx, ask.Command)
+	asked, err := host.Command(ctx, ask.Command, ask.Cwd)
 	if err != nil {
-		return decided(err)
+		return decided(ctx, err)
 	}
 	if !asked {
 		target := ask.Command
@@ -260,12 +260,15 @@ func commanded(ctx context.Context, host *provider.Session, ask appserver.Comman
 		err = host.Approve(ctx, provider.Action{Key: "Codex runs " + cmp.Or(word, "a command"), Description: cmp.Or(reason,
 			"Codex asks to run a command beyond its sandbox"), Target: target})
 	}
-	return decided(err)
+	return decided(ctx, err)
 }
 
-// Answer of leave asked of the user: go ahead unless they or a rule refused
-func decided(err error) appserver.Decision {
-	if err != nil {
+// Answer of leave asked of the user: go ahead unless they or a rule refused, and stop the turn when its stop left the ask unanswered
+func decided(ctx context.Context, err error) appserver.Decision {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return appserver.Decision{Decision: appserver.Cancel}
+	case err != nil:
 		return appserver.Decision{Decision: appserver.Decline}
 	}
 	return appserver.Decision{Decision: appserver.Accept}
@@ -292,7 +295,7 @@ func (t *thread) fileChange(ctx context.Context, host *provider.Session, params 
 	}
 	err := host.Approve(ctx, provider.Action{Key: "Codex changes files", Description: description, Target: cmp.Or(strings.Join(paths, "\n"),
 		"Files listed in the patch"), Edits: edits})
-	return decided(err), nil
+	return decided(ctx, err), nil
 }
 
 // A change of a file as the user is shown it: what the file holds now and what it would hold
@@ -435,7 +438,10 @@ func (t *thread) elicitation(ctx context.Context, host *provider.Session, params
 	case appserver.ElicitURL:
 		answers, err := host.Ask(ctx, []provider.Question{{ID: "open", Header: server, Text: cmp.Or(ask.Message, server+" asks you to open a page") +
 			"\n" + ask.URL, Choices: []string{"Done", "Decline"}}})
-		if err != nil || !slices.Contains(answers["open"], "Done") {
+		if err != nil {
+			return appserver.ElicitationAnswer{Action: appserver.ElicitCancel}, nil
+		}
+		if !slices.Contains(answers["open"], "Done") {
 			return appserver.ElicitationAnswer{Action: appserver.ElicitDecline}, nil
 		}
 		return appserver.ElicitationAnswer{Action: appserver.ElicitAccept}, nil
@@ -498,7 +504,7 @@ func (t *thread) form(ctx context.Context, host *provider.Session, server string
 	}
 	answers, err := host.Ask(ctx, questions)
 	if err != nil {
-		return appserver.ElicitationAnswer{Action: appserver.ElicitDecline}, nil
+		return appserver.ElicitationAnswer{Action: appserver.ElicitCancel}, nil
 	}
 	content := map[string]any{}
 	for _, name := range names {

@@ -228,8 +228,16 @@ func Transport(env Env) *http.Transport {
 	find := settings.ProxyFunc()
 	transport.Proxy = func(req *http.Request) (*url.URL, error) { return find(req.URL) }
 	transport.TLSClientConfig = &tls.Config{RootCAs: key.roots, MinVersion: tls.VersionTLS12}
+	transport.HTTP2 = Lively()
 	shared, _ := transports.LoadOrStore(key, transport)
 	return shared.(*http.Transport)
+}
+
+// Lively returns the HTTP/2 settings of a transport whose connections are pinged once quiet for 30 seconds and dropped when the ping has
+// no answer in 15, so a connection that died without a word, such as after the computer slept or the network changed, holds no request
+// until TCP gives up. A live server answers within the round trip, so no healthy connection is dropped
+func Lively() *http.HTTP2Config {
+	return &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
 }
 
 // Client returns an HTTP client for requests in the environment on the shared Transport. A request fails after the timeout, and a zero

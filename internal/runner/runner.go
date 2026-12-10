@@ -45,6 +45,12 @@ type Driver interface {
 	Idle(session string) bool
 }
 
+// Driver that signals the end of a session's reply, so a feature waits on the signal rather than asking Idle again and again
+type Quieter interface {
+	// Channel closed while the session has no reply running, and closed once the reply running ends
+	Quiet(session string) <-chan struct{}
+}
+
 // Registrant whose targets results are delivered to, such as a session's transcript or a file
 type Deliverer interface {
 	// Targets of the profile of the settings, such as those the extensions it installed bring besides the ones every profile has
@@ -519,6 +525,24 @@ func (r *Runner) Owned(ctx context.Context, session string) bool {
 func (r *Runner) Idle(session string) bool {
 	driver, ok := r.Driver()
 	return ok && driver.Idle(session)
+}
+
+// Channel closed while the session has no reply running and closed once the reply running ends. A driver that does not signal it gives one
+// closed when the session is idle now and nil otherwise, and with nothing driving sessions it is nil
+func (r *Runner) Quiet(session string) <-chan struct{} {
+	driver, ok := r.Driver()
+	if !ok {
+		return nil
+	}
+	if quieter, ok := driver.(Quieter); ok {
+		return quieter.Quiet(session)
+	}
+	if !driver.Idle(session) {
+		return nil
+	}
+	idle := make(chan struct{})
+	close(idle)
+	return idle
 }
 
 // Adds the text to the session's transcript as a note of the agent

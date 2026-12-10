@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
@@ -44,20 +46,40 @@ func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest)
 	return response, nil
 }
 
-// Limit an entry of the overrides sets
+// Limit an entry of the overrides sets, each field as the models host reads it
 func limitOf(entry map[string]any) *providerv1.Limit {
 	limit := &providerv1.Limit{}
 	if n, ok := config.Whole(entry[modelsconfig.OverrideContext]); ok && n > 0 {
 		limit.ContextWindow = int64(n)
 	}
 	for field, into := range map[string]**bool{modelsconfig.OverrideTools: &limit.Tools, modelsconfig.OverrideVision: &limit.Vision,
-		modelsconfig.OverrideReasoning: &limit.Reasoning, modelsconfig.OverrideCaching: &limit.PromptCaching,
-		modelsconfig.OverrideAnswer: &limit.AnswerInReasoning, modelsconfig.OverrideDeveloper: &limit.DeveloperInstructions} {
+		modelsconfig.OverrideReasoning: &limit.Reasoning} {
+		if on, ok := models.Flag(entry[field]); ok {
+			*into = &on
+		}
+	}
+	for field, into := range switchFields(limit) {
 		if on, ok := entry[field].(bool); ok {
 			*into = &on
 		}
 	}
+	if field, _ := entry[modelsconfig.OverrideCapField].(string); field == modelsconfig.CapTokens || field == modelsconfig.CapCompletion {
+		limit.MaxTokensParam = field
+	}
+	if role, _ := entry[modelsconfig.OverrideSystemRole].(string); role == modelsconfig.RoleSystem || role == modelsconfig.RoleDeveloper {
+		limit.SystemRole = role
+	}
+	if names, ok := models.Params(entry[modelsconfig.OverrideUnsupported]); ok {
+		limit.UnsupportedParams = names
+	}
 	return limit
+}
+
+// Fields of a limit that only true or false sets, each by the field of the overrides it sets
+func switchFields(limit *providerv1.Limit) map[string]**bool {
+	return map[string]**bool{modelsconfig.OverrideCaching: &limit.PromptCaching, modelsconfig.OverrideAnswer: &limit.AnswerInReasoning,
+		modelsconfig.OverrideDeveloper: &limit.DeveloperInstructions, modelsconfig.OverrideStopCut: &limit.ReportsCutAsStop,
+		modelsconfig.OverrideCacheKey: &limit.PromptCacheKey, modelsconfig.OverrideStreamUsage: &limit.StreamUsage}
 }
 
 // Entry of the overrides a limit sets, nil when it sets nothing
@@ -66,12 +88,22 @@ func entryOf(limit *providerv1.Limit) map[string]any {
 	if n := limit.GetContextWindow(); n > 0 {
 		entry[modelsconfig.OverrideContext] = int(n)
 	}
-	for field, value := range map[string]*bool{modelsconfig.OverrideTools: limit.Tools, modelsconfig.OverrideVision: limit.Vision,
-		modelsconfig.OverrideReasoning: limit.Reasoning, modelsconfig.OverrideCaching: limit.PromptCaching,
-		modelsconfig.OverrideAnswer: limit.AnswerInReasoning, modelsconfig.OverrideDeveloper: limit.DeveloperInstructions} {
-		if value != nil {
-			entry[field] = *value
+	switches := switchFields(limit)
+	switches[modelsconfig.OverrideTools], switches[modelsconfig.OverrideVision] = &limit.Tools, &limit.Vision
+	switches[modelsconfig.OverrideReasoning] = &limit.Reasoning
+	for field, value := range switches {
+		if *value != nil {
+			entry[field] = **value
 		}
+	}
+	if field := limit.GetMaxTokensParam(); field != "" {
+		entry[modelsconfig.OverrideCapField] = field
+	}
+	if role := limit.GetSystemRole(); role != "" {
+		entry[modelsconfig.OverrideSystemRole] = role
+	}
+	if names := limit.GetUnsupportedParams(); len(names) > 0 {
+		entry[modelsconfig.OverrideUnsupported] = slices.Clone(names)
 	}
 	if len(entry) == 0 {
 		return nil
@@ -100,7 +132,13 @@ func (s *service) SetLimit(ctx context.Context, request *providerv1.SetLimitRequ
 	if limit.GetContextWindow() < 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "The context window can't be less than 0.")
 	}
-	if err := keepLimit(cfg, instance.ID, model, entryOf(limit)); err != nil {
+	entry := entryOf(limit)
+	for _, field := range slices.Sorted(maps.Keys(entry)) {
+		if err := checkField(field, entry[field]); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+	}
+	if err := keepLimit(cfg, instance.ID, model, entry); err != nil {
 		return nil, refusal(err)
 	}
 	shown := limitOf(entryOf(limit))
@@ -134,7 +172,7 @@ func keepLimit(cfg *config.Config, provider, model string, entry map[string]any)
 		if before, _ := held[name].(map[string]any); before != nil {
 			shown := entryOf(limitOf(before))
 			for field, value := range before {
-				if !slices.Contains(overrideFields, field) || shown[field] == entry[field] {
+				if !slices.Contains(overrideFields, field) || reflect.DeepEqual(shown[field], entry[field]) {
 					entry[field] = value
 				}
 			}

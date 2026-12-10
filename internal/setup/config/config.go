@@ -16,8 +16,10 @@ const (
 	ProfileOff = "off"
 )
 
-// Names of the tips Seen keeps: the agent's offer at the first message, and the tip of the app after a long tool with every tool call shown
+// Names of the tips Seen keeps: the agent's offer at the first message, the tip of the app after a long tool with every tool call shown,
+// and the tip after a message sent while a reply was running
 const (
 	TipProfile  = "profile_offer"
 	TipProgress = "tool_progress"
+	TipBusy     = "busy_input"
 )

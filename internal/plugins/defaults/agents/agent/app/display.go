@@ -13,7 +13,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/promptcache"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/display"
@@ -473,10 +476,11 @@ func (d *desk) restate() {
 }
 
 // fact is one status line fact: the field name that Status facts uses for it, its words, and its dial colour on the bar. A zero style means
-// dim
+// dim. about has the words the facts panel adds after the fact, empty for none
 type fact struct {
 	field, text string
 	style       wm.SegmentStyle
+	about       string
 }
 
 // says reports whether Status facts names any of the facts.
@@ -491,32 +495,35 @@ func (d *desk) says(fields ...string) bool {
 
 // facts returns the session facts that Status facts lists, most important first: the profile, the model with its provider, the account
 // where the provider has more than one account, the context used, the cost, the conversation time, the effort, the speed, the mixture,
-// skipped approvals, the project, the summaries, the cache hit share, the latency and writing speed for the last finished reply, the
-// background tasks, the stashed messages and the battery. It builds them again only after one of their inputs changed
+// skipped approvals, the project, the summaries, the cache hit share with the prompt cache's state, the latency and writing speed for the
+// last finished reply, the background tasks, the stashed messages and the battery. It builds them again only after one of their inputs
+// changed
 func (c *chat) facts() []fact {
 	d := c.desk
+	now := time.Now()
 	key := factsKey{state: c.log.state, busy: c.log.busy, aside: len(c.composer.PutAside()), stashing: c.composer.Stashing(),
-		battery: d.batteryText(), clock: c.timeText(time.Now()), ticks: d.display.ticks, accounts: c.accounts, profile: c.on(),
-		look: c.kit.Env.Theme.ID(), fast: c.fastNow()}
+		battery: d.batteryText(), clock: c.timeText(now), ticks: d.display.ticks, accounts: c.accounts, profile: c.on(),
+		look: c.kit.Env.Theme.ID(), fast: c.fastNow(), cache: cacheWords(c.log.state.GetPromptCache(), now)}
 	if c.factsSaid.ok && c.factsSaid.key == key {
 		return c.factsSaid.facts
 	}
 	state := c.log.state
 	var out []fact
 	// A fact can quote the model, the provider, the account, the mixture or the project from the session's state, so every fact goes
-	// through safeLine
-	styled := func(field, text string, style wm.SegmentStyle) {
+	// through safeLine, and so do the words the facts panel adds after it
+	explained := func(field, text, about string, style wm.SegmentStyle) {
 		if text = safeLine(text); text != "" && d.says(field) {
-			out = append(out, fact{field: field, text: text, style: style})
+			out = append(out, fact{field: field, text: text, style: style, about: safeLine(about)})
 		}
 	}
+	styled := func(field, text string, style wm.SegmentStyle) { explained(field, text, "", style) }
 	add := func(field, text string) { styled(field, text, wm.Dim) }
 	if key.profile != "" && key.profile != d.here {
 		add(agentconfig.FieldProfile, "@"+key.profile)
 	}
 	// The model and its provider, then what runs it in its place (a fallback, a mixture, voice), " for this reply" while a pick for one reply
 	// runs, and the model a pick for the next reply waits with
-	model := strings.Join(slices.DeleteFunc([]string{state.GetModel(), cmp.Or(state.GetProviderTitle(), state.GetProvider()),
+	model := strings.Join(slices.DeleteFunc([]string{servedModel(state), cmp.Or(state.GetProviderTitle(), state.GetProvider()),
 		state.GetRouteFrom()}, func(part string) bool { return part == "" }), " · ")
 	if model != "" && state.GetModelFrom() == "once" {
 		model += " for this reply"
@@ -537,7 +544,7 @@ func (c *chat) facts() []fact {
 	share := d.says(agentconfig.FieldContext, agentconfig.FieldContextShare)
 	tokens := d.says(agentconfig.FieldContext, agentconfig.FieldContextTokens)
 	if text, style := contextDial(state, share, tokens); text != "" {
-		out = append(out, fact{field: agentconfig.FieldContext, text: text, style: style})
+		out = append(out, fact{field: agentconfig.FieldContext, text: safeLine(text), style: style, about: safeLine(contextAbout(state))})
 	}
 	if cost := state.GetCost(); cost > 0 {
 		add(agentconfig.FieldCost, money(cost))
@@ -585,7 +592,11 @@ func (c *chat) facts() []fact {
 		}
 		styled(agentconfig.FieldCompressions, "summarized "+times(int(n)), style)
 	}
-	if hit := state.GetCacheHit(); hit > 0 {
+	// The prompt cache's state follows the cache hit in the hit's colour, and stands alone in its own colour before the first hit: live and
+	// the time left in good, cold in hot
+	cache := state.GetPromptCache()
+	switch hit := state.GetCacheHit(); {
+	case hit > 0:
 		style := wm.Dim
 		switch {
 		case hit >= 70:
@@ -593,7 +604,17 @@ func (c *chat) facts() []fact {
 		case hit >= 40:
 			style = wm.Hot
 		}
-		styled(agentconfig.FieldCacheHit, strconv.Itoa(int(hit))+"% cache", style)
+		text := strconv.Itoa(int(hit)) + "% cache"
+		if key.cache != "" {
+			text += " · " + key.cache
+		}
+		explained(agentconfig.FieldCacheHit, text, cacheAbout(cache, key.cache != ""), style)
+	case key.cache != "":
+		style := wm.Good
+		if key.cache == promptcache.Gone.String() {
+			style = wm.Hot
+		}
+		explained(agentconfig.FieldCacheHit, "cache "+key.cache, cacheAbout(cache, true), style)
 	}
 	// The last finished reply sets the pace, which stays through the next reply
 	if c.log.latency > 0 {
@@ -618,7 +639,8 @@ func (c *chat) facts() []fact {
 }
 
 // factsKey has the inputs for the window facts: the state, whether a reply runs, the stashed messages, the battery, the conversation clock,
-// the status line settings, the provider account count, the profile, the look and whether a fast window is open
+// the status line settings, the provider account count, the profile, the look, whether a fast window is open and the prompt cache's state
+// with its time left as worked out when the facts were asked for
 type factsKey struct {
 	state          *agentv1.State
 	busy, stashing bool
@@ -629,6 +651,124 @@ type factsKey struct {
 	profile        string
 	look           theme.ID
 	fast           bool
+	cache          string
+}
+
+// cacheWords returns the prompt cache's state beside the cache hit at now: live and the time left until it goes cold, in whole minutes and
+// <1m in the last minute, cold once it went cold, and nothing while its state is not known. The time is worked out from the state's own
+// moment each time the facts are drawn
+func cacheWords(cache *agentv1.PromptCache, now time.Time) string {
+	cold := promptcache.Gone.String()
+	switch cache.GetState() {
+	case promptcache.Live.String():
+		until, known := knownTime(cache.GetWarmUntil())
+		switch {
+		case !known:
+			return ""
+		case now.Before(until):
+			return promptcache.Live.String() + " " + promptcache.TimeLeft(until, now)
+		}
+		return cold
+	case cold:
+		return cold
+	}
+	return ""
+}
+
+// cacheAbout returns what the facts panel says after the prompt cache's state while that state is known: how long the provider keeps the
+// cache and whether it moves to 1h, how sure that is, until when the cache is warm for certain, when a request last read or wrote it, what
+// icebath learned of how the route caches, and whether keep-alives stopped
+func cacheAbout(cache *agentv1.PromptCache, known bool) string {
+	if !known {
+		return ""
+	}
+	var parts []string
+	if tier := strings.TrimSpace(cache.GetTier()); tier != "" {
+		kept := "kept " + tier
+		switch promptcache.Confidence(cache.GetConfidence()) {
+		case promptcache.Proven:
+			kept += " as the provider's reply said"
+		case promptcache.Declared:
+			kept += " as the request asked"
+		case promptcache.Assumed:
+			kept += " by estimate"
+		}
+		if cache.GetTierPending() {
+			kept += ", then 1h after the first pause over 5 minutes"
+		}
+		parts = append(parts, kept)
+	}
+	if until, set := knownTime(cache.GetGuaranteedUntil()); set {
+		parts = append(parts, "warm for certain until "+clockAt(until, time.Now()))
+	}
+	if at, set := knownTime(cache.GetRefreshedAt()); set {
+		parts = append(parts, "last used at "+clockAt(at, time.Now()))
+	}
+	switch learned := cache.GetLearned(); learned {
+	case "":
+	case promptcache.RuleNoCache:
+		parts = append(parts, "this route never reads its cache back")
+	case promptcache.RuleWriteOnHit:
+		parts = append(parts, "this route writes the whole prompt again on every hit")
+	case promptcache.RuleShortLived:
+		parts = append(parts, "this route keeps its cache too briefly to keep it warm")
+	default:
+		parts = append(parts, "learned of this route: "+learned)
+	}
+	if cache.GetWarmingOff() {
+		parts = append(parts, "keep-alives stopped after they missed the cache")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// servedModel returns the session's model as its facts name it: the model the last call asked for and the model that served it where the
+// provider named another, such as a deployment behind a routing proxy or the fallback in place of the main model, otherwise the session's
+// model
+func servedModel(state *agentv1.State) string {
+	model := state.GetModel()
+	asked, served := cmp.Or(state.GetRequestedModel(), model), cmp.Or(state.GetServedModel(), model)
+	if asked == "" || served == "" || asked == served {
+		return model
+	}
+	return asked + " → " + served
+}
+
+// Where the size of the session's context comes from, as State.context_source names it: the provider's count of the newest request, that
+// count with the messages since counted here, or a count made here alone
+const (
+	sizedByProvider     = "provider_usage"
+	sizedByProviderPlus = "provider_usage_plus_estimate"
+	sizedHere           = "local_estimate"
+)
+
+// contextAbout returns what the facts panel says after the context dial: who counted the size the dial shows, and how the window behind it
+// is known, pinned by a setting or assumed because the model publishes none
+func contextAbout(state *agentv1.State) string {
+	var parts []string
+	estimated := state.GetContextEstimated()
+	switch state.GetContextSource() {
+	case sizedByProvider:
+		parts = append(parts, "counted by the provider")
+	case sizedByProviderPlus:
+		if estimated {
+			parts = append(parts, "counted by the provider with the newer messages estimated")
+		} else {
+			parts = append(parts, "counted by the provider with the newer messages counted by icebath")
+		}
+	case sizedHere:
+		if estimated {
+			parts = append(parts, "estimated by icebath")
+		} else {
+			parts = append(parts, "counted by icebath with the model's tokenizer")
+		}
+	}
+	switch state.GetContextMarker() {
+	case models.MarkerPinned:
+		parts = append(parts, "window set in your settings")
+	case models.MarkerFallback:
+		parts = append(parts, "window assumed because the model does not publish one")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // saidFacts caches the window facts from the last build, and the same facts in the top edge colours
@@ -1030,14 +1170,59 @@ func (c *chat) toggleFacts() tea.Cmd {
 	}
 	c.panel = &factsSheet{chat: c}
 	// The panel says the session's time even while the facts are off, so the clock runs while it is open
-	return tea.Batch(c.kit.WM.Attach(c, c.panel), c.desk.clock(c.desk.display.ticks))
+	return tea.Batch(c.kit.WM.Attach(c, c.panel), c.desk.clock(c.desk.display.ticks), c.panel.readFiles())
+}
+
+// readFiles asks the server which context files the session's prompt looks for and what became of each, which the panel lists after the
+// facts. A window with no session yet lists none, and an answer for a panel closed meanwhile or for another session is dropped
+func (f *factsSheet) readFiles() tea.Cmd {
+	c := f.chat
+	if c.id == "" {
+		return nil
+	}
+	id, on, ctx := c.id, c.on(), c.kit.Env.Ctx
+	return tui.AsyncTo(f, func() func() tea.Cmd {
+		view, err := c.desk.agents.ContextView(ctx, &agentv1.ContextViewRequest{SessionId: id, Profile: on})
+		if err != nil {
+			return nil
+		}
+		return func() tea.Cmd {
+			if c.panel != f || c.id != id {
+				return nil
+			}
+			f.files, f.read = view.GetContextFiles(), f.read+1
+			return nil
+		}
+	})
+}
+
+// fileRows returns a fact for each context file the session's prompt looks for: its mark and name, then its size and what became of it in
+// plain words, in the colour of what became of it
+func fileRows(files []*agentv1.ContextFile) []fact {
+	if len(files) == 0 {
+		return nil
+	}
+	rows := []fact{{text: "Context files"}}
+	for _, file := range files {
+		status := prompt.SourceStatus(file.GetStatus())
+		style := wm.Dim
+		switch status {
+		case prompt.SourceTruncated, prompt.SourceFlagged:
+			style = wm.Hot
+		case prompt.SourceBlocked, prompt.SourceUnreadable, prompt.SourceSkipped:
+			style = wm.Bad
+		}
+		rows = append(rows, fact{text: status.Glyph() + " " + safeLine(file.GetLabel()), style: style,
+			about: "~" + strs.Thousands(file.GetTokens()) + " tokens" + lineSep + cmp.Or(status.Note(), "loaded")})
+	}
+	return rows
 }
 
 // factsContext is the keymap context for a session's facts panel.
 const factsContext = "agent.facts"
 
-// factsSheet is the panel on the window with the session's activity and every session fact. It stays open until a second click on the
-// facts or esc closes it.
+// factsSheet is the panel on the window with the session's activity, every session fact and the context files its prompt looks for. It
+// stays open until a second click on the facts or esc closes it.
 type factsSheet struct {
 	chat *chat
 	// made is true once the rows exist, and width, look, doing and facts record their inputs: the width, the look, the session's activity
@@ -1048,6 +1233,10 @@ type factsSheet struct {
 	doing string
 	facts factsKey
 	rows  []string
+	// files are the context files the session's prompt looks for as the server last listed them, read counts its answers and shown the
+	// answers the rows were made with
+	files       []*agentv1.ContextFile
+	read, shown int
 	// scroll scrolls the rows beside the panel's scrollbar while they run past the panel's height
 	scroll sheetScroll
 }
@@ -1072,7 +1261,8 @@ func (f *factsSheet) View(w, h int) string {
 }
 
 // lines returns the panel's rows w columns wide: the session's activity, then every fact Status facts names, wherever the Status line puts
-// the facts and while it turns them off, each fact complete and wrapped from space.Lead to the panel's last text column.
+// the facts and while it turns them off, then the context files the session's prompt looks for, each fact complete with the words the panel
+// adds after it and wrapped from space.Lead to the panel's last text column.
 func (f *factsSheet) lines(w int) []string {
 	c := f.chat
 	doing := c.doing()
@@ -1082,20 +1272,25 @@ func (f *factsSheet) lines(w int) []string {
 		key = factsKey{}
 	}
 	t := c.kit.Env.Theme
-	if f.made && f.width == w && f.look == t.ID() && f.doing == doing && f.facts == key {
+	if f.made && f.width == w && f.look == t.ID() && f.doing == doing && f.facts == key && f.shown == f.read {
 		return f.rows
 	}
 	// Each fact is wrapped as plain words and every row painted in its colour, so a fact that wraps keeps its colour on every row
-	shown := make([]fact, 0, len(facts)+1)
+	listed := fileRows(f.files)
+	shown := make([]fact, 0, len(facts)+len(listed)+1)
 	if doing != "" {
 		shown = append(shown, fact{text: ansi.Strip(doing), style: wm.Warm})
 	}
-	shown = append(shown, facts...)
+	shown = append(append(shown, facts...), listed...)
 	rows := []string{}
 	for _, said := range shown {
-		rows = append(rows, atLead("", said.text, lineWidth(w), func(part string) string { return paint(fact{text: part, style: said.style}, t) })...)
+		text := said.text
+		if said.about != "" {
+			text += lineSep + said.about
+		}
+		rows = append(rows, atLead("", text, lineWidth(w), func(part string) string { return paint(fact{text: part, style: said.style}, t) })...)
 	}
-	f.made, f.width, f.look, f.doing, f.facts, f.rows = true, w, t.ID(), doing, key, rows
+	f.made, f.width, f.look, f.doing, f.facts, f.rows, f.shown = true, w, t.ID(), doing, key, rows, f.read
 	return rows
 }
 

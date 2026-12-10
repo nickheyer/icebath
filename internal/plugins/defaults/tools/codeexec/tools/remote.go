@@ -35,6 +35,7 @@ type remoteKernel struct {
 	dir   string
 	pid   string
 	token string
+	reads reads
 	// Under the registry's lock
 	used     time.Time
 	idle     time.Duration
@@ -322,7 +323,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	rpc := strs.Quote(kernel.dir + "/rpc")
 	kernel.sh(fmt.Sprintf("rm -f %s/req_* %s/res_*", rpc, rpc), 10*time.Second)
 	b := newBudget(c.set, c.maxCalls)
-	a := &authority{ctx: ctx, call: call}
+	a := &authority{ctx: ctx, call: call, reads: &kernel.reads}
 	a.active.Store(true)
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -342,6 +343,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 		r.remotes.discard(kernel)
 		return nil, err
 	}
+	kernel.reads.onto(call)
 	cfg := call.Env.Config
 	info := &kernelInfo{Remote: true, Reused: reused, StateReset: reseted}
 	res := &result{Status: "error", ToolCallsMade: b.count(), Kernel: info, ToolErrors: b.failures(0)}
@@ -429,7 +431,7 @@ func (r *registrant) script(ctx context.Context, call *tools.Call, lease *termin
 	env, backend := lease.Env, lease.Backend.Name
 	dir := sandboxTemp(env) + "/icebath_exec_" + strs.Random(6)
 	b := newBudget(c.set, c.maxCalls)
-	a := &authority{ctx: ctx, call: call}
+	a := &authority{ctx: ctx, call: call, reads: &reads{}}
 	a.active.Store(true)
 	var res *terminal.Result
 	err := func() error {
@@ -476,6 +478,7 @@ func (r *registrant) script(ctx context.Context, call *tools.Call, lease *termin
 	if err != nil {
 		return r.remoteFailure(err, start, b.count())
 	}
+	a.reads.onto(call)
 	cfg := call.Env.Config
 	status := "success"
 	switch {

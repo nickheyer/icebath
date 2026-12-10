@@ -62,6 +62,7 @@ func latestTodo(t *testing.T, st *store, id string, longest int) (string, bool) 
 // The newest active user or assistant row whose text is not blank answers, not merely the newest row: tool results, system notes and a
 // reply of spaces are passed over (upstream test_latest_dialogue_message_skips_non_dialogue_and_blank_rows, ..._typed_none_arms)
 func TestLatestDialogueSkipsRowsThatAreNoDialogue(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -89,6 +90,7 @@ func TestLatestDialogueSkipsRowsThatAreNoDialogue(t *testing.T) {
 
 // A rewound row never answers, though it is newer (upstream test_latest_dialogue_message_ignores_rewound_history)
 func TestLatestDialogueLeavesRewoundRowsOut(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -106,6 +108,7 @@ func TestLatestDialogueLeavesRewoundRowsOut(t *testing.T) {
 // A row's id alone names its session and state, for rows of every state. A rewound row is superseded only while a copy of its message
 // with other text is active or folded. An id no row has, and 0, find nothing (upstream test_message_storage_state_*)
 func TestStorageStateNamesTheSessionAndStateOfAnyRow(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	state := func(message int64) (sessions.StorageState, bool) {
@@ -183,6 +186,7 @@ func TestStorageStateNamesTheSessionAndStateOfAnyRow(t *testing.T) {
 // once rewound, and the row a turn answers is the newest active one (upstream test_has_gateway_input_owner_predicate,
 // test_gateway_input_owner_row_is_the_newest_active_marked_user_row)
 func TestAcceptedFindsTheUserRowOfAnInput(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	accepted := func(id, admission string) (bool, int64) {
@@ -246,6 +250,7 @@ func TestAcceptedFindsTheUserRowOfAnInput(t *testing.T) {
 // A message of another session reads an empty window, and a negative window holds the message alone (upstream
 // test_read_around_window_counts_and_foreign_anchor)
 func TestNearbyReadsRowsOfEveryState(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -291,6 +296,7 @@ func TestNearbyReadsRowsOfEveryState(t *testing.T) {
 // call id is the reply before it. A branch reads alone, an invalid result and one longer than the limit are passed over, and a session the
 // store does not have finds nothing (upstream test_latest_todo_result_preserves_lineage_and_pairing)
 func TestLatestResultFollowsTheLineageAndThePairing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	state := `{"todos":[{"id":"a","content":"plan","status":"pending"}],"revision":1}`
@@ -346,6 +352,7 @@ func TestLatestResultFollowsTheLineageAndThePairing(t *testing.T) {
 // A continuation that copied the turn and then took its copy back reads no list, as the display read hides the message, while the session
 // it continues still reads its own copy (upstream test_a_plan_whose_newer_copy_was_removed_is_not_restored_from_an_older_copy)
 func TestLatestResultSkipsAListWhoseNewerCopyWasTakenBack(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	state := `{"todos":[{"id":"1","content":"ship it","status":"pending"}],"revision":1}`
@@ -379,6 +386,7 @@ func TestLatestResultSkipsAListWhoseNewerCopyWasTakenBack(t *testing.T) {
 // Results are read in the order a user reads them, by place: the archived twin of a pruned result keeps the place of its message, so a
 // newer result outranks it though the twin has a greater id, and the twin pairs with the call at its place
 func TestLatestResultReadsByPlace(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	older := `{"todos":[{"id":"1","content":"old","status":"pending"}],"revision":1}`
@@ -405,6 +413,7 @@ func TestLatestResultReadsByPlace(t *testing.T) {
 // HasMessages is false for a store without transcript rows, sessions or not, and true once one row is stored (upstream
 // test_has_any_message_and_spillover_reference_rows_read_the_whole_scope)
 func TestHasMessagesReadsTheWholeStore(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	if held, err := st.HasMessages(ctx); err != nil || held {

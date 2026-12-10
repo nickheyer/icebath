@@ -219,6 +219,7 @@ func smashSessions(t *testing.T, path string) {
 // by removing the doubled entry, writes it over the file without replacing it, moves the schema cookie so other connections read the
 // catalog again, and the search reads the messages again
 func TestRepairHealsADoubledCatalogEntry(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	doubleSearchEntry(t, path)
 	if err := repairExecErr(t, path, "PRAGMA journal_mode"); !schemaMalformed(err) {
@@ -263,6 +264,7 @@ func TestRepairHealsADoubledCatalogEntry(t *testing.T) {
 // An index whose b-tree lost its entries is found by the probe, and the repair rebuilds it from its table after the search index rebuild
 // did not help. The file keeps its write-ahead journal mode, and the repair reports the mode it had
 func TestRepairRebuildsAStaleIndex(t *testing.T) {
+	t.Parallel()
 	st, path, id := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	verdict := opensCleanly(t.Context(), path)
@@ -294,6 +296,7 @@ func TestRepairRebuildsAStaleIndex(t *testing.T) {
 // pass, in each of the three indexes. The write probe, which flushes each index inside its rolled back write, finds it by the constraint
 // that fails, and the index rebuild heals it so a message can be written again
 func TestWriteProbeFindsAStaleSegmentAndTheRepairHealsIt(t *testing.T) {
+	t.Parallel()
 	for _, table := range searchTables {
 		t.Run(table, func(t *testing.T) {
 			st, path, id := repairFixture(t)
@@ -347,6 +350,7 @@ func TestWriteProbeFindsAStaleSegmentAndTheRepairHealsIt(t *testing.T) {
 // read and the write probe find without counting it as structural. The index rebuild heals it from the messages, and the search and
 // new messages work again with every message kept
 func TestRepairHealsADamagedSearchIndex(t *testing.T) {
+	t.Parallel()
 	st, path, id := repairFixture(t)
 	rawRun(t, path, `UPDATE messages_fts_data SET block = X'DEADBEEFDEADBEEFDEADBEEFDEADBEEF'`)
 	if n := rawCount(t, path, `SELECT COUNT(*) FROM messages`); n != 10 {
@@ -382,6 +386,7 @@ func TestRepairHealsADamagedSearchIndex(t *testing.T) {
 // taken once and reused while the damage is the same, each run counts one failure, and once the budget is spent the repair stops at once
 // with the way to rescue the sessions
 func TestFailedRepairLeavesTheFileAndSpendsTheBudget(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	smashSessions(t, path)
 	if !structuralDamage(t.Context(), path) {
@@ -428,6 +433,7 @@ func TestFailedRepairLeavesTheFileAndSpendsTheBudget(t *testing.T) {
 
 // Another connection holding the file refuses the repair before anything is copied, and a refusal counts nothing against the budget
 func TestRepairRefusesWhileAnotherConnectionHoldsTheFile(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)")
@@ -460,6 +466,7 @@ func TestRepairRefusesWhileAnotherConnectionHoldsTheFile(t *testing.T) {
 // A connection that only read the file and stays open refuses the repair too, before the file is probed, so a file that opens cleanly is
 // not answered as healthy while another connection could still write it, and nothing is copied or counted
 func TestRepairRefusesWhileAReaderHasTheFileOpen(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -486,6 +493,7 @@ func TestRepairRefusesWhileAReaderHasTheFileOpen(t *testing.T) {
 
 // A repair queued behind the repair lock of another holder stops when it can't take the lock, changes nothing and counts nothing
 func TestRepairStopsBehindTheRepairLock(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	release, held, _, err := fsx.LockRecorded(t.Context(), path+".repair.lock", 0)
@@ -508,6 +516,7 @@ func TestRepairStopsBehindTheRepairLock(t *testing.T) {
 // anything is copied, and counts nothing more. Whichever reading of the ledger sees the spent budget first stops it, and once the repair
 // waits at the lock only the reading under the lock can
 func TestRepairReadsTheBudgetAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	sum := fileSum(t, path)
@@ -535,6 +544,7 @@ func TestRepairReadsTheBudgetAgainUnderTheLock(t *testing.T) {
 // A working copy an earlier repair left is removed before the probe, and a file found healthy under the lock is answered as healthy
 // without a backup
 func TestRepairRemovesAStaleWorkingCopy(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	for _, name := range append([]string{path + ".repair-scratch"}, sqlitex.Journals(path+".repair-scratch")...) {
 		if err := os.WriteFile(name, []byte("left by a repair that stopped"), 0o600); err != nil {
@@ -557,6 +567,7 @@ func TestRepairRemovesAStaleWorkingCopy(t *testing.T) {
 
 // The repair task mends the store's own file, says what it did, and forgets the damage the process latched for the file
 func TestRepairTaskMendsTheStoreFile(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	latch(path, "the test latched it")
@@ -584,6 +595,7 @@ func TestRepairTaskMendsTheStoreFile(t *testing.T) {
 // The fingerprint leaves out the time of the last change and the header fields every commit moves, and follows every other change of
 // the bytes and of the size. It is empty while a store of this process has the file open
 func TestFingerprintFollowsTheBytesAlone(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "damaged.db")
 	data := bytes.Repeat([]byte("0123456789abcdef"), 3*fingerprintSample/16)
 	copy(data, "SQLite format 3\x00")
@@ -649,6 +661,7 @@ func holdOpen(t *testing.T, path string) *store {
 // counting under the recorded form while the fingerprint can't be read, writes nothing with no form to count against, and goes once the
 // file is mended
 func TestRepairLedgerCountsFailuresOfOneForm(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "damaged.db")
 	if err := os.WriteFile(path, bytes.Repeat([]byte{1}, 4096), 0o600); err != nil {
 		t.Fatal(err)
@@ -714,6 +727,7 @@ func TestRepairLedgerCountsFailuresOfOneForm(t *testing.T) {
 // A forensic copy holds the database and its journals, is reused while the bytes stay the same, interior writes included, keeps only the
 // newest copies with their journals, and never hands back staging debris
 func TestForensicBackupsAreDedupedAndCapped(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
 	data := bytes.Repeat([]byte("damaged page "), 20000)
@@ -796,6 +810,7 @@ func TestForensicBackupsAreDedupedAndCapped(t *testing.T) {
 // The headroom grows with the disk from its floor, and each copy is refused when it would eat into it, the working copy counting its
 // compaction twice over
 func TestRepairSpaceChecks(t *testing.T) {
+	t.Parallel()
 	if got := backupHeadroom(1 << 30); got != backupFloor {
 		t.Fatalf("a small disk keeps %d free", got)
 	}
@@ -841,6 +856,7 @@ func TestRepairSpaceChecks(t *testing.T) {
 // A copy of a small database gets the floor of time, and a large one the time the slowest copy speed takes, its journals included. A file
 // that is not there counts for nothing
 func TestSnapshotDeadlineScalesWithTheFiles(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	if got, err := snapshotDeadline(path); err != nil || got != repairWait {
 		t.Fatalf("a database that is not there gets %s: %v", got, err)
@@ -871,6 +887,7 @@ func TestSnapshotDeadlineScalesWithTheFiles(t *testing.T) {
 // Only damage proves a failure that a retry would meet again, and a probe that met a lock, a full disk, a file it can't open or write
 // could not run, while damage is a reason to repair
 func TestRepairFailureKinds(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name               string
 		make               func(t *testing.T) (string, error)
@@ -910,6 +927,7 @@ func TestRepairFailureKinds(t *testing.T) {
 // Damage is structural when the integrity check names a tree or an index outside the search indexes, or the free page list, and a line
 // it can't read counts for nothing
 func TestDamageStructural(t *testing.T) {
+	t.Parallel()
 	roots := map[int64]string{2: "sessions", 7: "messages_fts_data", 9: "messages_fts_trigram_idx", 11: "archive_fts_data"}
 	cases := []struct {
 		line string
@@ -938,6 +956,7 @@ func TestDamageStructural(t *testing.T) {
 
 // The scratch and its journals all go, what is not there counts as removed, and the process claims one repair of a file at open
 func TestRepairHousekeeping(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db.repair-scratch")
 	for _, name := range append([]string{path}, sqlitex.Journals(path)[:2]...) {
 		if err := os.WriteFile(name, []byte("x"), 0o600); err != nil {
@@ -964,6 +983,7 @@ func TestRepairHousekeeping(t *testing.T) {
 // A read-only database file inside the settings folder is made writable before the open, and one outside it is refused with the command
 // that fixes it, a write-ahead log with the warning to keep it
 func TestWritableMendsOnlyInsideTheSettingsFolder(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	inside := filepath.Join(home, "sessions.db")
 	if err := os.WriteFile(inside, []byte("x"), 0o400); err != nil {
@@ -1007,6 +1027,7 @@ func TestWritableMendsOnlyInsideTheSettingsFolder(t *testing.T) {
 // A log that a closing connection removed between the listing and the check is gone and not read-only, and a file inside the settings
 // folder that its owner writes already keeps its permissions
 func TestWritableLeavesWhatNeedsNoMending(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if !usable(filepath.Join(home, "gone.db-wal")) {
 		t.Fatal("a log that is gone counts as read-only")
@@ -1038,6 +1059,7 @@ func TestWritableLeavesWhatNeedsNoMending(t *testing.T) {
 
 // The ledger file reads back what the repair wrote
 func TestRepairLedgerFormat(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1064,6 +1086,7 @@ func TestRepairLedgerFormat(t *testing.T) {
 // A raw read of a database waits for every connection a repair or a probe of this process has open on it, the guard that has the file
 // alone included, since closing the read's descriptor would drop the locks they hold. Each connection counts until its own release
 func TestRawReadsWaitForRepairConnections(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	if st.fingerprint(path) == "" {
 		t.Fatal("a file no connection of this process has open has no fingerprint")
@@ -1109,6 +1132,7 @@ func TestRawReadsWaitForRepairConnections(t *testing.T) {
 // strategy can write ends with the failure of the last strategy, which counts against the budget, and not as a copy that could not be
 // checked
 func TestFailingStrategyHandsOnToTheNext(t *testing.T) {
+	t.Parallel()
 	_, path, _ := repairFixture(t)
 	rawRun(t, path, "PRAGMA journal_mode=DELETE")
 	doubleSearchEntry(t, path)
@@ -1133,6 +1157,7 @@ func TestFailingStrategyHandsOnToTheNext(t *testing.T) {
 // as it was, and the repair counts nothing against the budget. Here the index rebuild passes over a copy it can't write, and the probe
 // can't begin its rolled back write. An ended context ends the run the same way
 func TestUnavailableProbeOfTheCopyEndsTheRun(t *testing.T) {
+	t.Parallel()
 	_, path, _ := repairFixture(t)
 	rawRun(t, path, "PRAGMA journal_mode=DELETE")
 	if err := os.Chmod(path, 0o400); err != nil {
@@ -1164,6 +1189,7 @@ func TestUnavailableProbeOfTheCopyEndsTheRun(t *testing.T) {
 // Inside the settings folder a read-only folder gets read, write and search access for its owner and keeps its sticky bit, and a
 // read-only log and shared memory get read and write access. A path SQLite opens as a URI is passed over
 func TestWritableMendsTheFolderAndJournalsInside(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := filepath.Join(home, "sessions")
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -1207,6 +1233,7 @@ func TestWritableMendsTheFolderAndJournalsInside(t *testing.T) {
 // A repair lock that can't be opened keeps the repair out as a lock another process holds does: a file found healthy is answered as
 // mended by another repair, and a damaged one is refused unchanged with nothing copied or counted
 func TestRepairLockThatCantBeOpened(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	if err := os.Mkdir(path+".repair.lock", 0o700); err != nil {
 		t.Fatal(err)
@@ -1232,6 +1259,7 @@ func TestRepairLockThatCantBeOpened(t *testing.T) {
 // A backup that is refused stops the repair before the file is taken alone: the file stays as it was, damaged, no copy is made and
 // nothing counts against the budget
 func TestRefusedBackupStopsTheRepair(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	sum := fileSum(t, path)
@@ -1261,6 +1289,7 @@ func TestRefusedBackupStopsTheRepair(t *testing.T) {
 
 // A forensic copy that fails partway leaves no copy and no staging file beside the database, and says why
 func TestForensicBackupThatFailsLeavesNoCopy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
 	if err := os.WriteFile(path, bytes.Repeat([]byte("damaged page "), 1000), 0o600); err != nil {
@@ -1297,6 +1326,7 @@ func TestForensicBackupThatFailsLeavesNoCopy(t *testing.T) {
 // A file that is not a database is beyond every strategy: the repair answers the failure, keeps the forensic copy and leaves the file as
 // it is, and counts the failure, since SQLite found the file damaged when the repair asked for it alone
 func TestRepairOfAFileThatIsNoDatabase(t *testing.T) {
+	t.Parallel()
 	st, _, _ := repairFixture(t)
 	path := filepath.Join(t.TempDir(), "state.db")
 	t.Cleanup(func() { unlatch(path) })
@@ -1321,6 +1351,7 @@ func TestRepairOfAFileThatIsNoDatabase(t *testing.T) {
 
 // A working copy an earlier repair left that can't be removed stops the repair before the file is probed or copied, and counts nothing
 func TestStaleWorkingCopyThatStaysStopsTheRepair(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
 	scratch := path + ".repair-scratch"
@@ -1347,6 +1378,7 @@ func TestStaleWorkingCopyThatStaysStopsTheRepair(t *testing.T) {
 // it once when it removed one and leaves it when nothing was doubled, and the drop of the search indexes moves it once before the
 // compaction moves it again
 func TestCatalogEditsMoveTheSchemaCookie(t *testing.T) {
+	t.Parallel()
 	_, path, _ := repairFixture(t)
 	edit := func(run func(context.Context, *sql.Conn) error) (before, after int64) {
 		t.Helper()
@@ -1389,6 +1421,7 @@ func TestCatalogEditsMoveTheSchemaCookie(t *testing.T) {
 // The repair sets the journal mode the settings ask for on its own connection, and reports the mode the file had: a file that kept a
 // rollback journal goes back to a write-ahead log, while settings that ask for delete keep the rollback journal
 func TestRepairSetsTheJournalModeTheSettingsAsk(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	for _, want := range []string{sqliteconfig.WAL, sqliteconfig.Delete} {
 		if err := st.config.Set(sqliteconfig.JournalMode, want); err != nil {
@@ -1409,6 +1442,7 @@ func TestRepairSetsTheJournalModeTheSettingsAsk(t *testing.T) {
 // A journal mode the repair can't set again on its connection leaves the file in the mode it has and the repair as it ended: the next open
 // sets the mode. Here the connection can't write, so the switch to the write-ahead log the settings ask for fails
 func TestFailedJournalRestoreLeavesTheMode(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	if err := st.config.Set(sqliteconfig.JournalMode, sqliteconfig.WAL); err != nil {
 		t.Fatal(err)
@@ -1431,6 +1465,7 @@ func TestFailedJournalRestoreLeavesTheMode(t *testing.T) {
 // The repair copies the file through SQLite on the connection that has it alone, so the copy holds the rows committed into the write-ahead
 // log that the main file lacks yet
 func TestRepairSnapshotHoldsTheCommittedLog(t *testing.T) {
+	t.Parallel()
 	_, path, _ := repairFixture(t)
 	doctorLeftFrames(t, path)
 	guard, release, err := exclusiveRepair(t.Context(), path)
@@ -1455,6 +1490,7 @@ func TestRepairSnapshotHoldsTheCommittedLog(t *testing.T) {
 // A repair that fails on a file with rows committed only into its write-ahead log keeps those rows: the file is not repaired, and every
 // committed row still reads
 func TestFailedRepairKeepsTheCommittedLog(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	smashSessions(t, path)
 	doctorLeftFrames(t, path)
@@ -1479,6 +1515,7 @@ func TestFailedRepairKeepsTheCommittedLog(t *testing.T) {
 // Commits of a database in either journal mode leave its fingerprint as it was, while a new table, a new index, a compaction and a cut
 // change it, so the repair budget counts on through the writes a damaged file still takes and starts over for a file that changed
 func TestFingerprintIgnoresCommitsOfTheDatabase(t *testing.T) {
+	t.Parallel()
 	st := &store{}
 	for _, mode := range []string{"DELETE", "WAL"} {
 		path := filepath.Join(t.TempDir(), "state.db")
@@ -1521,6 +1558,7 @@ func TestFingerprintIgnoresCommitsOfTheDatabase(t *testing.T) {
 // A repair connection syncs checkpoints and commits in full on macOS, where fsync does not order writes, and takes each statement as a
 // transaction of its own, so another connection sees a change at once
 func TestRepairConnectionsSyncInFullOnMacOS(t *testing.T) {
+	t.Parallel()
 	_, path, _ := repairFixture(t)
 	conn, done, err := repairConn(t.Context(), path, "mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -1552,6 +1590,7 @@ func TestRepairConnectionsSyncInFullOnMacOS(t *testing.T) {
 // Two repairs of one damaged file in this process take turns at the repair lock: one mends the file, the other finds it mended, and one
 // forensic copy is made
 func TestConcurrentRepairsOfOneFileMendItOnce(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	doubleSearchEntry(t, path)
 	answers := make([]sessions.Repaired, 2)
@@ -1582,6 +1621,7 @@ func TestConcurrentRepairsOfOneFileMendItOnce(t *testing.T) {
 // A copy into the working file or over the database that its context stops changes nothing: the working file is removed, and the
 // database keeps every row, since SQLite writes the pages of a promotion in one transaction
 func TestInterruptedRepairCopiesChangeNothing(t *testing.T) {
+	t.Parallel()
 	_, path, _ := repairFixture(t)
 	scratch := path + ".repair-scratch"
 	guard, release, err := exclusiveRepair(t.Context(), path)
@@ -1613,6 +1653,7 @@ func TestInterruptedRepairCopiesChangeNothing(t *testing.T) {
 // A store that opened the file before and holds its own mu, as its open does while it repairs a damaged catalog, reads the file's bytes
 // without waiting on that mu, while another store of the process that has the file open still keeps the raw reads out
 func TestRawReadsSkipTheCallersOwnStore(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	st.mu.Lock()
 	print := st.fingerprint(path)
@@ -1639,6 +1680,7 @@ func TestRawReadsSkipTheCallersOwnStore(t *testing.T) {
 // An open that meets a damaged schema catalog repairs the file once, after a backup copy, and opens it. The process repairs a file once at
 // most, so the same damage met again by a later open of the file is the open's own error
 func TestOpenRepairsADamagedCatalogOnce(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	doubleSearchEntry(t, path)
 	if _, err := st.open(t.Context()); err != nil {

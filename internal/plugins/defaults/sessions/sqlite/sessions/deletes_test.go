@@ -16,6 +16,7 @@ import (
 // one that a session still names as its prompt or as the tool list of its prompt. A sweep that looked at the prompt column alone would
 // try to remove a tool list still in use, which the link from sessions.tools_hash refuses, so the delete would fail
 func TestPromptSweepKeepsPromptsAndToolListsInUse(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	gone, stays := authoritySession(t, st), authoritySession(t, st)
 	fencedExec(t, st, `INSERT INTO system_prompts (hash, prompt) VALUES ('p-gone', 'a prompt'), ('p-stays', 'another prompt'),
@@ -60,6 +61,7 @@ func TestPromptSweepKeepsPromptsAndToolListsInUse(t *testing.T) {
 // profile. A document under the root of another profile than the session's is no document of the session and records nothing
 // (upstream retire_media with the profile's native_inputs_root)
 func TestDeletesRecordHostedDocumentsUnderTheRootOfEachProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	// document returns the path of a document under the media root of the profile, in the folder named by the digest

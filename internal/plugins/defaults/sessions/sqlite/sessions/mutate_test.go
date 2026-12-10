@@ -64,6 +64,7 @@ func mutTitle(t *testing.T, st *store, id string) string {
 // change refuses admission_conflict, and a change carrying a revision or a generation the session moved past refuses as stale
 // (upstream test_runtime_mutations.py replay, digest conflict, stale epoch then new epoch replays)
 func TestMutateReplaysAnExactRetryByRequestID(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	id := authoritySession(t, st)
@@ -108,6 +109,7 @@ func TestMutateReplaysAnExactRetryByRequestID(t *testing.T) {
 // The checks that need no store refuse before the write and keep no receipt: a delete must send the generation its sender read
 // (upstream test_runtime_contract.py input refusals before the store)
 func TestMutateRefusesBeforeTheStoreWithoutAReceipt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	id := authoritySession(t, st)
@@ -128,6 +130,7 @@ func TestMutateRefusesBeforeTheStoreWithoutAReceipt(t *testing.T) {
 // refusal ahead of the pin check, and a plain delete removes the session, answering the deleted ids with the expected revision plus one
 // and the expected generation and owing the delete event (upstream test_delete_footprint_contract.py keep_pinned cases)
 func TestMutateKeepPinnedDeleteRefusesAPinnedSession(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	id := authoritySession(t, st)
@@ -226,6 +229,7 @@ func TestMutateDeleteRunsWhatADeleteOwesAfterItsCommit(t *testing.T) {
 // The flags of a sidebar command cover the conversation and move the revision of each of its sessions, a first archive owes the archive
 // event naming them and a second owes none, and pinning leaves the hidden flag as it is (upstream test_runtime_contract.py:52-96)
 func TestMutateSidebarCoversTheConversation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	root := authoritySession(t, st)
@@ -267,6 +271,7 @@ func TestMutateSidebarCoversTheConversation(t *testing.T) {
 // ancestor holds moves to the tip, and a copy of any segment read before another client renamed the tip refuses revision_conflict
 // (upstream test_rename_compressed_lineage.py:57,70,80)
 func TestMutateRenameLandsOnTheTip(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	root := authoritySession(t, st)
@@ -309,6 +314,7 @@ func TestMutateRenameLandsOnTheTip(t *testing.T) {
 // revision forward, and a clear through a hidden Bot Session ancestor is refused and keeps its name (upstream
 // test_rename_compressed_lineage.py:91,100,111)
 func TestMutateRenameClearsAndFreesTitles(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	root := authoritySession(t, st)
@@ -354,6 +360,7 @@ func TestMutateRenameClearsAndFreesTitles(t *testing.T) {
 // A rewind takes back the target user message and every active message after it, answers the typed target with the counts, and a second
 // rewind to the same message refuses invalid_params for the target (upstream test_mutation_commands_contract.py rewind result shape)
 func TestMutateRewindAnswersTheTypedTarget(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	id, list := turnDialogue(t, st)
@@ -378,6 +385,7 @@ func TestMutateRewindAnswersTheTypedTarget(t *testing.T) {
 // An import stores the sessions it lacks and skips those it has, refuses a first entry that is not the session the change names, and
 // refuses a session a delete retired (upstream test_mutation_commands_contract.py import cases, test_runtime_mutation_retired_import.py)
 func TestMutateImportStoresSkipsAndRefuses(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "mutate")
 	existing := authoritySession(t, st)
@@ -421,6 +429,7 @@ func TestMutateImportStoresSkipsAndRefuses(t *testing.T) {
 // root is in no payload, so the exact retry of the delete with another root answers the stored receipt and records nothing more
 // (upstream test_admission_media_contract.py test_a_runtime_delete_retires_the_hosted_documents_under_its_media_root)
 func TestRuntimeDeleteRecordsTheHostedDocumentsUnderItsMediaRoot(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, first := admOpen(t)
 	ctx := t.Context()
 	second := authoritySession(t, st)

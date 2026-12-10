@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -17,6 +19,7 @@ import (
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -74,10 +77,62 @@ func (d delegates) Tools() []tools.Def {
 		Effect: tools.Mutates,
 		// Subagents watch their own liveness, so no deadline of the agent cuts a call short
 		Timeout: -1,
+		// A spawn counts its subagents against the subagents a turn may start, and a control action counts none
+		Counted: spawnCount,
 		Search:  tools.Listed,
 		// The results draw a card of every subagent's outcome, which reads the whole of them, so they are never cut
 		Preview: tools.Preview{Whole: true},
+		Summary: delegateLine,
 	}}
+}
+
+// Line a pruned delegate_task result is kept as: a call with tasks runs them as a batch, which the line counts and names by its first goal
+func delegateLine(args map[string]any, content string, length, _ int) string {
+	tasks, _ := args["tasks"].([]any)
+	from := args
+	if len(tasks) > 0 {
+		from, _ = tasks[0].(map[string]any)
+	}
+	goal := "'" + tools.SummaryClip(joinedLines(tools.SummaryText(from, "goal", "")), 60, 57) + "'"
+	if len(tasks) > 0 {
+		goal = strconv.Itoa(len(tasks)) + " tasks, first: " + goal
+	}
+	return "[delegate_task] " + goal + " (" + strs.Thousands(length) + " chars result)" + tools.SummaryFailure(content)
+}
+
+// Text on one line as Python's " ".join(text.splitlines()) puts it: each line break it knows a space, a carriage return and line feed one
+// break, and a break that ends the text none
+func joinedLines(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch r {
+		case '\r', '\n', '\v', '\f', '\x1c', '\x1d', '\x1e', 0x85, 0x2028, 0x2029:
+			if r == '\r' && strings.HasPrefix(text[i+size:], "\n") {
+				size++
+			}
+			if i+size < len(text) {
+				out.WriteByte(' ')
+			}
+		default:
+			out.WriteString(text[i : i+size])
+		}
+		i += size
+	}
+	return out.String()
+}
+
+// spawnCount returns the subagents one delegate_task call starts, against tools.CapSubagents: one per task of a non-empty list, one for a
+// call that names no list, such as a continue, and none for a control action
+func spawnCount(args map[string]any) (string, int) {
+	switch strings.ToLower(strings.TrimSpace(argText(args, "action"))) {
+	case "list", "steer", "stop":
+		return tools.CapSubagents, 0
+	}
+	if tasks, ok := args["tasks"].([]any); ok && len(tasks) > 0 {
+		return tools.CapSubagents, len(tasks)
+	}
+	return tools.CapSubagents, 1
 }
 
 // Property of a schema: its type, then the keywords given, then its description
@@ -237,6 +292,10 @@ type batch struct {
 	detached bool
 	// The route of the call was given by its caller rather than placed from its tasks, so a continue can't place its subagents again
 	routed bool
+	// The scheduler of automatic resumes started it, so it only runs in the background, and it reports on the route of the unit its
+	// subagent stopped in, nil for another call
+	auto     bool
+	restored *authority.DelegationRoute
 }
 
 // Runs a delegate_task call: a control action on running children, or the subagents of its tasks spawned, in the call or in the background
@@ -251,13 +310,16 @@ func (d delegates) delegate(ctx context.Context, call *tools.Call) string {
 // How a call of delegate_task is carried out beyond what it asks: the route its tasks go on in place of the backend's when one is given,
 // the effort and the speed its subagents run at over those of their route when given, such as those of the review task, in the background
 // when forced even where the session's chat would join them. And for another than the agent, such as an extension, who started it and
-// whether its result goes to them alone rather than into the session too
+// whether its result goes to them alone rather than into the session too. And for the scheduler of automatic resumes, whose continue takes
+// over its own claim and only runs in the background, the unit row its subagent stopped in, whose route the continue reports on
 type delegating struct {
 	route         *delegation.Route
 	effort, speed string
 	background    bool
 	by            string
 	quiet         bool
+	auto          bool
+	restored      *authority.DelegationRoute
 }
 
 // Carries out a delegate_task call of the parent as how says
@@ -329,6 +391,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 	} else if places, refusal = a.place(parent, cfg, tasks); refusal != "" {
 		return nil, refusedResult(refusal)
 	}
+	a.refuseWaiting(ctx, parent, cfg, tasks, places)
 	for _, p := range places {
 		if p.refusal == "" {
 			a.tune(parent, p, how)
@@ -336,7 +399,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 	}
 	b := &batch{a: a, parent: parent, call: call, cfg: cfg, tasks: tasks, children: make([]*child, len(tasks)), started: time.Now(),
 		context: argText(args, "context"), role: topRole, by: how.by, quiet: how.quiet, limit: limit,
-		detached: parent.child == nil && (how.background || !joins(call.Env)), routed: route != nil}
+		detached: parent.child == nil && (how.background || !a.joinsCarried(parent, call.Env)), routed: route != nil}
 	var reasons []string
 	for i, p := range places {
 		if p.refusal == "" {
@@ -477,7 +540,11 @@ func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	updateManifest(b.cfg, b.delegation, results, true)
 	out.Results = results
 	for _, e := range results {
-		out.ProcessNotes = append(out.ProcessNotes, processLines(e)...)
+		// The command and purpose a subagent handed a process over with are its text, masked as the rest of what it produced
+		for i := range e.HandedOff {
+			e.HandedOff[i].Command, e.HandedOff[i].Note = childText(b.cfg, e.HandedOff[i].Command, false), childText(b.cfg, e.HandedOff[i].Note, false)
+		}
+		out.ProcessNotes = append(out.ProcessNotes, processLines(b.cfg, e)...)
 	}
 	for _, c := range running {
 		if path := c.transcript.path; path != "" {
@@ -487,7 +554,22 @@ func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	if b.grouped {
 		out.Group = &b.group
 	}
+	// A result the turn reads carries the data use limits of what its subagents read (upstream child_run.py)
+	if !b.background {
+		b.call.DataUse = dataUse(b.call.DataUse, b.use())
+	}
 	return out
+}
+
+// The data use limits of what the batch's subagents read
+func (b *batch) use() []string {
+	var ids []string
+	for _, c := range b.children {
+		if c != nil {
+			ids = append(ids, c.session())
+		}
+	}
+	return b.a.sessionsUse(ids...)
 }
 
 // What one call of delegate_task, or one background unit of it, came to
@@ -500,10 +582,13 @@ type combined struct {
 	Note            string   `json:"note,omitempty"`
 }
 
-// Runs several subagents at once, at most the settings' limit at a time. A parent's stop, when honoured, takes those not finished as
-// interrupted. Each one's end is recorded on the background unit it belongs to, a failure told to the parent early while its siblings run
+// Runs several subagents at once, at most the settings' limit at a time, the siblings that share the first one's prompt cache held until
+// its reply begins (prefixGate). A parent's stop, when honoured, takes those not finished as interrupted. Each one's end is recorded on the
+// background unit it belongs to, a failure told to the parent early while its siblings run, unless the subagent waits for an automatic
+// resume, which reports on its own later
 func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour bool) []*entry {
 	slots := make(chan struct{}, b.limit.children)
+	gate := newPrefixGate(a, b, running)
 	type finished struct {
 		c *child
 		e *entry
@@ -511,13 +596,23 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 	done := make(chan finished, len(running))
 	for _, c := range running {
 		go func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
 			defer func() {
 				if p := recover(); p != nil {
 					done <- finished{c, failedEntry(c.index, "error", fmt.Sprint(p), 0)}
 				}
 			}()
+			// The gate's wait comes before the slot, so no slot idles while a sibling waits for the leader's prompt cache
+			if !gate.hold(ctx, c, honour) {
+				reason := "Stopped while waiting for the batch's shared prompt cache"
+				e := failedEntry(c.index, "interrupted", reason, 0)
+				e.role, e.Route = c.role, c.routeReport()
+				e = c.finishFailed(e, c.closeSteering(), reason)
+				c.releaseUnstarted()
+				done <- finished{c, e}
+				return
+			}
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			done <- finished{c, b.runChild(ctx, c)}
 		}()
 	}
@@ -536,7 +631,7 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 			delete(pending, f.c)
 			results = append(results, f.e)
 			a.async.recordChild(b, f.e, honour)
-			if !honour && b.unit != "" && failedStatuses[f.e.Status] && len(pending) > 0 {
+			if !honour && b.unit != "" && failedStatuses[f.e.Status] && !waitingOnResume(f.e) && len(pending) > 0 {
 				a.async.taskFailed(b, f.e)
 			}
 		case <-stopped:
@@ -660,7 +755,7 @@ func (a *Agent) stopped(ctx context.Context, b *batch, results []*entry) {
 		}
 		a.hooks.Fire(ctx, b.cfg, hooks.SubagentStopped{Parent: hooks.Optional(b.parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,
 			ChildSession: session, ChildAgent: agent, Role: hooks.Optional(e.role), Goal: goal, Summary: summary, Status: e.Status, Steps: steps,
-			Duration: int64(e.Duration * 1000)})
+			Duration: int64(e.Duration * 1000), DataUse: dataUse(hooks.TurnOf(ctx).DataUse, a.sessionsUse(strs.Deref(session)))})
 	}
 }
 
@@ -679,30 +774,56 @@ func (a *Agent) room(r *run) (int, int) {
 	return window, used
 }
 
-// Runs a control action on the children of the session's spawn tree, what it did told the user as the call's Display
+// Runs a control action on the children of the session's spawn tree, what it did told the user as the call's Display. The list shows the
+// subagents that wait for an automatic resume after the running ones, and a stop of one of those cancels that resume
 func (a *Agent) control(ctx context.Context, call *tools.Call, action string) string {
 	session, args := call.SessionID, call.Args
+	lineage := a.ancestry(ctx, session)
+	profile := a.config.Profile()
+	if call.Env != nil && call.Env.Config != nil {
+		profile = call.Env.Config.Profile()
+	}
 	if action == "list" {
 		var entries []map[string]any
-		shown := []string{"No subagents are working"}
-		for _, c := range a.owned(ctx, session) {
+		var shown []string
+		live := map[string]bool{}
+		for _, c := range a.ownedBy(session, lineage) {
 			listed := c.listed()
 			var running time.Duration
 			if s := listed.GetStarted(); s != nil && s.GetSeconds() > 0 && s.IsValid() {
 				running = max(0, time.Since(s.AsTime()))
 			}
+			live[listed.GetId()] = true
 			entries = append(entries, map[string]any{"subagent_id": listed.GetId(), "parent_id": strs.Nullable(listed.GetParentId()), "goal": listed.GetGoal(),
 				"model": strs.Nullable(listed.GetModel()), "status": listed.GetStatus(), "running_seconds": seconds(running),
 				"accepting_steer": listed.GetSteering(), "live_transcript": strs.Nullable(listed.GetTranscript())})
 			shown = append(shown, strs.Line(listed.GetGoal())+" · "+listed.GetStatus()+" · "+strs.Rounded(running))
 		}
+		working, waiting := len(entries), 0
+		for _, w := range a.waitingEntries(ctx, profile, session, lineage) {
+			id, _ := w["subagent_id"].(string)
+			if live[id] {
+				continue
+			}
+			waiting++
+			entries = append(entries, w)
+			goal, _ := w["goal"].(string)
+			note, _ := w["note"].(string)
+			shown = append(shown, strs.Line(goal)+" · "+note)
+		}
 		if entries == nil {
 			entries = []map[string]any{}
 		}
-		if len(entries) > 0 {
-			shown[0] = strs.Count(len(entries), "subagent") + " working"
+		head := "No subagents are working"
+		switch {
+		case working > 0 && waiting > 0:
+			head = strs.Count(working, "subagent") + " working, " + strconv.Itoa(waiting) + " waiting to resume"
+		case working > 0:
+			head = strs.Count(working, "subagent") + " working"
+		case waiting > 0:
+			head = strs.Count(waiting, "subagent") + " waiting to resume"
 		}
-		call.Display = strings.Join(shown, "\n")
+		call.Display = strings.Join(append([]string{head}, shown...), "\n")
 		payload := map[string]any{"action": "list", "count": len(entries), "subagents": entries}
 		if len(entries) == 0 {
 			payload["note"] = "No live subagents right now. Children that already finished have delivered (or will deliver) their results as normal " +
@@ -715,7 +836,19 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 		return errorResult(fmt.Sprintf("action='%s' requires subagent_id (from the spawn dispatch response or action='list').", action))
 	}
 	c := a.tree.find(id)
-	if c == nil || !a.owns(c, session, a.ancestry(ctx, session)) {
+	if c == nil && action == "stop" {
+		switch a.dismiss(ctx, profile, session, lineage, id) {
+		case authority.Dismissed:
+			call.Display = "Cancelled the automatic resume of subagent " + id
+			return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "dismissed", "note": "It will not resume automatically; " +
+				"its worktree is no longer kept."})
+		case authority.DismissRecorded:
+			call.Display = "Recorded the stop of subagent " + id + " for its continue"
+			return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "stop_recorded", "note": "Your continue of it is " +
+				"starting: if that continue is refused it ends stopped and never resumes automatically; if it starts, stop it again."})
+		}
+	}
+	if c == nil || !a.owns(c, session, lineage) {
 		return errorResult(fmt.Sprintf("No live subagent '%s' in this conversation's spawn tree. It may have already finished (its result arrives as a normal "+
 			"completion message). Use action='list' to see live children.", id))
 	}
@@ -738,7 +871,7 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 	if !c.take(&steer{text: message, from: fromParent}) {
 		call.Display = "It was already finishing: " + goal
 		return errorResult(fmt.Sprintf("Subagent '%s' is no longer accepting steering (finishing or already finished). Its result arrives as a normal "+
-			"completion message. Re-delegate a follow-up task if more work is needed.", id))
+			"completion message; once it has, action='continue' with this subagent_id gives it a follow-up.", id))
 	}
 	call.Display = "Told the subagent on “" + goal + "”: " + strs.Line(message)
 	return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "queued", "note": "Steering text queued. The subagent reads it " +

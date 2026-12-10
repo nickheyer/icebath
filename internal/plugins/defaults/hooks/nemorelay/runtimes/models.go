@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -99,6 +101,15 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 	params := bridge.ModelExecute{Exec: f.id, Session: id, Turn: turn.ID, Request: turn.Request, Operation: w.operation, Wire: w.name, Model: model,
 		Headers: transport.Visible(ex.Call.Header), Content: content, Metadata: map[string]any{"api_mode": string(ex.Route.Mode), "icebath.provider": ex.Route.Provider,
 			"call_role": role, "api_request_id": turn.Request, "auxiliary_task": turn.Helper, "task_id": turn.Task, "turn_id": turn.ID}}
+	// The data use limits the content asks of whoever receives it, such as zero_retention, go with it to the plugins as they go to the provider
+	// A request sent again with no request of its own, such as a keep-alive, carries those of the turn it sends again
+	uses := turn.DataUse
+	if ex.Request != nil {
+		uses = ex.Request.DataUse
+	}
+	if len(uses) > 0 {
+		params.Metadata["data_use"] = uses
+	}
 	if ex.Stream {
 		h.mu.Lock()
 		h.counts.Streams++
@@ -132,19 +143,50 @@ func (r *Runtimes) Exchange(ctx context.Context, ex *transport.Exchange, send fu
 		}
 		h.fellBack(id, "model", gaveUp(strings.TrimSuffix(err.Error(), ".")))
 		return direct()
+	case out.Refused && !f.abandon():
+		// A refusal of a request that went out all the same is none: the provider's answer stands
+		<-f.done
+		return m.answer()
 	case out.Refused:
 		h.refused("model", out.Message)
 		return nil, refusal(out.Message)
+	case (out.Post != "" || out.Same || none(out.Response)) && f.abandon():
+		h.fellBack(id, "model", "the plugins kept the provider's own answer without sending the request")
+		return direct()
 	case out.Post != "":
 		h.once("post:"+id, "A NeMo Relay plugin failed after the provider answered, so the provider's own answer was kept: "+out.Post)
 		<-f.done
 		return m.answer()
-	case out.Same:
+	case out.Same || none(out.Response):
 		<-f.done
 		return m.answer()
+	case f.abandon():
+		// The plugins answered in the provider's place without sending the request
+		return m.inPlace(out.Response, false), nil
 	}
 	<-f.done
 	return m.replaced(out.Response)
+}
+
+// Whether the plugins gave no answer of their own
+func none(response json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(response)
+	return len(trimmed) == 0 || string(trimmed) == "null"
+}
+
+// An answer Relay's plugins gave in the provider's place, nothing having gone out: whole JSON, or for a streamed request the pieces they
+// write to it later, in the form the wire's provider streams in
+func (m *exchange) inPlace(body []byte, stream bool) *http.Response {
+	kind := "application/json"
+	switch {
+	case stream && m.exchange.Route.Mode == provider.ModeBedrockConverse:
+		kind = "application/vnd.amazon.eventstream"
+	case stream:
+		kind = "text/event-stream"
+	}
+	return &http.Response{Status: "200 OK", StatusCode: http.StatusOK, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: http.Header{"Content-Type": {kind}, "Content-Length": {strconv.Itoa(len(body))}}, ContentLength: int64(len(body)),
+		Body: io.NopCloser(bytes.NewReader(body)), Request: m.exchange.Call}
 }
 
 // What a plugin's refusal of a model request is said as

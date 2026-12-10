@@ -140,6 +140,7 @@ func refusedAt(t *testing.T, err error, field string) {
 // or returned row it names, or failing that at the first message placed at or after its position (upstream lineage_tail.py
 // slice_lineage_rows and legacy_display.py)
 func TestPageShownCutsTheWayASliceDoes(t *testing.T) {
+	t.Parallel()
 	entries := make([]shownEntry, 5)
 	for i := range entries {
 		place := int64(i+1) * 10
@@ -197,6 +198,7 @@ func TestPageShownCutsTheWayASliceDoes(t *testing.T) {
 // nothing. A cursor of another conversation, or one a read can't use, is refused (upstream test_transcript_cursor_paging_contract.py
 // single-segment walk with live appends, exact multiple of the limit, cursor validation and cross-session rejection)
 func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -276,6 +278,7 @@ func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
 // A cursor whose message was taken back before the next read pages on from the place it named (upstream
 // test_transcript_cursor_paging_contract.py test_deleted_or_rewound_boundary_row_falls_back_cleanly)
 func TestPageFallsBackPastATakenBackBoundary(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
 	if err := st.Append(t.Context(), id, numbered("row", 0, 10)...); err != nil {
@@ -298,6 +301,7 @@ func TestPageFallsBackPastATakenBackBoundary(t *testing.T) {
 // across the lineage of a continuation that carries them. A cursor whose durable id names a row of the message other than its first, the
 // row a page returned for it or a twin, ends the next page below the message's place
 func TestPagedPrunedMessagesShowTheirBodyOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -367,6 +371,7 @@ func TestPagedPrunedMessagesShowTheirBodyOnce(t *testing.T) {
 // pages together read what the display shows (upstream test_transcript_cursor_paging_contract.py
 // test_in_place_compaction_mid_scroll_keeps_cursor_boundary_exact)
 func TestPageAcrossACompactionMidScroll(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
 	if err := st.Append(t.Context(), id, numbered("turn", 0, 12)...); err != nil {
@@ -398,6 +403,7 @@ func TestPageAcrossACompactionMidScroll(t *testing.T) {
 // continued again in the middle of the walk. Negative bounds count from the end the way a slice does, and the model view and the view of
 // every row read each message once too (upstream test_transcript_cursor_paging_contract.py rotation mid-scroll and the three-segment walk)
 func TestPageAcrossTheLineage(t *testing.T) {
+	t.Parallel()
 	t.Run("a continuation in the middle of a walk", func(t *testing.T) {
 		ctx := t.Context()
 		st, _ := openTestStore(t, t.TempDir())
@@ -512,6 +518,7 @@ func TestPageAcrossTheLineage(t *testing.T) {
 // The model view pages the active rows and the view of every row pages each row, by id: past a message, and from the newest end with a
 // cursor on the row id. A negative offset reads from the start the way SQLite reads it
 func TestPagePlainViewsByID(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
 	rows := numbered("row", 0, 8)
@@ -556,6 +563,7 @@ func TestPagePlainViewsByID(t *testing.T) {
 
 // Every page and an expanded message carry the reactions to each message, in the order they came
 func TestPageCarriesReactions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -667,6 +675,7 @@ func rawCut(text string) string {
 // bodies cut, any other result keeps its first characters, and cards, media and deliveries stay whole. Expand reads a cut result whole
 // (upstream test_session_tool_output_previews.py, every case but the HTTP routes and the profile scoping, which other packages own)
 func TestPagePreviewsCutLongToolResults(t *testing.T) {
+	t.Parallel()
 	user, agent := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
 	delivery := jsonText(t, map[string]any{"command": `agents -p scribe chat -q "Message from robot: hi"`})
 

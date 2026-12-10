@@ -674,12 +674,12 @@ func TestEntrancesNameTheSenderOfAnInput(t *testing.T) {
 // settings, its skills, and whether it names a model or a provider of its own. A plain input asks nothing
 func TestAdmittedPayloadsKeepWhatARunAsks(t *testing.T) {
 	rig := ledgered(t, false)
-	if got := payloadOf("plain words", nil); len(got) != 1 || got["text"] != "plain words" {
+	if got := payloadOf("plain words", nil, byline{}); len(got) != 1 || got["text"] != "plain words" {
 		t.Fatalf("a plain input is admitted with %v", got)
 	}
 	asked := &wants{settings: map[string]any{agentconfig.ChatInstructions: "Answer in French.", agentconfig.MaxTurns: 3},
 		skills: []string{"notes", "trips"}}
-	payload := payloadOf("with settings", asked)
+	payload := payloadOf("with settings", asked, byline{})
 	// The payload holds copies, so a change to the run's request after the admission never reaches the stored input
 	asked.settings[agentconfig.ChatInstructions] = "changed"
 	asked.skills[0] = "changed"
@@ -692,11 +692,11 @@ func TestAdmittedPayloadsKeepWhatARunAsks(t *testing.T) {
 		!slices.Equal(back.skills, []string{"notes", "trips"}) || back.routed {
 		t.Fatalf("the stored input asks %+v", back)
 	}
-	routed := rig.row(t, rig.admit(t, rig.local(), payloadOf("with a model", &wants{settings: map[string]any{agentconfig.Model: "model-b"}})).ID)
+	routed := rig.row(t, rig.admit(t, rig.local(), payloadOf("with a model", &wants{settings: map[string]any{agentconfig.Model: "model-b"}}, byline{})).ID)
 	if back := wantsIn(routed.Payload); back == nil || !back.routed || len(back.skills) != 0 {
 		t.Errorf("an input that names its model asks %+v", back)
 	}
-	plain := rig.row(t, rig.admit(t, rig.local(), payloadOf("plain words", nil)).ID)
+	plain := rig.row(t, rig.admit(t, rig.local(), payloadOf("plain words", nil, byline{})).ID)
 	if back := wantsIn(plain.Payload); back != nil {
 		t.Errorf("a plain input asks %+v", back)
 	}
@@ -1027,7 +1027,7 @@ func TestServeTakesUpTurnsCutShort(t *testing.T) {
 				}
 			}
 			payload := payloadOf("write it down", &wants{settings: map[string]any{agentconfig.ChatInstructions: "Answer in verse."},
-				skills: []string{"notes"}})
+				skills: []string{"notes"}}, byline{})
 			c := rig.claimWith(t, payload)
 			// The run of the process before ends, and the epoch icebath begins as it starts again takes its turn over
 			if _, err := rig.store.Epochs().BeginEpoch(ctx, epochInstance); err != nil {
@@ -1082,7 +1082,7 @@ func TestATurnCutShortAfterItsAnswerIsNeverRunAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		c := rig.claimWith(t, payloadOf("write it down", nil))
+		c := rig.claimWith(t, payloadOf("write it down", nil, byline{}))
 		if len(ending) > 0 {
 			if err := rig.store.Append(ctx, rig.id, ending...); err != nil {
 				t.Fatal(err)

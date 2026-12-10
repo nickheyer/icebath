@@ -65,7 +65,7 @@ func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider
 	if unlisted == nil || unlisted.URL == "" && unlisted.Err == nil && unlisted.Status == 0 && !unlisted.Shape {
 		unlisted = &Unlisted{None: true}
 	}
-	catalog := m.catalogOf(ctx, cfg, route, m.Registered(cfg, route, true))
+	catalog := m.catalogOf(ctx, cfg, route, m.Registered(cfg, route, !IsOffline(ctx)))
 	catalog.StandIn, catalog.Unlisted = len(catalog.Rows) > 0, unlisted
 	return catalog
 }
@@ -160,7 +160,7 @@ func total(price *provider.Price) (*big.Rat, bool) {
 func (m *Models) candidates(ctx context.Context, cfg *config.Config, route provider.Route) []provider.Facts {
 	rows, ok := m.Listing(ctx, cfg, route, false)
 	if !ok {
-		rows = m.Registered(cfg, route, true)
+		rows = m.Registered(cfg, route, !IsOffline(ctx))
 	}
 	return m.filled(ctx, cfg, route, rows)
 }

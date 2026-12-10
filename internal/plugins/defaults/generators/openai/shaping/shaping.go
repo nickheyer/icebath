@@ -291,7 +291,7 @@ func Rows(ctx context.Context, m *models.Models, cfg *config.Config, route provi
 		return nil, errors.New("no model listing is available")
 	}
 	listed, ok := m.Listing(ctx, cfg, route, false)
-	registered := m.Registered(cfg, route, true)
+	registered := m.Registered(cfg, route, !models.IsOffline(ctx))
 	if !ok {
 		if len(registered) == 0 {
 			return nil, errors.New("the model list could not be read")

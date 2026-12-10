@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -48,8 +49,9 @@ const backgroundPurpose = "terminal-background"
 // Most start-up output held while the start line is awaited
 const startupHeadMax = 256 * 1024
 
-// Where a job's completion and other notices go: text the model reads, a short title the user sees. An error when they can't be taken
-type Deliver func(text, title string) error
+// Where a job's completion and other notices go, each whole: the text the model reads, the title the user sees and what kind of notice it
+// is. An error when they can't be taken
+type Deliver func(notice tools.Notice) error
 
 // A command running in the background, what process_manage reads, waits on, writes to and kills
 type Job struct {
@@ -76,6 +78,11 @@ type Job struct {
 	// Task of the agent that started it and the tool call that did, empty for one recovered after icebath restarted
 	Task string
 	Call string
+	// Data use limits of the content the turn that wrote its command had read
+	DataUse []string
+	// Line naming the subagent that started it, which its notices carry to the agent that delegated to it. Empty for a job of the
+	// session's own agent
+	Attribution string
 	// Why pty=true was not honoured
 	ptyFallback string
 	// Started through a wsl launcher, whose pid is the launcher's
@@ -83,6 +90,9 @@ type Job struct {
 	// Transient systemd scope it runs in, and whether stopping it failed so a kill must try again
 	unit         string
 	scopePending bool
+	// Held by a write to its stdin from the check of the text to the write, and the text sent to its stdin so far, newest last
+	typing sync.Mutex
+	typed  string
 
 	mu       sync.Mutex
 	exited   bool
@@ -296,7 +306,7 @@ func newJobs(t *Terminal) *Jobs {
 		running:    map[string]*Job{},
 		finished:   map[string]*Job{},
 		consumed:   map[string]bool{},
-		notes:      notices{pending: map[string]*batch{}, deliverers: map[string]Deliver{}},
+		notes:      notices{pending: map[string]*batch{}, deliverers: map[string]Deliver{}, lanes: map[string]*lane{}},
 		policy:     waitPolicy{state: map[string]waitEntry{}},
 		scopes:     newScopes(),
 		unresolved: map[string][]checkpointEntry{},
@@ -359,6 +369,10 @@ type Launch struct {
 	// Task of the agent that started it and the tool call that did, as hooks are told
 	Task string
 	Call string
+	// Data use limits of the content the turn that wrote the command had read, as hooks are told
+	DataUse []string
+	// Line naming the subagent that starts it, such as Started by subagent sa-0-1a2b3c4d. Task: "...", empty for the session's own agent
+	Attribution string
 }
 
 func (r *Jobs) newJob(s Launch, command string) *Job {
@@ -368,7 +382,7 @@ func (r *Jobs) newJob(s Launch, command string) *Job {
 	}
 	j := newJob("proc_"+strs.Random(6), command, profile)
 	j.Session, j.Config, j.Cwd, j.Persist = s.Session, s.Config, s.Cwd, s.Persist
-	j.Task, j.Call = s.Task, s.Call
+	j.Task, j.Call, j.Attribution, j.DataUse = s.Task, s.Call, strings.TrimSpace(s.Attribution), slices.Clone(s.DataUse)
 	j.wsl = wslLauncher(command)
 	j.StartedAt = time.Now()
 	j.deliver = s.Deliver

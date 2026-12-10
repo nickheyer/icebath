@@ -30,5 +30,6 @@ func (specs) Specs() []provider.Spec {
 		RefuseToolImages: true,
 		DefaultMaxTokens: 16384,
 		ModelsDevID:      "meta",
+		CacheRetention:   "24h",
 	}}
 }

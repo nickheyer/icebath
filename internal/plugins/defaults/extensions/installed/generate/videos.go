@@ -331,7 +331,7 @@ func (v video) generate(ctx context.Context, host *extensions.Extensions, job *g
 		progress = next
 	}
 	if failure := strings.TrimSpace(progress.GetFailure()); failure != "" {
-		return call.Fail(failure, cmp.Or(progress.GetKind(), "provider_error"))
+		return call.Fail("The extension "+title+" could not make the video: "+strs.Full(failure), cmp.Or(progress.GetKind(), "provider_error"))
 	}
 	made := progress.GetVideo()
 	if made == nil {

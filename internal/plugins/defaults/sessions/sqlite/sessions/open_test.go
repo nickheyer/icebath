@@ -29,6 +29,7 @@ import (
 // settings folder named like the default one included, and an account the system names no home folder for leaves nothing to guard
 // (upstream _ensure_test_isolation, the live-system guard)
 func TestTestsNeverOpenTheDatabaseOfThisComputersUser(t *testing.T) {
+	t.Parallel()
 	config := liveConfig()
 	elsewhere := filepath.Join(t.TempDir(), profilehome.Name, "sessions.db")
 	if err := isolated(elsewhere); err != nil {
@@ -109,6 +110,7 @@ func TestTestsNeverOpenTheDatabaseInTheHomeTheVariableNamed(t *testing.T) {
 // as zero, and the next open once the lock is gone stamps the file (upstream _ensure_db_file_generation, whose errors are logged and the
 // open goes on)
 func TestAStampTheWriteLockRefusesLeavesTheOpenGoing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
@@ -168,6 +170,7 @@ func TestAStampTheWriteLockRefusesLeavesTheOpenGoing(t *testing.T) {
 // opened: the file stays at the path as it was, and nothing is latched as damage for the path. Once the lock is free the next read moves
 // the file aside and opens a fresh database (upstream _open_writer, which checks the header when the lock was not taken)
 func TestADamagedFileWaitsForTheOpenerThatHoldsTheFirstOpenLock(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		kind string
 		body []byte
@@ -257,6 +260,7 @@ func (f failingOpen) Connect(ctx context.Context) (driver.Conn, error) {
 // is free; no reader opens until readOpenRetry passes, and after it the pool grows again (upstream
 // test_read_open_failure_backs_off_but_recovers, test_read_conn_open_failure_marks_thread)
 func TestReadersBackOffAfterAnOpenFails(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('readers-back-off', '1')`)
@@ -337,6 +341,7 @@ func TestReadersBackOffAfterAnOpenFails(t *testing.T) {
 // An open of a file whose search index differs from the declared one takes the index out as trash before the reconcile, instead of
 // dropping it under the write lock, and makes the declared index again with its triggers
 func TestOpenTakesAChangedIndexOutAsTrash(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	upkeepRows(t, st, 3)

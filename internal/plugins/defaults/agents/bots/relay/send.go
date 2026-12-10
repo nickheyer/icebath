@@ -110,18 +110,23 @@ func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 
 // The delivery once it ended or the wait passed, whichever came first, as it stands then. Ten minutes at most
 func (r *Relay) Wait(ctx context.Context, id string, wait time.Duration) (mail.Delivery, error) {
-	deadline := time.Now().Add(min(max(wait, 0), MostWait))
+	wait = min(max(wait, 0), MostWait)
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
 	for {
+		// Both are taken before the look, so a write of this icebath or of another during it wakes the next one
+		stirred, shifted := r.store.Stirred(), r.host.Shifted()
 		d, err := r.store.Delivery(ctx, id)
-		if err != nil || mail.Ended(d.Status) || !time.Now().Before(deadline) {
+		if err != nil || mail.Ended(d.Status) || wait == 0 {
 			return d, err
 		}
-		timer := time.NewTimer(min(waitPoll, time.Until(deadline)))
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return d, nil
-		case <-timer.C:
+		case <-deadline.C:
+			return d, nil
+		case <-stirred:
+		case <-shifted:
 		}
 	}
 }

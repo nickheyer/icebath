@@ -67,6 +67,7 @@ func lineageTexts(list []*sessionsv1.Message) []string {
 // parent has two. An empty id gives an empty list, and a session the store does not have is its own one-session chain (upstream
 // get_compression_chain and test_chain_walks_forward_from_the_segment_to_the_tip)
 func TestChainWalksForwardFromTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, exec, _ := compressionStore(t, "")
 	mid := continuedFrom(t, st, root)
@@ -93,6 +94,7 @@ func TestChainWalksForwardFromTheSession(t *testing.T) {
 // The root is the first session above the session over every relation: continuations, subagents, branches and the child a reset makes.
 // A session without a parent, a session the store does not have and an empty id are their own root (upstream get_conversation_root)
 func TestRootClimbsEveryRelation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, exec, _ := compressionStore(t, "")
 	tip := continuedFrom(t, st, root)
@@ -117,6 +119,7 @@ func TestRootClimbsEveryRelation(t *testing.T) {
 // resolve_resume_session_id, test_resume_target_counts_rows_of_every_visibility,
 // test_resume_target_honours_every_conversation_boundary_reason and test_prefers_most_recent_child_when_fork_exists)
 func TestResumeTargetIsTheDeepestHolderBelowTheTip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, exec, _ := compressionStore(t, "")
 	tip := continuedFrom(t, st, root)
@@ -173,6 +176,7 @@ func TestResumeTargetIsTheDeepestHolderBelowTheTip(t *testing.T) {
 // branch, a subagent, a continuation of a parent that did not end for compression, a session without a parent, an empty id and a session
 // the store does not have read alone (upstream _resume_lineage_ids and test_a_delegated_child_reads_its_own_lineage_only_once_marked)
 func TestResumeLineageClimbsCompressionEdges(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, exec, _ := compressionStore(t, "")
 	mid := continuedFrom(t, st, root)
@@ -197,6 +201,7 @@ func TestResumeLineageClimbsCompressionEdges(t *testing.T) {
 // continuations. A subagent session owns none, the walk up stops at a branch, and another session's subagents are never among them
 // (upstream delegate_descendant_ids)
 func TestDelegatesWalkUpThenDown(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	delegates := func(st *store, id string, want ...string) {
 		t.Helper()
@@ -242,6 +247,7 @@ func TestDelegatesWalkUpThenDown(t *testing.T) {
 // any kind was taken back shows nothing, a message whose shown row the session stores belongs to the session, and a bare tool marker reads
 // as no text (upstream get_ancestor_display_prefix, whose _rows_to_conversation strips stale tool call markers)
 func TestAncestorPrefixIsWhatTheSessionsBeforeShow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	user := func(text string) *sessionsv1.Message { return plainMessage(sessionsv1.Role_ROLE_USER, text) }
 	appended := func(st *store, id string, list ...*sessionsv1.Message) {
@@ -344,6 +350,7 @@ func TestAncestorPrefixIsWhatTheSessionsBeforeShow(t *testing.T) {
 // test_publish_child_continues_the_parents_whole_tool_pin, test_publish_child_inherits_an_empty_cwd_and_stores_its_config_as_given and
 // the pin of test_publish_stamps_unset_ancestors_with_the_parents_surface_and_carries_its_state)
 func TestContinueTakesTheParentsConversationFacts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const facts = `SELECT COALESCE(session_key, '') || '|' || COALESCE(chat_id, '') || '|' || COALESCE(chat_type, '') || '|' ||
 		COALESCE(thread_id, '') || '|' || COALESCE(user_id, '') || '|' || COALESCE(cwd, '') || '|' || COALESCE(git_branch, '') || '|' ||
@@ -402,6 +409,7 @@ func TestContinueTakesTheParentsConversationFacts(t *testing.T) {
 // test_publish_returns_the_handoff_row_state_a_reflush_resolves_to, test_publish_watermark_variants and
 // test_publish_clones_the_foreign_tail_after_the_watermark_up_to_the_ceiling)
 func TestContinueStampsTheHandoffItStores(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	user := func(text string) *sessionsv1.Message { return plainMessage(sessionsv1.Role_ROLE_USER, text) }
 	publish := func(st *store, parent string, watermark *int64, list ...*sessionsv1.Message) *sessionsv1.Session {
@@ -486,6 +494,7 @@ func TestContinueStampsTheHandoffItStores(t *testing.T) {
 // test_publish_heals_an_automatic_end_but_refuses_a_deliberate_one, test_publish_refuses_a_child_id_already_recorded,
 // test_publisher_and_explicit_end_both_commit_orders and test_reopen_and_publish_both_commit_orders)
 func TestContinueRefusalsWriteNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, row := compressionStore(t, "", plainMessage(sessionsv1.Role_ROLE_USER, "turn 0"))
 	continued := func(child string, list ...*sessionsv1.Message) (*sessionsv1.Session, error) {
@@ -562,6 +571,7 @@ func TestContinueRefusalsWriteNothing(t *testing.T) {
 // test_publish_under_a_lease_succeeds_for_the_holder_and_refuses_everyone_else, test_publish_with_a_released_or_foreign_holder_is_lease_lost,
 // test_publish_revives_the_holders_expired_but_unclaimed_lease and test_a_refused_publish_leaves_the_lease_as_it_found_it)
 func TestPublicationFencesOnTheSummaryLock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, row := compressionStore(t, "", plainMessage(sessionsv1.Role_ROLE_USER, "turn 0"))
 	publish := func(child, holder string) error {
@@ -641,6 +651,7 @@ func lineageRace(first, second func() error) [2]error {
 // test_publisher_racing_an_explicit_end_lands_on_one_of_the_two_promised_states, test_two_reopeners_exactly_one_wins,
 // test_reopener_racing_a_publisher_lands_on_one_of_the_two_promised_states and test_stale_refresh_racing_a_reopen_never_both_succeed)
 func TestLineageWritesRaceToOneOutcome(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	endOf := func(row func(string, ...any) *sql.Row, id string) (bool, string) {
 		t.Helper()
@@ -784,6 +795,7 @@ func TestLineageWritesRaceToOneOutcome(t *testing.T) {
 // conversation of its own (upstream test_reopen_gives_the_parent_back_when_nothing_claims_the_lineage and
 // test_reopen_refuses_every_other_state)
 func TestReopenOrphanLeavesEveryOtherState(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, row := compressionStore(t, "", plainMessage(sessionsv1.Role_ROLE_USER, "turn 0"), plainMessage(sessionsv1.Role_ROLE_USER, "turn 1"))
 	ended := func(reason string) {
@@ -827,6 +839,7 @@ func TestReopenOrphanLeavesEveryOtherState(t *testing.T) {
 // (upstream test_overload_streak_defaults_clamps_and_increments_atomically, test_counters_default_persist_and_clamp and
 // test_counters_unknown_session_reads_default_and_writes_nothing)
 func TestCompressionCountersCountEachOverload(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "")
 	if n, ok, err := st.Overloaded(ctx, id); err != nil || !ok || n != 1 {

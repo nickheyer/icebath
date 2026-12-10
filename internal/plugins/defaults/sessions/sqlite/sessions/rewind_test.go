@@ -58,6 +58,7 @@ func turnHeld(list []*sessionsv1.Message) []*sessionsv1.Message {
 // history before the turn and the turn itself. A negative ordinal counts back from the newest turn and stops at the oldest, an ordinal past
 // the newest turn and a plain turn asked for as a summary carrier are no target, and a retry needs a turn of text alone
 func TestPlanRewindReadsWithoutWriting(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, list := turnDialogue(t, st)
@@ -107,6 +108,7 @@ func TestPlanRewindReadsWithoutWriting(t *testing.T) {
 // another count of turns or another text at the turn refuses before anything is written, and so does a live turn lease and a session a
 // summary ended. With Adopt the held history keeps its messages and takes the stored identities
 func TestRewindTurnRewindsTheTurnAndEveryLaterRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, list := turnDialogue(t, st)
@@ -168,6 +170,7 @@ func TestRewindTurnRewindsTheTurnAndEveryLaterRow(t *testing.T) {
 // A summary carrier rewinds with its handoff kept as a hidden row the model reads, at the head of the history to install. The turn is
 // what the carrier says besides the handoff, and the history a run holds takes the stored identities, the kept handoff's among them
 func TestRewindTurnKeepsTheHandoffOfACarrier(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -216,6 +219,7 @@ func TestRewindTurnKeepsTheHandoffOfACarrier(t *testing.T) {
 // The write holds what the plan read: an active row stored since the plan refuses with the text of the write, a target rewritten since
 // refuses as changed, and a plain target the write is told to keep a handoff of is no target. Each refusal leaves the transcript alone
 func TestRewindWriteHoldsWhatThePlanRead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, list := turnDialogue(t, st)
@@ -261,6 +265,7 @@ func TestRewindWriteHoldsWhatThePlanRead(t *testing.T) {
 // the conversation and another holder's live summary lock refuse and leave the transcript alone, a summary lock whose time ran out is
 // removed by the rewind that goes on, and a session a summary ended refuses with the tip to go on in
 func TestRewindRefusesUnderTheTurnGuards(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, list := turnDialogue(t, st)

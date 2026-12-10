@@ -20,16 +20,23 @@ func (s *shaped) Route() provider.Route {
 }
 
 func (s *shaped) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
-	return s.client.Stream(ctx, Fitted(request), fn)
+	return s.client.Stream(ctx, fitted(request, true), fn)
 }
 
 // Request whose JSON schemas, those of its tools and the one its reply must follow, are in a form every provider takes, as schema.FitTools
-// and schema.Fit make them: the request itself when they already were, otherwise a copy, the request given left as it was. A reply format
-// of no schema asks for no shape, so it goes
+// and schema.Fit make them, and whose tool calls carry JSON arguments, those that were none repaired as RepairArguments repairs them: the
+// request itself when they already were, otherwise a copy, the request given and its messages left as they were. A reply format of no
+// schema asks for no shape, so it goes
 func Fitted(request *provider.Request) *provider.Request {
+	return fitted(request, false)
+}
+
+// fitted is Fitted, logging each repaired call's arguments when warn is set, as the request that is sent does
+func fitted(request *provider.Request, warn bool) *provider.Request {
 	if request == nil {
 		return nil
 	}
+	messages, repaired := repairedCalls(request.Messages, warn)
 	tools, changed := schema.FitTools(request.Tools)
 	if changed {
 		log.Debug().Msg("A tool's schema held values providers refuse, so it is sent repaired")
@@ -44,10 +51,10 @@ func Fitted(request *provider.Request) *provider.Request {
 			format, changed = &copied, true
 		}
 	}
-	if !changed {
+	if !changed && !repaired {
 		return request
 	}
 	copied := *request
-	copied.Tools, copied.Format = tools, format
+	copied.Tools, copied.Format, copied.Messages = tools, format, messages
 	return &copied
 }

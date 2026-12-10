@@ -60,6 +60,7 @@ func finishAt(t *testing.T, st *store, at workers.Ident) {
 // then another generation and then a secret that does not prove it, checks the text of the secret only once the execution matched, and
 // answers for a terminal execution too
 func TestWorkerClaimCheckAnswersInItsOrder(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -105,6 +106,7 @@ func TestWorkerClaimCheckAnswersInItsOrder(t *testing.T) {
 // A reservation inserts a registered compute execution on the session of the input at its generation, answers the scope with the epoch,
 // and keeps the digest of the claim over the scope and the principal, so only that claim proves the execution. The input stays started
 func TestWorkerReservationInsertsARegisteredComputeExecution(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -139,6 +141,7 @@ func TestWorkerReservationInsertsARegisteredComputeExecution(t *testing.T) {
 // that is not the running turn of the epoch and another sender in that order, writing nothing, and a second reservation of the input
 // conflicts instead of replaying
 func TestWorkerReservationRefusesInItsOrderAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -182,6 +185,7 @@ func TestWorkerReservationRefusesInItsOrderAndWritesNothing(t *testing.T) {
 // A live execution on the session of the input refuses the reservation, and so does an input that an earlier epoch of the process
 // started, which the takeover of that epoch left unknown
 func TestWorkerReservationRefusesLiveWorkAndAnotherEpoch(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -203,6 +207,7 @@ func TestWorkerReservationRefusesLiveWorkAndAnotherEpoch(t *testing.T) {
 // The stored sender of the input belongs to the principal of the reservation under the owner rule: a sign-in stamp is the host owner's
 // under the rule, never a stranger's, and without a rule only the same stamp belongs. The claim binds the subject when one is given
 func TestWorkerReservationReadsTheSenderThroughTheOwnerRule(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -237,6 +242,7 @@ func TestWorkerReservationReadsTheSenderThroughTheOwnerRule(t *testing.T) {
 // continuation of a reset for a moved one, which takes the generation of the input and joins its lineage, and a receipt whose lineage does
 // not validate refuses the reservation as storage_unavailable before an existing execution conflicts
 func TestWorkerReservationRunsOnThePhysicalTarget(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -278,6 +284,7 @@ func TestWorkerReservationRunsOnThePhysicalTarget(t *testing.T) {
 // The loss of a reservation ends the execution, leaves the input unknown so it is never run again on its own, and moves the revision of
 // its session once; a second loss is refused and never applied again
 func TestWorkerLoseReservationEndsTheExecutionAndLeavesTheInputUnknown(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -312,6 +319,7 @@ func TestWorkerLoseReservationEndsTheExecutionAndLeavesTheInputUnknown(t *testin
 // The loss of a reservation refuses a stale epoch, a missing input, another generation, a missing execution and an execution that is not
 // the reservation of the input, in that order, and writes nothing
 func TestWorkerLoseReservationRefusesInItsOrderAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}
@@ -413,6 +421,7 @@ func (r *childRig) refusal(at workers.Ident, claim workers.ChildClaim, code stri
 // the marker of the parent in its model settings. Only the claim of its scope proves the child, an exact resend answers the same child,
 // and another secret at the same place conflicts
 func TestWorkerChildReservationMintsARunningChildAndItsSession(t *testing.T) {
+	t.Parallel()
 	r := newChildRig(t)
 	ctx := t.Context()
 	claim := r.claim(10, 1)
@@ -453,6 +462,7 @@ func TestWorkerChildReservationMintsARunningChildAndItsSession(t *testing.T) {
 
 // The profile of the claim wins over the parent's, and a claim with no folder leaves the folder of the parent
 func TestWorkerChildReservationTakesTheProfileOfTheClaim(t *testing.T) {
+	t.Parallel()
 	r := newChildRig(t)
 	claim := r.claim(10, 1)
 	claim.Profile, claim.Directory = "coder", ""
@@ -474,6 +484,7 @@ func TestWorkerChildReservationTakesTheProfileOfTheClaim(t *testing.T) {
 // the live direct children, then the depth of a child's own reservation. A finished child frees its place, and a grandchild is not a
 // direct child of the reserving execution
 func TestWorkerChildReservationRefusalsAreCommittedReceipts(t *testing.T) {
+	t.Parallel()
 	r := newChildRig(t)
 	draining := r.claim(10, 1)
 	draining.Refused = "runtime_draining"
@@ -499,6 +510,7 @@ func TestWorkerChildReservationRefusalsAreCommittedReceipts(t *testing.T) {
 // differs but decodes the same is the same request. The fences answer before the shape of the payload, and past them a payload with
 // another key or a secret outside its bounds is invalid_params that leaves the place free
 func TestWorkerChildReservationDigestsOnlyTheSecret(t *testing.T) {
+	t.Parallel()
 	r := newChildRig(t)
 	first := r.child(r.at(1), childSecret, r.claim(10, 1))
 	refuses := r.claim(0, 0)
@@ -547,6 +559,7 @@ func (r *childRig) reached() int64 {
 
 // The reads of the execution ledger: the session of an execution, empty for an empty or unknown id, and whether any execution still runs
 func TestWorkerExecutionReadsAnswerFromTheLedger(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{st}

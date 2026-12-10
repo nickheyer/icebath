@@ -187,7 +187,6 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 	if wait > 0 {
 		failure.RetryAfter = wait
 	}
-	failure.Reason = cmp.Or(info.reason, failure.Reason)
 	text := fmt.Sprintf("HTTP %d: %s", status, strings.ToValidUTF8(string(data), "�"))
 	if message != "" {
 		text = fmt.Sprintf("HTTP %d: %s, %s", status, cmp.Or(state, "error"), message)
@@ -196,35 +195,42 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 	lower := strings.ToLower(message)
 	switch {
 	case info.reason == "TOS_VIOLATION":
-		failure.Kind, failure.Rotate, failure.Retry = provider.ErrAuth, &yes, &no
+		failure.Reason, failure.Hints = provider.ReasonAuthPermanent, provider.Hints{Rotate: true, Fallback: true}
+		failure.Kind, failure.Rotate, failure.Retry = failure.Reason.Kind(), &yes, &no
 		text += "\n\nGoogle has turned off this service for the account, saying its terms of service were broken. Signing in again won't " +
 			"change that."
 		if appeal := transport.Text(info.metadata["appeal_url"]); appeal != "" {
 			text += " Google takes appeals at " + appeal + "."
 		}
 	case info.reason == "VALIDATION_REQUIRED":
-		failure.Kind, failure.Rotate, failure.Retry = provider.ErrAuth, &yes, &no
+		failure.Reason, failure.Hints = provider.ReasonAuth, provider.Hints{Rotate: true, Fallback: true}
+		failure.Kind, failure.Rotate, failure.Retry = failure.Reason.Kind(), &yes, &no
 		link := cmp.Or(info.link, transport.Text(info.metadata["validation_link"]), transport.Text(info.metadata["validation_url"]))
 		text += "\n\nGoogle asks you to verify this account before it serves it."
 		if link != "" {
 			text += " Open " + link + ", finish there, then send your message again."
 		}
 	case assistCapacity[info.reason] || status == 503 && strings.Contains(lower, "capacity"):
-		failure.Kind, failure.Rotate = provider.ErrServer, &no
+		failure.Reason, failure.Hints = provider.ReasonOverloaded, provider.Hints{Retry: true}
+		failure.Kind, failure.Rotate = failure.Reason.Kind(), &no
 		text += "\n\nGoogle has no room for this model right now, which no account of yours changes. Try again in a moment, or pick " +
 			"another model with /model."
 	case assistQuota[info.reason] || daily(info.quotas) || wait > assistRateWait:
-		failure.Kind = provider.ErrQuota
+		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
+		failure.Kind = failure.Reason.Kind()
 		text += "\n\nThis account's quota for the model is used up" + resetText(wait, now) + ". Other models keep their own quota, so " +
 			"/model can pick one that has some left."
 	case info.reason == "RATE_LIMIT_EXCEEDED" || status == 429 && wait > 0:
-		failure.Kind = provider.ErrRateLimit
+		failure.Reason, failure.Hints = provider.ReasonRateLimit, provider.Hints{Retry: true, Rotate: true, Fallback: true}
+		failure.Kind = failure.Reason.Kind()
 	case status == 429 && (strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "quota")):
-		failure.Kind = provider.ErrQuota
+		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
+		failure.Kind = failure.Reason.Kind()
 		text += "\n\nThis account's quota for the model is used up. Other models keep their own quota, so /model can pick one that has " +
 			"some left."
 	case status == 404:
-		failure.Kind = provider.ErrModelNotFound
+		failure.Reason, failure.Hints = provider.ReasonModelNotFound, provider.Hints{Fallback: true}
+		failure.Kind = failure.Reason.Kind()
 		text += "\n\nThis account's Google plan doesn't serve the model. Pick another with /model."
 	}
 	failure.Message = text

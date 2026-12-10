@@ -62,7 +62,7 @@ func TestCodeAssistRefusalsAreReadForWhatToDo(t *testing.T) {
 		"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED",
 		"domain":"cloudcode-pa.googleapis.com","metadata":{"quotaResetDelay":"539.477544ms"}},
 		{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"7200s"}]}}`)
-	if quota.Kind != provider.ErrQuota || quota.RetryAfter != 2*time.Hour || quota.Reason != "QUOTA_EXHAUSTED" ||
+	if quota.Kind != provider.ErrQuota || quota.RetryAfter != 2*time.Hour || quota.Reason != provider.ReasonBilling ||
 		!strings.Contains(quota.Message, "quota for the model is used up until it resets at") {
 		t.Errorf("a spent quota is %+v", quota)
 	}
@@ -138,7 +138,11 @@ func TestARepliesThinkingSignatureAndPlaceholdersAreHandled(t *testing.T) {
 		map[string]any{"functionCall": map[string]any{"name": "ping", "args": map[string]any{"reason": "check"}}},
 	}}}}}
 	var signature, arguments string
-	for _, piece := range translate(event, "m", s) {
+	pieces, err := translate(event, "m", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, piece := range pieces {
 		delta := piece["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
 		if extra, ok := delta["extra_content"].(map[string]any); ok {
 			signature = extra["google"].(map[string]any)["thought_signature"].(string)

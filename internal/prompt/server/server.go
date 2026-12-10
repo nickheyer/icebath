@@ -65,6 +65,14 @@ func (s *service) Size(ctx context.Context, request *promptv1.SizeRequest) (*pro
 		}
 		response.Tiers = append(response.Tiers, part(tier.String(), tier, prompt.Join(in)))
 	}
+	sources, err := s.prompt.Sources(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range sources {
+		response.ContextFiles = append(response.ContextFiles, &promptv1.ContextFile{Label: source.Label, Path: source.Path, Chars: int64(source.Chars),
+			Tokens: int64(source.Tokens), Loaded: source.Loaded(), Status: string(source.Status)})
+	}
 	// The tools go to a provider as one JSON list of their definitions, as many bytes as the definitions with a comma between two and the
 	// brackets around them, or null for none
 	all := int64(len("null"))

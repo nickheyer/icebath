@@ -110,6 +110,7 @@ func countRows(ctx context.Context, q querier) (int, error) {
 // Under a write-ahead log every statement of a view sees the file as it was when the view began: two reads around a write that lands
 // between them agree, the view holds, and a read after the view sees the write (upstream transcript_read_snapshot, pinned)
 func TestSnapshotUnderAWriteAheadLogHoldsAcrossAWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	write := storeExec(t, st)
@@ -147,6 +148,7 @@ func TestSnapshotUnderAWriteAheadLogHoldsAcrossAWrite(t *testing.T) {
 // Under a write-ahead log a view whose read transaction ended before the view did, as a passing disk error ends it, does not hold once a
 // write landed after that end, so the caller reads again (upstream ReadCheck.consistent, false when the transaction ended early)
 func TestSnapshotWhoseReadEndedEarlyDoesNotHold(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	write := storeExec(t, st)
@@ -173,6 +175,7 @@ func TestSnapshotWhoseReadEndedEarlyDoesNotHold(t *testing.T) {
 // between its statements: a view with no write beside it holds, and two reads around a write disagree and the view does not hold. A
 // header that can't be read tells nothing, so that view does not hold either (upstream transcript_read_snapshot, unpinned)
 func TestSnapshotUnderARollbackJournalCountsTheChanges(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	write := storeExec(t, st)
@@ -216,6 +219,7 @@ func TestSnapshotUnderARollbackJournalCountsTheChanges(t *testing.T) {
 // every change, and they wait for another process's commit as long as every statement outside a write does (upstream
 // test_delete_mode_read_waits_for_other_process_commit)
 func TestReadersOfARollbackJournalRefuseChanges(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	db, done, err := st.read(ctx)
@@ -245,6 +249,7 @@ func TestReadersOfARollbackJournalRefuseChanges(t *testing.T) {
 // A read with a lock wait of its own gives up behind another process's lock once that wait is over, with contention and long before the
 // wait every read has, and every reader waits as long as every read does once it is done (upstream _read_ctx_with_timeout)
 func TestReadWaitingWaitsOnlyItsOwnWait(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	var during int64
@@ -318,6 +323,7 @@ func TestReadWaitingWaitsOnlyItsOwnWait(t *testing.T) {
 // and fails with the end of the bound. Every reader waits as long as every read does once it is done (upstream _ledger_read, whose one
 // bound is the lock wait of its connection)
 func TestReadWithinSharesOneBound(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	const bound = 300 * time.Millisecond
@@ -404,6 +410,7 @@ func TestReadWithinSharesOneBound(t *testing.T) {
 // disk reads again. A view that meets it runs again whole and holds. A passing disk error never latches the file as damaged (upstream
 // test_transient_ioerr_on_pooled_read_is_retried_on_the_same_connection and test_transient_ioerr_on_get_messages_is_retried)
 func TestReadRetryingTriesADiskErrorAgain(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
@@ -445,6 +452,7 @@ func TestReadRetryingTriesADiskErrorAgain(t *testing.T) {
 // latches the file as damaged. A context that ends during the pause before a retry stops the retries (upstream
 // test_persistent_ioerr_propagates_after_the_budget)
 func TestReadRetryingGivesUpOnALastingDiskError(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
@@ -488,6 +496,7 @@ func TestReadRetryingGivesUpOnALastingDiskError(t *testing.T) {
 // the database with SQLite's error in its chain, and structural damage that a reader meets latches the file, because a reader is often
 // the only one to meet it (upstream _read_retrying_ioerr, which notes every failure it gives back with note_storage_error)
 func TestReadRetryingTranslatesOtherFailures(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)

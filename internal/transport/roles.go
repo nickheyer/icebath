@@ -15,7 +15,7 @@ func Roles(messages []map[string]any, facts provider.Facts) []map[string]any {
 	out := make([]map[string]any, 0, len(messages))
 	for _, message := range messages {
 		role, _ := message["role"].(string)
-		remedy, ok := facts.Remedy(RoleField(role))
+		remedy, ok := facts.Remedy(provider.RoleField(role))
 		switch {
 		case !ok || role == "":
 			out = append(out, message)
@@ -40,17 +40,13 @@ func Roles(messages []map[string]any, facts provider.Facts) []map[string]any {
 	}
 	lead := strings.Join(folded, "\n\n")
 	for i, message := range out {
-		if message["role"] != "user" {
+		if !userRow(message) {
 			continue
 		}
 		changed := maps.Clone(message)
-		switch content := message["content"].(type) {
-		case string:
-			changed["content"] = lead + "\n\n" + content
-		case []any:
-			changed["content"] = append([]any{map[string]any{"type": "text", "text": lead}}, content...)
-		default:
-			changed["content"] = lead
+		changed["content"] = lead
+		if content, ok := mergedContent(lead, rowContent(message)); ok {
+			changed["content"] = content
 		}
 		out[i] = changed
 		return out
@@ -60,19 +56,17 @@ func Roles(messages []map[string]any, facts provider.Facts) []map[string]any {
 
 // messageText returns the text of a message's content: the text itself, or its text parts joined.
 func messageText(content any) string {
-	switch typed := content.(type) {
-	case string:
-		return typed
-	case []any:
-		var parts []string
-		for _, part := range typed {
-			if item, ok := part.(map[string]any); ok {
-				if text, ok := item["text"].(string); ok {
-					parts = append(parts, text)
-				}
+	if text, ok := content.(string); ok {
+		return text
+	}
+	parts, _ := listParts(content)
+	var texts []string
+	for _, part := range parts {
+		if item, ok := part.(map[string]any); ok {
+			if text, ok := item["text"].(string); ok {
+				texts = append(texts, text)
 			}
 		}
-		return strings.Join(parts, "\n")
 	}
-	return ""
+	return strings.Join(texts, "\n")
 }

@@ -55,6 +55,8 @@ message Source {
   string state = 3;
   bool locked = 4;
   bool ready = 5;
+  // Why the source is not available and what to do, empty for the usual words
+  string missing = 6;
 }
 
 // Where the key of the profile's own vault lives: file, keychain, or none before the first item

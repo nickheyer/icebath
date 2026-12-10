@@ -37,6 +37,9 @@ func (a *attempt) watch(step runner.Step) {
 		}
 	}
 	if a.observed {
+		a.mu.Lock()
+		a.uses = slices.Compact(slices.Sorted(slices.Values(slices.Concat(a.uses, step.DataUse, step.Message.GetDataUse()))))
+		a.mu.Unlock()
 		a.told(step)
 	}
 }
@@ -100,11 +103,11 @@ func (a *attempt) tell(kind, text, tool string) {
 	}
 	a.mu.Lock()
 	a.seq++
-	seq := a.seq
+	seq, uses := a.seq, slices.Clone(a.uses)
 	a.mu.Unlock()
 	a.runtime.fire.Stream(context.Background(), a.settings, hooks.RoomActivity{Room: a.task.Room, Thread: a.task.Thread,
 		Member: a.member.ID, Turn: a.task.Turn, Task: a.task.Task, Generation: a.try.Generation, Kind: kind, Seq: seq, Text: text,
-		Tool: tool})
+		Tool: tool, DataUse: uses})
 }
 
 // Answers a room offers for an approval: once and deny, of those the prompt takes, both when it names neither

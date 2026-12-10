@@ -191,9 +191,14 @@ type climb struct {
 // another message, which goes next, when the session is closed and when icebath stops. Gives the reply and the route that gave it
 func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	deadline time.Time, steerable bool, build func(provider.Instance, provider.Route) *provider.Request) (*provider.Response, provider.Route, error) {
+	// A call block is the call and the ladder's waits after it, so the recovery rungs start over once for it
+	r.recovery.begin()
+	// The attempt that went out last, which the request dump of a failure the call ends on is written from
+	last := &lastAttempt{}
+	build = last.keeping(r.withoutRefused(build))
 	var c *climb
 	for {
-		response, served, err := a.ask(ctx, r, settings, instance, route, build)
+		response, served, err := a.ask(ctx, r, settings, instance, route, steerable, build)
 		if err == nil {
 			if c != nil {
 				label := cmp.Or(a.providerTitle(settings, served.Provider), "The provider")
@@ -202,16 +207,24 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 			}
 			return response, served, nil
 		}
-		if ctx.Err() != nil {
+		// A stop, or guidance that came during a retry's wait, ends the waiting as it ends a wait of the ladder
+		if ctx.Err() != nil || errors.Is(err, errSteered) {
+			a.outlasted(r, c, OutcomeStopped)
+			return nil, served, err
+		}
+		// A correction of the person stopped the request: nothing to wait out, the step is taken again with it (redirect.go)
+		if errors.Is(err, errRedirected) {
 			a.outlasted(r, c, OutcomeStopped)
 			return nil, served, err
 		}
 		failure, reset := failureOf(err)
 		if c == nil {
 			if failure == ladder.Never || a.rerunLater(ctx, r, failure) {
+				a.dumpFailure(r, settings, last, err)
 				return nil, served, err
 			}
 			if c = a.climbing(ctx, r, settings, deadline); c == nil {
+				a.dumpFailure(r, settings, last, err)
 				return nil, served, err
 			}
 		}
@@ -221,6 +234,7 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 			log.Warn().Str("session", r.sessionID()).Str("provider", served.Provider).Str("model", served.Model).Int("waits", c.steps.Tries()).
 				Msgf("Stopped waiting for the provider after %s: %s", strs.About(c.steps.Waited()), err)
 			a.outlasted(r, c, OutcomeGaveUp)
+			a.dumpFailure(r, settings, last, err)
 			return nil, served, &outwaited{err: err, label: label, waits: c.steps.Tries(), waited: c.steps.Waited(), why: c.why(stop)}
 		}
 		c.failure = failure
@@ -399,11 +413,11 @@ func stopHint(surface string, unwatched bool) string {
 }
 
 // How a request that failed is waited out, and the wait the provider gave before it takes requests again, zero when it named none: a rate
-// limit, an overload, an outage on the provider's side and a failed connection are waited out, nothing else, nor what a plugin classified as
-// a failure no retry mends
+// limit, an overload, an outage on the provider's side and a failed connection are waited out, nothing else, nor what a plugin, a hook or
+// the classifier's verdict says no retry mends, nor a request a smaller context cures
 func failureOf(err error) (ladder.Failure, time.Duration) {
 	failure, ok := errors.AsType[*provider.APIError](err)
-	if !ok || failure.Retry != nil && !*failure.Retry || failure.StatusCode == 402 {
+	if !ok || !failure.Retryable() || failure.Compressible() || failure.StatusCode == 402 {
 		return ladder.Never, 0
 	}
 	reset := resetOf(failure)

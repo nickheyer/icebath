@@ -127,6 +127,7 @@ func picksWrite(t *testing.T, st *store, what, event string, call func() error) 
 // and the compare-and-swap verbs change the slot only while it holds exactly the token. No deferral counts as a pick (upstream
 // test_runtime_picks.py: defer, forget and mark asked are one write each; an undecodable compare value is invalid_params)
 func TestDeferPickKeepsOneSlot(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	model := authority.DeferredPick{Command: authority.ModelPick{Model: "model-a", Reasoning: "high"}, Principal: "uid:7", Request: "pick-1"}
@@ -235,6 +236,7 @@ func TestDeferPickKeepsOneSlot(t *testing.T) {
 // surrogate back as it was given (upstream test_runtime_admission.py
 // test_a_stored_surrogate_payload_is_read_and_rewritten_by_every_later_step, the pick half)
 func TestDeferredPickKeepsALoneSurrogateThroughEveryStep(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	model := "model-a \xed\xb3\x83"
@@ -275,6 +277,7 @@ func TestDeferredPickKeepsALoneSurrogateThroughEveryStep(t *testing.T) {
 // generation stale_generation, the commit moves the revision and stores the result with it in one write, and an exact retry answers the
 // stored receipt from both verbs. A committed model pick counts as a pick of the session (upstream test_runtime_picks.py chat pick commit)
 func TestChatPickCommitsUnderTheFences(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	principal := authority.PrincipalMessaging.With("telegram")
@@ -352,6 +355,7 @@ func TestChatPickCommitsUnderTheFences(t *testing.T) {
 // editor_mcp and edit_policy answer with what they carry. No prepared commit is runtime_coordination_required, a snapshot that moved is
 // revision_conflict, and running work refuses the snapshot (upstream test_mutation_commands_contract.py:77-117)
 func TestPolicyCommandsCommitThePreparedPolicy(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	_, err := policyRun(t, st, id, authority.ModelPick{Model: "model-b"}, nil)
@@ -451,6 +455,7 @@ func TestPolicyCommandsCommitThePreparedPolicy(t *testing.T) {
 // The refresh of an idle session replaces exactly the settings it read at the generation it read, in one write, and moves the generation;
 // other settings, another generation and queued input refuse and write nothing (upstream test_runtime_retirement.py:48-51)
 func TestCommitRefreshedPolicyNeedsTheReadSettings(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	old := localBinding("req-1").Policy
@@ -492,6 +497,7 @@ func TestCommitRefreshedPolicyNeedsTheReadSettings(t *testing.T) {
 // records; a receipt that records none takes the picks of the branch receipt that made the session, below the revision of the branch
 // (upstream test_runtime_picks.py, picks_on)
 func TestPolicyPicksReadReceiptsAndBranches(t *testing.T) {
+	t.Parallel()
 	st, _, id := picksSession(t)
 	ctx := t.Context()
 	pickReceipt(t, st, "k1", id, map[string]any{"session_id": id, "operation": "workspace", "revision": 1})
@@ -549,6 +555,7 @@ func picksDefer(t *testing.T, st *store, epoch authority.Epoch, session string, 
 // test_forget_deferred_pick_is_one_write, test_mark_deferred_pick_asked_is_one_write; test_runtime_retirement.py
 // test_commit_refreshed_policy_is_one_write)
 func TestPickWritesAreOneWriteEach(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	model := authority.DeferredPick{Command: authority.ModelPick{Model: "model-b"}, Principal: "uid:7", Request: "pick-1"}
@@ -612,6 +619,7 @@ func TestPickWritesAreOneWriteEach(t *testing.T) {
 // test_replace_deferred_pick_encodes_canonically; test_session_mutation_model_busy.py
 // test_a_retried_deferred_pick_does_not_undo_a_newer_pick)
 func TestDeferredSlotKeepsTheNewestPick(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	slotIs(t, st, id, nil)
@@ -663,6 +671,7 @@ func TestDeferredSlotKeepsTheNewestPick(t *testing.T) {
 // generation that are not the stored ones from the refresh (upstream test_runtime_picks_contract.py
 // test_chat_pick_prepare_and_commit_share_the_receipt, test_commit_refreshed_policy_compares_the_policy_and_the_generation)
 func TestPickFencesRefuseTyped(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	principal := authority.PrincipalMessaging.With("telegram")
@@ -711,6 +720,7 @@ func TestPickFencesRefuseTyped(t *testing.T) {
 // session_busy (upstream test_runtime_picks_contract.py test_prepare_mutation_returns_the_local_snapshot_or_the_replay,
 // test_target_advance_fence.py test_target_advance_allows_queued_follower_and_refuses_started_head)
 func TestLocalSnapshotFencesExecutingWorkOnly(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	snapshotErr := func(session string) error {
@@ -737,6 +747,7 @@ func TestLocalSnapshotFencesExecutingWorkOnly(t *testing.T) {
 // deferred model pick without the level it carried (upstream _runtime_picks.py model_in_transaction, reasoning_in_transaction,
 // workspace_in_transaction; test_session_deferred_reasoning.py test_a_pick_committed_after_the_turn_settles_supersedes_only_what_it_picks)
 func TestPolicyCommandsReachTheWholeConversation(t *testing.T) {
+	t.Parallel()
 	st, epoch, id := picksSession(t)
 	ctx := t.Context()
 	reset, err := publishRun(t, st, func(tx *sql.Tx) (applied, error) { return st.resetIn(ctx, tx, id) })

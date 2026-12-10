@@ -24,7 +24,7 @@ func (shedding) Checkpointed(key string, carrier []byte) bool {
 	return key == shedKey && bytes.Contains(carrier, []byte("checkpoint:"))
 }
 
-func (shedding) Shed(key string, carrier []byte) ([]byte, bool) {
+func (shedding) Shed(key string, _, carrier []byte) ([]byte, bool) {
 	if key != shedKey {
 		return carrier, false
 	}

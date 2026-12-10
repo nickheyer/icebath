@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/promptcache"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -100,6 +101,10 @@ func Register(
 	agent.ongoing.mu.Named("ongoing")
 	agent.listings.mu.Named("listings")
 	agent.async = newDelegations(agent)
+	// The notes announced for the open sessions of a profile wait on each of its runs here, until the agent closes
+	stop := agent.tools.Hear(agent.queueLive)
+	context.AfterFunc(agent.ctx, stop)
+	agent.cache = promptcache.New(ctx, cfg, catalog.Host(), catalog.Host(), cacheOwner{agent})
 	agent.guard(cfg)
 	agent.approvals.OnYolo(agent.skipped)
 	creds.Counting(agent.seated)
@@ -124,7 +129,11 @@ func Register(
 	})
 	// A write this process made to a session it runs was refused, or this process took a session or released one: the running sessions are
 	// looked at again in the store, and a session with lapsed ownership is taken back (reclaim)
-	stores.OnOwning(agent.recheckOwners)
+	stores.OnOwning(func() {
+		agent.recheckOwners()
+		// A parent session this process took may have subagents that another process promised a resume and left waiting
+		agent.async.auto.rouse()
+	})
 	// A delete or a prune removes the folder where each session keeps its spawn trees, an archive keeps the folder, and a move to another
 	// profile moves the folder to that profile
 	stores.Register(treeFolders{})
@@ -248,11 +257,19 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
+	if err := s.send(ctx, r, request); err != nil {
+		return nil, err
+	}
+	return &agentv1.SendResponse{}, nil
+}
+
+// Takes a message into the run the gate let the window write
+func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) error {
 	// A run of the command line has no one to repair its settings, so a config.yaml that does not read refuses it rather than run it on
 	// another copy, unless the run leaves the settings files out
 	if launch := request.GetLaunch(); launch != nil && !launch.GetIgnoreUserConfig() && !launch.GetSafeMode() {
 		if err := s.agent.config.In(r.profileName()).Parseable(); err != nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	}
 	// The session that the window leaves for this one ends only when it runs on the same profile. A session on another profile stays open
@@ -261,29 +278,35 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 		left = ""
 	}
 	if err := s.agent.freeze(ctx, request.GetSessionId(), request.GetClientEnv(), request.GetClientHost()); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.agent.launched(ctx, request.GetSessionId(), request.GetLaunch()); err != nil {
-		return nil, err
+		return err
 	}
 	if request.GetYolo() {
 		if _, err := s.agent.approvals.Skip(r.sessionID(), true); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	r.finite.Store(request.GetFinite())
+	// A client an icebath turn started, such as a command of the terminal tool, sends prompts no person typed, which the approvals of its
+	// turn trust less. The mark only takes trust away, so a later message never clears it for a turn of a marked one still queued
+	if request.GetLaunched() {
+		r.launched.Store(true)
+	}
 	if left != "" {
 		if err := s.agent.reset(ctx, left, request.GetSessionId()); err != nil {
-			return nil, err
+			return err
 		}
 	}
+	// Who wrote the message when the client sends it for someone else, such as a relay, cleaned as every author handed over is. Zero for
+	// the person at the window
+	from := request.GetAuthor()
+	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
 	// The images of the message, such as files dropped on the terminal, go with it to the model
-	err = s.agent.wrote(ctx, request.GetSessionId(), writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
-		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown()})
-	if err != nil {
-		return nil, err
-	}
-	return &agentv1.SendResponse{}, nil
+	return s.agent.wrote(ctx, request.GetSessionId(), writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
+		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(),
+		byline: byline{author: author}})
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
@@ -467,4 +490,22 @@ func (s *service) Deny(ctx context.Context, request *agentv1.DenyRequest) (*agen
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	return &agentv1.DenyResponse{Count: int32(count)}, nil
+}
+
+// One model call outside any session's history, such as the commit message of staged changes. The call scopes a session it names itself
+func (s *service) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*agentv1.OneShotResponse, error) {
+	return s.agent.OneShot(ctx, request)
+}
+
+// The session's context window as numbers and as /context writes it
+func (s *service) ContextView(ctx context.Context, request *agentv1.ContextViewRequest) (*agentv1.ContextViewResponse, error) {
+	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	return s.agent.ContextView(ctx, request.GetSessionId(), request.GetAll())
+}
+
+// The git checkouts the session and its subagents worked in
+func (s *service) Worktrees(ctx context.Context, request *agentv1.WorktreesRequest) (*agentv1.WorktreesResponse, error) {
+	return s.agent.Worktrees(ctx, request)
 }

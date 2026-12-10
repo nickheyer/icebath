@@ -31,7 +31,12 @@ func (a *Agent) refer(ctx context.Context, r *run, settings *config.Config, sess
 	if q.text == "" || q.notice || q.hidden || q.compact != nil || r.subagent() != nil {
 		return q.text, nil, nil
 	}
-	added, attached, err := a.attachReferences(ctx, r, settings, session, env, route, cmp.Or(q.display, q.text))
+	written := cmp.Or(q.display, q.text)
+	// What a chat put above its user's words, such as other members' messages or the message answered, is never theirs to attach with @
+	if q.chat {
+		written = q.typed
+	}
+	added, attached, err := a.attachReferences(ctx, r, settings, session, env, route, written)
 	if err != nil || added == "" {
 		return q.text, attached, err
 	}
@@ -78,7 +83,7 @@ func (a *Agent) attachReferences(ctx context.Context, r *run, settings *config.C
 					return n
 				}
 			}
-			return contexts.Tokens(text)
+			return contexts.EstimateText(text)
 		}}
 	expansion := a.references.Expand(ctx, ask, written)
 	attached := make([]*sessionsv1.Attachment, len(expansion.Attached))

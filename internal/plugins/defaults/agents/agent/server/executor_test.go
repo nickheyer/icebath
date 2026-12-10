@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"testing"
 	"time"
@@ -65,6 +66,10 @@ func effectCalls(x *executor, args map[string]map[string]any, names ...string) (
 	var planned []*pending
 	for i, name := range names {
 		call := &sessionsv1.ToolCall{Id: "c" + string(rune('1'+i)), Name: name, Arguments: "{}"}
+		if given, ok := args[call.GetId()]; ok {
+			raw, _ := json.Marshal(given)
+			call.Arguments = string(raw)
+		}
 		calls = append(calls, call)
 		if x != nil {
 			planned = append(planned, &pending{call: call, def: x.tools[name], known: true, args: args[call.GetId()]})
@@ -79,7 +84,7 @@ func effectCalls(x *executor, args map[string]map[string]any, names ...string) (
 func TestResultsSayWhatBecameOfTheirSideEffect(t *testing.T) {
 	t.Run("alone", func(t *testing.T) {
 		calls, _ := effectCalls(nil, nil, slowTool.Name, quickTool.Name, writeTool.Name)
-		x, kept := effects(t, limits{}, calls...)
+		x, kept := effects(t, limits{exactBlock: 1, noProgressBlock: 1}, calls...)
 		_, planned := effectCalls(x, map[string]map[string]any{"c3": {"content": contexts.MarkerPrefix + " 1,234 characters cut"}},
 			slowTool.Name, quickTool.Name, writeTool.Name)
 		if err := x.inTurn(t.Context(), planned, true); err != nil {
@@ -91,7 +96,7 @@ func TestResultsSayWhatBecameOfTheirSideEffect(t *testing.T) {
 	})
 	t.Run("in a batch", func(t *testing.T) {
 		calls, _ := effectCalls(nil, nil, slowTool.Name, quickTool.Name)
-		x, kept := effects(t, limits{}, calls...)
+		x, kept := effects(t, limits{exactBlock: 1, noProgressBlock: 1}, calls...)
 		_, planned := effectCalls(x, nil, slowTool.Name, quickTool.Name)
 		if err := x.together(t.Context(), planned, true); err != nil {
 			t.Fatal(err)

@@ -360,7 +360,8 @@ func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd str
 		}
 		switch message.GetRole() {
 		case sessionsv1.Role_ROLE_USER:
-			if text := message.GetText(); strings.TrimSpace(text) != "" && message.GetDisplay() != hidden {
+			// A message a pre_llm_call hook withheld shows what the user typed
+			if text := a.tools.Show(cfg, message).GetText(); strings.TrimSpace(text) != "" && message.GetDisplay() != hidden {
 				out = append(out, acp.SessionUpdate{UserMessage: chunk(message, text)})
 				// A message whose turn the provider's safety filter refused is followed by the notice of the refusal
 				if notice := strings.TrimSpace(message.GetRefused()); notice != "" {

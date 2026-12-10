@@ -66,8 +66,9 @@ func mending(why string, format *provider.Format) string {
 		"fences, that follows this JSON schema:\n" + string(shape)
 }
 
-// The first whole JSON value of an answer: the answer itself, the body of a code fence, or the value that starts at its first brace or
-// bracket, words after it dropped. false when it holds none
+// The first whole JSON value of an answer: the answer itself, the body of a code fence, or the first value that starts at a brace or a
+// bracket, each tried in order, so a stray brace in the words before the JSON never hides it. Words after the value are dropped. false
+// when it holds none
 func jsonIn(text string) (json.RawMessage, bool) {
 	text = strings.TrimSpace(text)
 	if json.Valid([]byte(text)) {
@@ -78,7 +79,12 @@ func jsonIn(text string) (json.RawMessage, bool) {
 			return json.RawMessage(body), true
 		}
 	}
-	if at := strings.IndexAny(text, "{["); at >= 0 {
+	for at := 0; at < len(text); at++ {
+		next := strings.IndexAny(text[at:], "{[")
+		if next < 0 {
+			break
+		}
+		at += next
 		var raw json.RawMessage
 		if json.NewDecoder(strings.NewReader(text[at:])).Decode(&raw) == nil {
 			return raw, true
@@ -163,10 +169,11 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 	if len(again.Tools) > 0 && !refused && c.refusesTools(out.Route) {
 		return Answer{}, c.toolless(out.Route)
 	}
-	text, err := answer(task, mended)
+	text, err := answer(task, mended, false)
 	if err != nil {
 		return Answer{}, err
 	}
+	out.Reasoning = mended.Message.GetReasoning()
 	// A mended reply with tool calls is a step toward the answer, so it comes back without the schema check
 	if calls := mended.Message.GetToolCalls(); len(calls) > 0 {
 		out.Text, out.Calls, out.Finish, out.Model = text, calls, mended.FinishReason, cmp.Or(mended.Model, out.Model)

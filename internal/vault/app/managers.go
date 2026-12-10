@@ -14,14 +14,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// managerWords returns the password manager state in the shared wording that every page uses, colored by the state: In use, Off or Not
-// installed
+// managerWords returns the password manager state in the shared wording that every page uses, colored by the state: In use, Off,
+// Unavailable for a missing one that says why, or Not installed
 func managerWords(source *vaultv1.Source, t theme.Theme) string {
-	switch source.GetState() {
-	case "on":
+	switch {
+	case source.GetState() == "on":
 		return render.Good("In use", t)
-	case "off":
+	case source.GetState() == "off":
 		return "Off"
+	case source.GetMissing() != "":
+		return render.Warm("Unavailable", t)
 	}
 	return render.Warm("Not installed", t)
 }
@@ -220,6 +222,8 @@ func (p *page) managerState(name string) []string {
 	}
 	t := p.kit.Env.Theme
 	switch {
+	case source.GetState() == "missing" && source.GetMissing() != "":
+		return []string{render.Warm(source.GetMissing(), t)}
 	case source.GetState() == "missing":
 		return []string{render.Warm("Password manager not found. Check your PATH or the program path in the settings below.", t)}
 	case source.GetState() == "off":

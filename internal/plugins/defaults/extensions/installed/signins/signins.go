@@ -475,8 +475,8 @@ func (s *signins) Renew(ctx context.Context, account credentials.Account) (bool,
 		return false, credentials.Failed(account.Spec(), "signin_renew_failed", "The extension "+m.extension.Title()+" could not renew the "+
 			"sign-in: "+strs.Lower(strs.Full(err.Error())), false, err)
 	case granted.GetRefused() != "":
-		return false, credentials.Failed(account.Spec(), "signin_refused", strs.Full(granted.GetRefused())+" Sign in again in /providers.", true,
-			nil)
+		return false, credentials.Failed(account.Spec(), "signin_refused", "The extension "+m.extension.Title()+" refused to renew the sign-in: "+
+			strs.Full(granted.GetRefused())+" Sign in again in /providers.", true, nil)
 	case strings.TrimSpace(granted.GetApiKey()) == "":
 		return false, credentials.Failed(account.Spec(), "signin_renew_empty", "The extension "+m.extension.Title()+" renewed the sign-in "+
 			"with no key. Sign in again in /providers.", true, nil)

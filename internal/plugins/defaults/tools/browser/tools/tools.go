@@ -83,23 +83,25 @@ func (r *registrant) Tools() []tools.Def {
 	attached := func(env *tools.Env) bool { return r.overrideRaw(env.Config) != "" }
 	return []tools.Def{
 		{
-			Name:      Exec,
-			Toolset:   "browser-use",
-			Title:     "Browser",
-			About:     "Open web pages in a browser, click, type and fill in forms",
-			Group:     "Browser",
-			Icon:      tools.IconFetch,
-			Subject:   "code",
-			Shown:     shownExec,
-			Schema:    r.execSchema(nil),
-			Dynamic:   r.execSchema,
-			Handler:   r.execute,
+			Name:    Exec,
+			Toolset: "browser-use",
+			Title:   "Browser",
+			About:   "Open web pages in a browser, click, type and fill in forms",
+			Group:   "Browser",
+			Icon:    tools.IconFetch,
+			Subject: "code",
+			Shown:   shownExec,
+			Schema:  r.execSchema(nil),
+			Dynamic: r.execSchema,
+			Handler: r.execute,
+			// A script that ran changed the page, and a red script or a page that timed out is its ordinary output
 			Effect:    tools.Mutates,
 			Fallible:  true,
 			Untrusted: true,
 			// timeout_s stops it, up to its own limit
 			Timeout: -1,
 			Search:  tools.Listed,
+			Live:    true,
 			// The model's Python on this computer is running commands by another name: a session without the terminal never regains it here
 			Runs: tools.RunsCode,
 			// What a script prints of the pages it drives is long text, so a cut keeps its start
@@ -119,9 +121,9 @@ func (r *registrant) Tools() []tools.Def {
 			Handler:   r.cdp,
 			Check:     attached,
 			Lacks:     unattached,
-			Fallible:  true,
 			Untrusted: true,
 			Search:    tools.Listed,
+			Live:      true,
 		},
 		{
 			Name:      Dialog,
@@ -138,6 +140,7 @@ func (r *registrant) Tools() []tools.Def {
 			Effect:    tools.Mutates,
 			Untrusted: true,
 			Search:    tools.Listed,
+			Live:      true,
 		},
 		{
 			Name:    Vault,
@@ -152,6 +155,7 @@ func (r *registrant) Tools() []tools.Def {
 			Handler: r.vaultTool,
 			Effect:  tools.Mutates,
 			Search:  tools.Rare,
+			Live:    true,
 		},
 	}
 }

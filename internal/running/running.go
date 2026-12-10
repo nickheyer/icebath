@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,6 +63,10 @@ const endedFolder = "ended"
 
 // orphansFile lists the long-lived programs that kept running after the icebath process that started them ended
 const orphansFile = "orphans.json"
+
+// lastFile keeps for each computer the record of the newest server that ended there, however it ended, so a later process knows how the
+// server before it ended
+const lastFile = "last_server.json"
 
 // AsWindow, AsServer and AsCommand say what a process is: a terminal that runs the app, icebath server, or a command that runs once
 const (
@@ -124,6 +129,25 @@ type Process struct {
 	ExitReason string `json:"exit_reason,omitempty"`
 	// Exited is when the process recorded its exit. It is zero while the process runs
 	Exited time.Time `json:"exited,omitzero"`
+	// Pressure is the host memory pressure at the last sample of the process, as monitoring.Pressure names it, empty before its first.
+	// OOMGroup and OOMHost count the processes the kernel had killed for lack of memory at that sample, in the control group Cgroup tells
+	// apart and on the whole computer, -1 where they could not be read (proc.OOMKills, proc.OOMGroup)
+	Pressure string `json:"pressure,omitempty"`
+	OOMGroup int64  `json:"oom_group,omitempty"`
+	OOMHost  int64  `json:"oom_host,omitempty"`
+	Cgroup   uint64 `json:"cgroup,omitempty"`
+	// Sampled is when the process took that sample, which it takes every half minute while it runs: the last time it was known alive
+	Sampled time.Time `json:"sampled,omitzero"`
+}
+
+// SameBoot reports whether the process of the record ran during the current boot of this computer, which the system names
+func (p Process) SameBoot() bool {
+	return p.Boot != "" && p.Boot == bootID()
+}
+
+// Recorded reports whether the process recorded its exit right before it ended itself (Self.Exiting)
+func (p Process) Recorded() bool {
+	return p.ExitReason != "" || !p.Exited.IsZero()
 }
 
 // Profiles lists each profile in use by a window in the process, once
@@ -195,7 +219,7 @@ func place() string {
 
 // local reports whether the place in a key is this computer, in this boot or an earlier boot
 func local(where string) bool {
-	return len(where) == placeLen && where[:placeLen/2] == place()[:placeLen/2]
+	return len(where) == placeLen && computer(where) == computer(place())
 }
 
 // NewKey returns a new key for this process: its pid, the current time in nanoseconds, eight random hex digits, the process start time
@@ -250,6 +274,17 @@ func askPath(dir, key string) string {
 // shaped reports whether the text can be a record key, which must also be a valid file name
 func shaped(key string) bool {
 	return key != "" && !strings.ContainsAny(key, `/\.`) && len(key) <= 64
+}
+
+// listed reports whether a name in the records folder, without its ending, is the key of a record rather than of the orphans list or of
+// the servers that ended
+func listed(key string) bool {
+	return shaped(key) && key != strings.TrimSuffix(orphansFile, ".json") && key != strings.TrimSuffix(lastFile, ".json")
+}
+
+// computer returns the half of the place in a key that identifies the computer
+func computer(where string) string {
+	return where[:placeLen/2]
 }
 
 // bootID returns the current boot id for this computer, or an empty string when the system has no boot id
@@ -575,9 +610,15 @@ func (s *Self) remake(path string) {
 }
 
 // unbury reverses the reap by a process that wrongly found this process ended. It removes this process's record from the ended records
-// and its programs from the orphans list
+// and from the servers that ended, and its programs from the orphans list
 func (s *Self) unbury() {
 	os.Remove(filepath.Join(s.dir, folder, endedFolder, s.process.Key+".json"))
+	if last := filepath.Join(s.dir, folder, lastFile); fsx.Exists(last) {
+		fsx.UpdateJSON(last, 0o644, func(kept *map[string]Process) error {
+			maps.DeleteFunc(*kept, func(_ string, p Process) bool { return p.Key == s.process.Key })
+			return nil
+		})
+	}
 	if mine := s.process.Children; len(mine) > 0 {
 		PruneOrphans(s.dir, func(c Child) bool {
 			return !slices.ContainsFunc(mine, func(m Child) bool { return m.PID == c.PID && m.Start == c.Start })
@@ -585,7 +626,9 @@ func (s *Self) unbury() {
 	}
 }
 
-// Close removes the record, releases its lock and moves the children that still run to the orphans list. A second Close does nothing
+// Close removes the record, releases its lock and moves the children that still run to the orphans list. A record that holds the exit
+// the process recorded moves to the ended records instead, so the next process reports why it ended, and a server's record stays as the
+// newest server that ended (LastServer). A second Close does nothing
 func (s *Self) Close() error {
 	if s == nil {
 		return nil
@@ -598,6 +641,10 @@ func (s *Self) Close() error {
 	s.closed = true
 	s.guard()
 	err := adopt(s.dir, s.process.Children)
+	keepLast(s.dir, s.process)
+	if s.process.Recorded() {
+		err = errors.Join(err, bank(s.dir, s.process))
+	}
 	if removed := os.Remove(recordPath(s.dir, s.process.Key)); removed != nil && !errors.Is(removed, fs.ErrNotExist) {
 		err = errors.Join(err, removed)
 	}
@@ -828,7 +875,7 @@ func List(dir string) []Process {
 	var out []Process
 	for _, entry := range entries {
 		key, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok || entry.IsDir() || key == strings.TrimSuffix(orphansFile, ".json") || !shaped(key) {
+		if !ok || entry.IsDir() || !listed(key) {
 			continue
 		}
 		if !Live(dir, key) {
@@ -858,7 +905,7 @@ func Keys(dir string) []string {
 		if !ok {
 			key, ok = strings.CutSuffix(entry.Name(), ".lock")
 		}
-		if !ok || key == strings.TrimSuffix(orphansFile, ".json") || !shaped(key) || slices.Contains(out, key) {
+		if !ok || !listed(key) || slices.Contains(out, key) {
 			continue
 		}
 		if Live(dir, key) {
@@ -881,15 +928,15 @@ func read(path string) (Process, bool) {
 	return p, true
 }
 
-// reap moves a dead process's record to the ended records and its children to the orphans list, and removes its lock file
+// reap moves a dead process's record to the ended records, and to the servers that ended for a server, and its children to the orphans
+// list, and removes its lock file
 func reap(dir, key string) {
 	path := recordPath(dir, key)
 	p, ok := read(path)
 	if ok {
 		p.Found = time.Now()
-		if data, err := json.MarshalIndent(p, "", "  "); err == nil {
-			fsx.Write(filepath.Join(dir, folder, endedFolder, key+".json"), append(data, '\n'), 0o644)
-		}
+		bank(dir, p)
+		keepLast(dir, p)
 		adopt(dir, p.Children)
 	}
 	os.Remove(path)
@@ -898,7 +945,44 @@ func reap(dir, key string) {
 	os.Remove(askPath(dir, key))
 }
 
-// Ended returns the processes that ended without closing their record. It returns each process to one caller once and then removes it
+// bank writes a record into the ended records, where Ended finds it
+func bank(dir string, p Process) error {
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsx.Write(filepath.Join(dir, folder, endedFolder, p.Key+".json"), append(data, '\n'), 0o644)
+}
+
+// keepLast keeps the record of a server that ended as the newest server that ended on its computer, unless one that started later ended
+// there already
+func keepLast(dir string, p Process) {
+	_, _, where, ok := named(p.Key)
+	if !ok || p.Purpose != AsServer {
+		return
+	}
+	p.Windows, p.Children = nil, nil
+	fsx.UpdateJSON(filepath.Join(dir, folder, lastFile), 0o644, func(kept *map[string]Process) error {
+		if *kept == nil {
+			*kept = map[string]Process{}
+		}
+		if was, has := (*kept)[computer(where)]; !has || !was.Started.After(p.Started) {
+			(*kept)[computer(where)] = p
+		}
+		return nil
+	})
+}
+
+// LastServer returns the record of the newest server on this computer that ended with the settings folder, closed or found ended. Its
+// Found is zero when it closed its record, and it holds the exit it recorded right before it ended itself, if it did
+func LastServer(dir string) (Process, bool) {
+	kept, _ := fsx.ReadJSON[map[string]Process](filepath.Join(dir, folder, lastFile))
+	p, ok := kept[computer(place())]
+	return p, ok && p.Key != ""
+}
+
+// Ended returns the processes that ended without closing their record, and those that recorded their exit before they closed it. It
+// returns each process to one caller once and then removes it
 func Ended(dir string) []Process {
 	ended := filepath.Join(dir, folder, endedFolder)
 	// List moves the records for gone processes here when it finds them

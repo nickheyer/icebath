@@ -151,25 +151,27 @@ func (c *compressor) thinkingOnWire() bool {
 	return c.route.Mode == provider.ModeAnthropicMessages
 }
 
-// Tokens one message costs the tail: its text, a fixed overhead, its tool calls, its pictures and its reasoning when charged, each text
-// counted with the main model's own tokenizer where the session's counter has it
-func (c *compressor) budgetTokens(m *sessionsv1.Message, reasoning bool) int {
+// Tokens one message costs the tail: its text, a fixed overhead, its tool calls, its pictures at the image price and its reasoning when
+// charged, each text counted with the main model's own tokenizer where the session's counter has it
+func (c *compressor) budgetTokens(m *sessionsv1.Message, reasoning bool, image int) int {
 	tokens := c.textTokens(contexts.Text(m)) + 10
 	for _, call := range m.GetToolCalls() {
 		data, _ := json.Marshal(map[string]any{"id": call.GetId(), "type": "function",
 			"function": map[string]any{"name": call.GetName(), "arguments": call.GetArguments()}})
 		tokens += c.textTokens(string(data))
 	}
-	tokens += contexts.ImageTokens * len(m.GetMedia())
+	tokens += max(image, 0) * len(m.GetMedia())
 	if reasoning {
 		tokens += c.textTokens(m.GetReasoning())
 	}
 	return tokens
 }
 
-// The counter of the session the engine is bound to, held apart from the engine's lock so every measure reads it without taking it
+// The counter of the session the engine is bound to and the price of an image its main model's provider taught the session, held apart
+// from the engine's lock so every measure reads them without taking it
 type counterHolder struct {
 	counter contexts.Counter
+	image   *contexts.ImageCost
 }
 
 // What counts tokens for the session's main model, nil before the engine is bound or where nothing counts them
@@ -178,10 +180,21 @@ func (c *compressor) counter() contexts.Counter {
 	return held.counter
 }
 
+// The price of an image the session holds for its main model, nil before the engine is bound
+func (c *compressor) imageCost() *contexts.ImageCost {
+	held, _ := c.counting.Load().(counterHolder)
+	return held.image
+}
+
+// Tokens one image costs the session's main model now: the price its provider's usage taught, else the default
+func (c *compressor) imageTokens() int {
+	return c.imageCost().Tokens()
+}
+
 // Tokens of messages as the provider is sent them, counted with the main model's own tokenizer where the counter has it, otherwise
-// estimated
+// estimated, images priced as the provider's usage taught
 func (c *compressor) messageTokens(messages []*sessionsv1.Message) int {
-	n, _ := contexts.Count(c.counter(), messages)
+	n, _ := contexts.Count(c.counter(), messages, c.imageTokens(), nil)
 	return n
 }
 
@@ -192,11 +205,17 @@ func (c *compressor) textTokens(text string) int {
 			return n
 		}
 	}
-	return contexts.Tokens(text)
+	return contexts.EstimateText(text)
 }
 
-// Price of each message for the tail walk, the reasoning of the newest reply charged, of every reply where it reaches the wire
+// Price of each message for the tail walk, the reasoning of the newest reply charged, of every reply where it reaches the wire, and every
+// picture at the price an image costs as the walk starts
 func (c *compressor) pricer(messages []*sessionsv1.Message) func(int) int {
+	return c.pricerAt(messages, c.imageTokens())
+}
+
+// Price of each message for the tail walk as pricer gives it, each picture at the image price
+func (c *compressor) pricerAt(messages []*sessionsv1.Message, image int) func(int) int {
 	newest := -1
 	for i := len(messages) - 1; i >= 0; i-- {
 		if isAssistant(messages[i]) {
@@ -206,7 +225,7 @@ func (c *compressor) pricer(messages []*sessionsv1.Message) func(int) int {
 	}
 	all := c.thinkingOnWire()
 	return func(i int) int {
-		return c.budgetTokens(messages[i], all || i == newest)
+		return c.budgetTokens(messages[i], all || i == newest, image)
 	}
 }
 
@@ -307,7 +326,7 @@ func (c *compressor) tailCut(messages []*sessionsv1.Message, headEnd, budget int
 	}
 	soft := c.softCeiling(budget)
 	floor := minTail
-	if soft >= minTail*c.budgetTokens(&sessionsv1.Message{}, true) {
+	if soft >= minTail*c.budgetTokens(&sessionsv1.Message{}, true, c.imageTokens()) {
 		floor = 0
 	}
 	price := c.cutPricer(messages, headEnd)
@@ -323,8 +342,8 @@ func (c *compressor) tailCut(messages []*sessionsv1.Message, headEnd, budget int
 	user := lastUser(messages, headEnd)
 	anchored := c.keepUser(messages, cut, headEnd)
 	split := false
-	if allowSplit && anchored < cut && user >= 0 && len(messages[user].GetMedia()) == 0 && c.budgetTokens(messages[user], true) <= soft &&
-		callsBetween(messages, user, cut) {
+	if allowSplit && anchored < cut && user >= 0 && len(messages[user].GetMedia()) == 0 &&
+		c.budgetTokens(messages[user], true, c.imageTokens()) <= soft && callsBetween(messages, user, cut) {
 		if walked, _ := walk(messages, anchored, soft, 0, false, c.pricer(messages)); walked > anchored {
 			split = true
 			log.Debug().Msgf("Active turn exceeds protected-tail soft ceiling; keeping tool-group-aligned mid-turn cut at index %d "+

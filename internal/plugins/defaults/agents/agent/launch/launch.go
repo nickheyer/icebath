@@ -23,6 +23,16 @@ const (
 	Failed  = "✗ "
 )
 
+// Notices the agent's server tells about a message a person sent while a reply ran, which a window reads for its busy tip: the message
+// waits for the reply to end, it stops the reply and goes next, it is read at the reply's next step (the start of that notice, the
+// message follows in quotes), and it corrected the reply
+const (
+	Queued     = "Your message is queued. It is sent when the current reply finishes."
+	Stopping   = "Stopping the current reply. Your message is sent next."
+	Steered    = "The agent reads your message at its next step: "
+	Redirected = "Redirected the reply with your correction."
+)
+
 // What the launch of the app asked of the sessions its windows start or resume: the flags given, by their first spelling. And the sessions
 // the launch sent messages to, which end as their hooks know it once the launch does
 type Asked struct {

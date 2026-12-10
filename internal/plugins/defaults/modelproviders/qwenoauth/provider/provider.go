@@ -4,6 +4,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	qwenoauthconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/qwenoauth/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 type specs struct{}
@@ -31,6 +32,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{qwenoauthconfig.APIKeyEnv},
 		Aliases:            []string{"qwen", "qwen-portal", "qwen-cli"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 		DefaultMaxTokens:   65536,
 		ModelsDevID:        "alibaba",
 		Account: []config.Setting{

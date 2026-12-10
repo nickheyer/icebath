@@ -1,6 +1,7 @@
 package appserver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Oldest release of Codex the runtime takes: the first whose app server carries every request and answer it uses
@@ -22,8 +24,25 @@ var Rejecting = Version{0, 145, 0}
 // Release from which a turn takes any effort its model names, max and ultra among them. Those before take none above xhigh
 var Efforts = Version{0, 138, 0}
 
-// How long `codex --version` is given
-const versionWait = 15 * time.Second
+// How long `codex --version` is given, the bytes of what it prints that are read, and the characters of it a failure quotes
+const (
+	versionWait   = 15 * time.Second
+	versionOutput = 64 << 10
+	versionShown  = 2000
+)
+
+// Output of a program kept up to a limit, the rest read and dropped
+type capped struct {
+	bytes.Buffer
+	limit int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.limit - c.Len(); room > 0 {
+		c.Buffer.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
 
 // Major, minor and patch of a release of Codex
 type Version [3]int
@@ -75,8 +94,11 @@ func Check(ctx context.Context, command string, env map[string]string) (Version,
 	cmd.Env = proc.Environ(env)
 	cmd.WaitDelay = time.Second
 	proc.HideWindow(cmd)
-	out, err := cmd.CombinedOutput()
-	said := strings.TrimSpace(strings.ToValidUTF8(string(out), "�"))
+	// A program that prints without end is read no further than a release line needs
+	out := &capped{limit: versionOutput}
+	cmd.Stdout, cmd.Stderr = out, out
+	err := cmd.Run()
+	said := strs.Fit(strings.TrimSpace(strings.ToValidUTF8(out.String(), "�")), versionShown, " ... [cut]")
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Version{}, fmt.Errorf("%s --version did not answer within %s.", command, versionWait)

@@ -51,5 +51,21 @@ const (
 	OverrideCaching   = "prompt_caching"
 	OverrideAnswer    = "answer_in_reasoning"
 	OverrideDeveloper = "developer_instructions"
-	EveryModel        = "_default"
+	OverrideStopCut   = "reports_cut_as_stop"
+	// The request shape: the output cap's field, the leading system message's role, the prompt cache key, the usage of a stream, and
+	// the request parameters left out
+	OverrideCapField    = "max_tokens_param"
+	OverrideSystemRole  = "system_role"
+	OverrideCacheKey    = "prompt_cache_key"
+	OverrideStreamUsage = "stream_usage"
+	OverrideUnsupported = "unsupported_params"
+	EveryModel          = "_default"
+)
+
+// The values OverrideCapField and OverrideSystemRole take.
+const (
+	CapTokens     = "max_tokens"
+	CapCompletion = "max_completion_tokens"
+	RoleSystem    = "system"
+	RoleDeveloper = "developer"
 )

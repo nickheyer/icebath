@@ -1,11 +1,9 @@
 package transport
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"net/url"
 	"regexp"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
@@ -64,14 +63,14 @@ func cited(s any, citations any) map[string]any {
 	return block
 }
 
-// Tool arguments decoded, an empty object for arguments that aren't JSON
+// Tool arguments decoded with each number as written, an empty object for arguments that aren't JSON
 func arguments(raw any) any {
 	s, ok := raw.(string)
 	if !ok {
 		return raw
 	}
 	var decoded any
-	if json.Unmarshal([]byte(s), &decoded) != nil {
+	if !transport.Exact([]byte(s), &decoded) {
 		return map[string]any{}
 	}
 	return decoded
@@ -430,9 +429,13 @@ func replayOrdered(message map[string]any, ordered []any) []any {
 			continue
 		}
 		if clean["type"] == "tool_use" {
-			if input, ok := inputs[transport.Text(clean["id"])]; ok {
-				clean["input"] = input
+			input, ok := inputs[transport.Text(clean["id"])]
+			if !ok {
+				// A call the turn dropped before it was kept: its block never goes, so the turn's signed thinking stays valid and the input
+				// the provider sent, which was never redacted, stays home
+				continue
 			}
+			clean["input"] = input
 		}
 		out = append(out, clean)
 	}
@@ -650,12 +653,14 @@ func blocksOf(content any) []any {
 	return slices.Clone(list)
 }
 
-// Messages of one role in a row merged into one, the thinking of a merged assistant turn dropped
-func mergeRoles(result []map[string]any) []map[string]any {
+// Messages of one role in a row merged into one, the thinking of a merged assistant turn dropped. Each message left comes with the head of
+// the one that leads it
+func mergeRoles(result []map[string]any, heads []int) ([]map[string]any, []int) {
 	var fixed []map[string]any
-	for _, message := range result {
+	var led []int
+	for i, message := range result {
 		if len(fixed) == 0 || fixed[len(fixed)-1]["role"] != message["role"] {
-			fixed = append(fixed, message)
+			fixed, led = append(fixed, message), append(led, heads[i])
 			continue
 		}
 		last := fixed[len(fixed)-1]
@@ -669,7 +674,7 @@ func mergeRoles(result []map[string]any) []map[string]any {
 		}
 		last["content"] = append(blocksOf(last["content"]), blocksOf(message["content"])...)
 	}
-	return fixed
+	return fixed, led
 }
 
 // Thinking kept as the provider returned it, signed or not. Readable thinking whose signature a dropped block voided kept as text
@@ -680,21 +685,33 @@ func validThinking(content []any, voided bool) []any {
 			out = append(out, b)
 			continue
 		}
-		block := b.(map[string]any)
-		redacted := block["type"] == "redacted_thinking"
-		signed := transport.Text(block["signature"])
-		if redacted {
-			signed = transport.Text(block["data"])
-		}
-		thought := transport.Text(block["thinking"])
-		switch {
-		case !voided && (signed != "" || !redacted && thought != ""):
+		switch keep, demoted := thinkingFate(b.(map[string]any), voided); {
+		case keep:
 			out = append(out, b)
-		case voided && thought != "":
-			out = append(out, textBlock(thought))
+		case demoted != "":
+			out = append(out, textBlock(demoted))
 		}
 	}
 	return out
+}
+
+// What becomes of one thinking block of a turn when the provider takes replayed thinking: kept as the provider returned it, signed or with
+// readable text, or its readable text alone once a dropped block voided the turn's signatures. Neither for a redacted block without its data,
+// nor for a voided block with no readable text
+func thinkingFate(block map[string]any, voided bool) (keep bool, demoted string) {
+	redacted := block["type"] == "redacted_thinking"
+	signed := transport.Text(block["signature"])
+	if redacted {
+		signed = transport.Text(block["data"])
+	}
+	thought := transport.Text(block["thinking"])
+	switch {
+	case !voided && (signed != "" || !redacted && thought != ""):
+		return true, ""
+	case voided:
+		return false, thought
+	}
+	return false, ""
 }
 
 // Thinking blocks replayed as the provider returned them, every turn's, since the turns carry only the blocks this provider gave: signed,
@@ -729,115 +746,29 @@ func manageThinking(result []map[string]any, facts provider.Facts) {
 	}
 }
 
-// Image limits of one request: blocks, blocks when every image is small, bytes, how many carriers are retired at once, how many are
-// always kept, the longest side of a small image, and how much of an image is read for its size
-const (
-	imageLimit      = 20
-	imageHardLimit  = 100
-	imageBudget     = 24_000_000
-	retireBatch     = 8
-	imageFloor      = 3
-	smallImageSide  = 2000
-	sizeProbeLength = 32 * 1024
-)
+// Characters of an image's base64 data decoded to read its size from its header
+const sizeProbe = 32 * 1024
 
-var startOfFrame = []byte{0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
-
-// Width and height a PNG or JPEG header states
-func dimensions(raw []byte) (int, int, bool) {
-	if bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) && len(raw) >= 24 {
-		return int(binary.BigEndian.Uint32(raw[16:20])), int(binary.BigEndian.Uint32(raw[20:24])), true
-	}
-	if !bytes.HasPrefix(raw, []byte{0xff, 0xd8}) || len(raw) <= 4 {
-		return 0, 0, false
-	}
-	for i := 2; i+9 < len(raw); {
-		if raw[i] != 0xFF {
-			i++
-			continue
-		}
-		mark := raw[i+1]
-		i += 2
-		for mark == 0xFF && i < len(raw) {
-			mark = raw[i]
-			i++
-		}
-		if mark == 0xD8 || mark == 0xD9 {
-			continue
-		}
-		if mark == 0xDA || i+2 > len(raw) {
-			break
-		}
-		size := int(binary.BigEndian.Uint16(raw[i : i+2]))
-		if size < 2 || i+size > len(raw) {
-			break
-		}
-		if slices.Contains(startOfFrame, mark) && size >= 7 {
-			return int(binary.BigEndian.Uint16(raw[i+5 : i+7])), int(binary.BigEndian.Uint16(raw[i+3 : i+5])), true
-		}
-		i += size
-	}
-	return 0, 0, false
+// Base64 data of an image block, empty for an image the request names by URL
+func imageData(b any) string {
+	block, _ := b.(map[string]any)
+	source, _ := block["source"].(map[string]any)
+	return transport.Text(source["data"])
 }
 
-// Whether an image's longest side is within the limit of a request with many images, read from its header
+// Whether an image's header, read from the first sizeProbe characters of its base64 (bare or in a data URL), states a size within the
+// limit of a request with many images. The groups decoded before a fault in the base64 are read
 func small(data string) bool {
 	payload := strings.TrimSpace(data)
-	if len(payload) > sizeProbeLength {
-		payload = payload[:sizeProbeLength]
-	}
-	payload = payload[:len(payload)-len(payload)%4]
-	raw, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		raw, _ = base64.RawStdEncoding.DecodeString(strings.TrimRight(payload, "="))
-	}
-	w, h, ok := dimensions(raw)
-	return ok && max(w, h) <= smallImageSide
-}
-
-// Carriers to retire, oldest first, for one request whose newest carriers are those given: the overshoot of the block limit and the byte
-// budget rounded up to whole batches, the floor of newest carriers always kept when the bytes allow
-func retirement(blocks []int, reserved int, sizes []int, reservedBytes, limit int) int {
-	total := len(blocks)
-	keptBlocks, keptBytes := make([]int, total+1), make([]int, total+1)
-	for i := range total {
-		keptBlocks[i+1] = keptBlocks[i] + blocks[i]
-		keptBytes[i+1] = keptBytes[i] + sizes[i]
-	}
-	bytesFit := func(n int) bool { return reservedBytes+keptBytes[n] <= imageBudget }
-	fits := func(n int) bool { return reserved+keptBlocks[n] <= limit && bytesFit(n) }
-	if fits(total) {
-		return 0
-	}
-	floor := min(imageFloor, total)
-	if !fits(0) && bytesFit(floor) {
-		window := floor
-		for k := floor; k <= total; k++ {
-			if bytesFit(k) {
-				window = k
-			}
+	if rest, ok := strings.CutPrefix(payload, "data:"); ok {
+		header, encoded, found := strings.Cut(rest, ",")
+		if !found || !strings.Contains(strings.ToLower(header), ";base64") {
+			return false
 		}
-		quantum := max(min(retireBatch, window-floor+1), 1)
-		excess := total - floor
-		return excess - excess%quantum
+		payload = strings.TrimSpace(encoded)
 	}
-	window := 0
-	if fits(0) {
-		for k := 0; k <= total; k++ {
-			if fits(k) {
-				window = k
-			}
-		}
-	}
-	quantum := max(min(retireBatch, window-floor), 1)
-	retire := 0
-	for retire < total {
-		retire = min(retire+quantum, total)
-		if fits(total - retire) {
-			break
-		}
-	}
-	return retire
+	raw, _ := base64.StdEncoding.DecodeString(payload[:min(len(payload), sizeProbe)])
+	return contexts.SmallImage(raw)
 }
 
 // Replaces the screenshots of the oldest tool results with a note once the request would carry more images, or more image bytes, than the
@@ -852,8 +783,7 @@ func evictScreenshots(result []map[string]any) {
 		content, _ := message["content"].([]any)
 		for _, b := range content {
 			if kind(b) == "image" {
-				source, _ := b.(map[string]any)["source"].(map[string]any)
-				reserved = append(reserved, transport.Text(source["data"]))
+				reserved = append(reserved, imageData(b))
 			}
 		}
 	}
@@ -869,36 +799,29 @@ func evictScreenshots(result []map[string]any) {
 			c := carrier{block: block}
 			for _, b := range inner {
 				if kind(b) == "image" {
-					source, _ := b.(map[string]any)["source"].(map[string]any)
-					c.data = append(c.data, transport.Text(source["data"]))
+					c.data = append(c.data, imageData(b))
 				}
 			}
 			carriers = append(carriers, c)
 		}
 	}
-	every := slices.Clone(reserved)
-	for _, c := range carriers {
-		every = append(every, c.data...)
+	if len(carriers) == 0 {
+		return
 	}
-	limit := imageLimit
-	if !slices.ContainsFunc(every, func(d string) bool { return !small(d) }) {
-		limit = imageHardLimit
-	}
+	allSmall := !slices.ContainsFunc(reserved, func(d string) bool { return !small(d) })
 	blocks, sizes := make([]int, len(carriers)), make([]int, len(carriers))
 	for i, c := range carriers {
 		blocks[i] = len(c.data)
 		for _, d := range c.data {
 			sizes[i] += len(d)
+			allSmall = allSmall && small(d)
 		}
 	}
 	reservedBytes := 0
 	for _, d := range reserved {
 		reservedBytes += len(d)
 	}
-	retire := 0
-	for m := 1; m <= len(carriers); m++ {
-		retire = max(retire, retirement(blocks[len(carriers)-m:], len(reserved), sizes[len(carriers)-m:], reservedBytes, limit))
-	}
+	retire := contexts.RetireCount(blocks, len(reserved), sizes, reservedBytes, allSmall)
 	for _, c := range carriers[len(carriers)-retire:] {
 		inner, _ := c.block["content"].([]any)
 		replaced := make([]any, 0, len(inner))
@@ -913,11 +836,11 @@ func evictScreenshots(result []map[string]any) {
 	}
 }
 
-// Blank text blocks dropped, their marker moved to the last block left, the placeholder in place of a list left empty
-func fillBlank(blocks []any, placeholder string) []any {
+// Blank text blocks dropped, their marker moved to the last block left, the stand-in text in place of a list left empty
+func fillBlank(blocks []any, standIn string) []any {
 	kept, relocated := dropBlank(blocks)
 	if len(kept) == 0 {
-		kept = []any{textBlock(placeholder)}
+		kept = []any{textBlock(standIn)}
 	}
 	markLast(kept, relocated)
 	return kept
@@ -930,11 +853,11 @@ func scrubBlank(result []map[string]any) {
 		if !ok || len(content) == 0 {
 			continue
 		}
-		placeholder := "(empty message)"
+		standIn := "(empty message)"
 		if message["role"] == "assistant" {
-			placeholder = emptyText
+			standIn = emptyText
 		}
-		fixed := fillBlank(content, placeholder)
+		fixed := fillBlank(content, standIn)
 		message["content"] = fixed
 		for _, b := range fixed {
 			block, ok := b.(map[string]any)
@@ -977,27 +900,43 @@ func convertSystem(content any) any {
 
 // OpenAI shaped messages as the system field and the messages of a request to the endpoint
 func convert(messages []map[string]any, facts provider.Facts) (any, []map[string]any) {
-	var system any
-	var result []map[string]any
-	for _, m := range messages {
-		switch transport.Text(m["role"]) {
-		case "system":
-			system = convertSystem(m["content"])
-		case "assistant":
-			result = append(result, convertAssistant(m))
-		case "tool":
-			result = appendResult(result, m)
-		default:
-			result = append(result, convertUser(m["content"]))
-		}
-	}
-	dropOrphans(result)
-	result = mergeRoles(result)
-	if len(result) > 0 && result[0]["role"] != "user" {
-		result = append([]map[string]any{{"role": "user", "content": []any{textBlock(emptyText)}}}, result...)
-	}
+	system, result, _ := shaped(messages, nil)
 	manageThinking(result, facts)
 	evictScreenshots(result)
 	scrubBlank(result)
 	return system, result
+}
+
+// The system field and the messages of a request to the endpoint before their thinking is managed: tool uses and tool results without
+// their pair taken out, messages of one role in a row merged, a user message first. Each message comes with its head: the entry of rows for
+// the message that leads it, -1 for a message the wire adds or a tool result
+func shaped(messages []map[string]any, rows []int) (any, []map[string]any, []int) {
+	var system any
+	var result []map[string]any
+	var heads []int
+	for i, m := range messages {
+		head := -1
+		if i < len(rows) {
+			head = rows[i]
+		}
+		switch transport.Text(m["role"]) {
+		case "system":
+			system = convertSystem(m["content"])
+		case "assistant":
+			result, heads = append(result, convertAssistant(m)), append(heads, head)
+		case "tool":
+			if result = appendResult(result, m); len(result) > len(heads) {
+				heads = append(heads, -1)
+			}
+		default:
+			result, heads = append(result, convertUser(m["content"])), append(heads, -1)
+		}
+	}
+	dropOrphans(result)
+	result, heads = mergeRoles(result, heads)
+	if len(result) > 0 && result[0]["role"] != "user" {
+		result = append([]map[string]any{{"role": "user", "content": []any{textBlock(emptyText)}}}, result...)
+		heads = append([]int{-1}, heads...)
+	}
+	return system, result, heads
 }

@@ -9,8 +9,8 @@ import (
 const blanked = "icebath.agent.empty"
 
 // What became of such a reply
-var blanks = []string{server.BlankPromoted, server.BlankStreamed, server.BlankEarlier, server.BlankNudged, server.BlankPrefilled,
-	server.BlankRetried, server.BlankRepeated, server.BlankFallback, server.BlankExhausted}
+var blanks = []string{server.BlankPromoted, server.BlankStreamed, server.BlankSilent, server.BlankEarlier, server.BlankNudged,
+	server.BlankPrefilled, server.BlankRetried, server.BlankRepeated, server.BlankFallback, server.BlankExhausted}
 
 // What the replies of the model with nothing in them measure: what became of each, told as an event as it happens
 type blankReplies struct{}

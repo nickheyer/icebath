@@ -16,6 +16,7 @@ import (
 // every session of its subagent conversations by id, a subagent's continuation among them. A session the store does not have lists
 // nothing (upstream get_session_delete_targets; test_sessions_contract.py delete cascades the delegate chain)
 func TestTargetsListWhatDeleteRemoves(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	walkSession(t, st, "root", "", "", sessions.EndCompression)
@@ -43,6 +44,7 @@ func TestTargetsListWhatDeleteRemoves(t *testing.T) {
 // Descendants walks continuations only, never a branch or a subagent, and gives each session with its parent and its trusted start, the
 // session first; a session the store does not have gives nothing (upstream descendants, _DESCENDANTS_SQL)
 func TestDescendantsFollowContinuationsOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	walkSession(t, st, "root", "", "", sessions.EndCompression)
@@ -73,6 +75,7 @@ func TestDescendantsFollowContinuationsOnly(t *testing.T) {
 // after 80 characters, and the freshest worker session whoever runs it; the operator sees every owner's sessions (upstream
 // _read_bot_sessions; test_sessions_contract.py roster)
 func TestRosterReadsTheBotTheLastSessionAndTheWorker(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	owned := func(id, source, title, user string) string {
@@ -127,6 +130,7 @@ func TestRosterReadsTheBotTheLastSessionAndTheWorker(t *testing.T) {
 // receipt names ended, and its queued, started and unknown inputs in the order they were admitted, in one read (upstream
 // live_listing_facts)
 func TestLiveFactsReadRowsEndsAndPendingInputs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	held := storedSession(t, st, nil)
@@ -180,6 +184,7 @@ func TestLiveFactsReadRowsEndsAndPendingInputs(t *testing.T) {
 // fails with a *RecentTimeout that callers may try again (upstream list_recent_sessions_bounded, RecentBrowseTimeout; test_sessions.py
 // recent browse projection and bound normalization)
 func TestRecentListsConversationsAtTheirTips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	walkSession(t, st, "root", "", "", sessions.EndCompression)
@@ -233,6 +238,7 @@ func TestRecentListsConversationsAtTheirTips(t *testing.T) {
 // Routed lists the sessions that started last on each chat key of the profile, most recently active first, keeps only the sessions whose
 // surface is the platform without regard to ASCII case, and with active only the ones that did not end (upstream list_gateway_sessions)
 func TestRoutedListsTheNewestSessionOfEachKey(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	keyed := func(id, source, key string, started, active float64) {
@@ -277,6 +283,7 @@ func TestRoutedListsTheNewestSessionOfEachKey(t *testing.T) {
 // message is older than its start (upstream test_gateway_listing_keeps_started_at_ties and
 // test_gateway_listing_last_active_is_newest_transcript_row_of_any_visibility)
 func TestRoutedKeepsTiesAndShowsTheirRecency(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, id := range []string{"tie-a", "tie-b", "tie-older", "quiet", "older-talk"} {
@@ -310,6 +317,7 @@ func TestRoutedKeepsTiesAndShowsTheirRecency(t *testing.T) {
 // holds for a session without a title, messages or children only (upstream last_active, first_session_started_at, longest_session_id,
 // is_empty_candidate; test_recency_precision.py)
 func TestRecencyExtremesAndEmptyCandidates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	talked := storedSession(t, st, nil)

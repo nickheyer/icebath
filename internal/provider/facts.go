@@ -77,6 +77,8 @@ type Facts struct {
 	Window    int `json:"window,omitempty"`
 	MaxInput  int `json:"max_input,omitempty"`
 	MaxOutput int `json:"max_output,omitempty"`
+	// MinOutput is the least output cap in tokens that the provider takes for the model.
+	MinOutput int `json:"min_output,omitempty"`
 	// Largest is the window that the provider accepts on request when it is above Window.
 	Largest int `json:"largest,omitempty"`
 	// Usable is the window share that the provider lets a request fill.
@@ -91,9 +93,17 @@ type Facts struct {
 	Temperature Tri `json:"temperature,omitempty"`
 	Structured  Tri `json:"structured,omitempty"`
 	Caching     Tri `json:"caching,omitempty"`
-	// DeveloperInstructions reports whether the model takes its instructions as a developer message at the start of a Responses request's
-	// input instead of in the instructions field.
+	// DeveloperInstructions reports whether the model takes its instructions as a developer message: at the start of a Responses request's
+	// input instead of in the instructions field, and as the role of a chat request's leading system message.
 	DeveloperInstructions Tri `json:"developer_instructions,omitempty"`
+	// StopCut reports whether the provider ends a reply cut at its output limit with the finish reason stop.
+	StopCut Tri `json:"stop_cut,omitempty"`
+	// CacheKey reports whether the model takes a prompt cache key.
+	CacheKey Tri `json:"cache_key,omitempty"`
+	// Compacts reports whether the provider compacts a conversation itself.
+	Compacts Tri `json:"compacts,omitempty"`
+	// Markers reports whether the model takes cache markers.
+	Markers Tri `json:"markers,omitempty"`
 
 	Reasoning Reasoning `json:"reasoning,omitzero"`
 	// APIs lists the APIs the provider serves the model over, as its listing names them, the one it prefers first.
@@ -146,6 +156,7 @@ func (f *Facts) Fill(other Facts) {
 	size(&f.Window, other.Window)
 	size(&f.MaxInput, other.MaxInput)
 	size(&f.MaxOutput, other.MaxOutput)
+	size(&f.MinOutput, other.MinOutput)
 	size(&f.Largest, other.Largest)
 	size(&f.CompactAt, other.CompactAt)
 	size(&f.Rank, other.Rank)
@@ -169,6 +180,10 @@ func (f *Facts) Fill(other Facts) {
 	tri(&f.Structured, other.Structured)
 	tri(&f.Caching, other.Caching)
 	tri(&f.DeveloperInstructions, other.DeveloperInstructions)
+	tri(&f.StopCut, other.StopCut)
+	tri(&f.CacheKey, other.CacheKey)
+	tri(&f.Compacts, other.Compacts)
+	tri(&f.Markers, other.Markers)
 	f.Reasoning.fill(other.Reasoning)
 	for name, mode := range other.Modes {
 		if _, stated := f.Modes[name]; !stated {

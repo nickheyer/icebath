@@ -81,7 +81,7 @@ func attempt(a runner.Attempt) *runnerv1.Attempt {
 	return &runnerv1.Attempt{Id: a.ID, Kind: a.Kind, Run: a.Run, Source: a.Source, Origin: a.Origin, Title: a.Title,
 		Number: int32(a.Number), Pid: int32(a.PID), Status: a.Status, Scheduled: stamped(a.Scheduled), Claimed: stamped(a.Claimed),
 		Started: stamped(a.Started), Finished: stamped(a.Finished), Progress: stamped(a.Progress), Error: a.Error, Halt: a.Halt,
-		Cause: a.Cause, Exited: a.Exited, Exit: int32(a.Exit), InputTokens: a.Input, OutputTokens: a.Output, Cost: a.Cost,
+		Cause: a.Cause, Reason: a.Reason, Exited: a.Exited, Exit: int32(a.Exit), InputTokens: a.Input, OutputTokens: a.Output, Cost: a.Cost,
 		Session: a.Session, Address: a.Address, Delivery: a.Delivery, Outcome: a.Outcome}
 }
 

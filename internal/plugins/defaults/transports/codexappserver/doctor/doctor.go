@@ -188,18 +188,11 @@ func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		case !account.Signed:
 			return []doctor.Finding{{Status: doctor.Fail, Text: "Codex is not signed in", Key: "signedout",
 				Fix: "Type /codex signin, or set Sign-in in Codex app settings in /providers to the provider's account."}}, nil
+		case account.Kind == "":
+			return []doctor.Finding{{Status: doctor.Good, Text: "Codex needs no sign-in of its own",
+				Detail: "the model provider its own settings name takes no OpenAI sign-in"}}, nil
 		}
-		var detail []string
-		switch {
-		case account.Kind == appserver.AccountAPIKey:
-			detail = append(detail, "with an API key")
-		case account.Email != "":
-			detail = append(detail, account.Email)
-		}
-		if account.Plan != "" {
-			detail = append(detail, "ChatGPT "+account.Plan)
-		}
-		return []doctor.Finding{{Status: doctor.Good, Text: "Codex is signed in", Detail: strings.Join(detail, ", ")}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Codex is signed in", Detail: "with " + account.Said()}}, nil
 	}
 	var findings []doctor.Finding
 	for _, name := range names {
@@ -230,6 +223,10 @@ func (c checks) folder(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	folder := c.codex.Folder(cfg)
 	info, err := os.Stat(folder)
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && strings.TrimSpace(cfg.GetString(codexappconfig.Folder)) == "" &&
+		strings.TrimSpace(cfg.Getenv("CODEX_HOME")) != "":
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder CODEX_HOME names is not there", Key: "missing", Detail: folder,
+			Fix: "Make " + folder + ", or name another as Folder in Codex app settings in /providers, as Codex does not start without it."}}, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return []doctor.Finding{{Status: doctor.Good, Text: "Codex makes its folder when it first runs", Detail: folder}}, nil
 	case err != nil:

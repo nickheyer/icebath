@@ -11,6 +11,7 @@ import (
 // A reaction on a message that carries media and no text is told with an empty text, the text of the row alone and never its media
 // (upstream test_take_unseen_reactions_text_is_the_plain_string_content_only)
 func TestUnseenReactionsTellTheTextAlone(t *testing.T) {
+	t.Parallel()
 	picture := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Media: []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1}}}}
 	st, id := pruneOwned(t, picture)
 	if _, ok, err := st.React(t.Context(), id, picture.GetId(), "👍", "user"); err != nil || !ok {
@@ -26,6 +27,7 @@ func TestUnseenReactionsTellTheTextAlone(t *testing.T) {
 // reaction tell nothing, and the same emoji set again after it was told takes the reaction back instead of telling it again (upstream
 // test_take_unseen_reactions_surfaces_each_reaction_exactly_once)
 func TestUnseenReactionsLeaveTheReplayAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	for _, r := range []struct {

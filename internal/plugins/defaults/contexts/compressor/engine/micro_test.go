@@ -1,12 +1,20 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -174,5 +182,268 @@ func TestSpliceMergesTheMessagesASupersededMarkerLeftSideBySide(t *testing.T) {
 	}
 	if out[2] != given[4] {
 		t.Errorf("the message after the exchange is %v", out[2])
+	}
+}
+
+// heldWire is a helper model wire whose every call tells entered it started, while entered has room, and answers text once the wire is
+// freed, the end of the call's context when that comes first
+type heldWire struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+	text    string
+}
+
+func newHeldWire(text string) *heldWire {
+	return &heldWire{entered: make(chan struct{}, 8), release: make(chan struct{}), text: text}
+}
+
+// free lets every call answer, once
+func (w *heldWire) free() {
+	w.once.Do(func() { close(w.release) })
+}
+
+// asked waits until the wire is called, failing the test when it is not
+func (w *heldWire) asked(t *testing.T) {
+	t.Helper()
+	select {
+	case <-w.entered:
+	case <-time.After(lockWait):
+		t.Fatal("the summarising model was never asked")
+	}
+}
+
+func (w *heldWire) Factories() map[provider.APIMode]provider.Factory {
+	return map[provider.APIMode]provider.Factory{provider.ModeAnthropicMessages: func(route provider.Route) (provider.Client, error) {
+		return heldCall{wire: w, route: route}, nil
+	}}
+}
+
+// heldCall is one client the held wire makes for a route
+type heldCall struct {
+	wire  *heldWire
+	route provider.Route
+}
+
+func (c heldCall) Route() provider.Route { return c.route }
+
+func (c heldCall) Stream(ctx context.Context, _ *provider.Request, _ provider.StreamFunc) (*provider.Response, error) {
+	select {
+	case c.wire.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-c.wire.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &provider.Response{FinishReason: "stop", Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: c.wire.text}}, nil
+}
+
+// microRig returns the built-in compressor as its kind makes it, with the running summary on and run every that many replies, bound to the
+// session s1 of a store of the test's own on acme/big-1 with a 200,000-token window. The summarising model acme/fast-1 answers on the wire,
+// which is freed as the test ends at the latest, and a nil wire leaves the engine with no helper model
+func microRig(t *testing.T, every int, wire *heldWire) (contexts.Engine, *contexts.Env) {
+	t.Helper()
+	settings := compressorSettings(t, map[string]any{contextsconfig.MicroCompact: true, contextsconfig.MicroEveryNTurns: every})
+	engine := newCompressor()
+	env := &contexts.Env{Config: settings, Session: "s1", Store: newGuardStore(), Route: provider.Route{Provider: "acme", Model: "big-1"},
+		Window: 200_000}
+	if wire != nil {
+		t.Cleanup(wire.free)
+		env.Aux = auxOn(settings, wire)
+	}
+	engine.Bind(env)
+	return engine, env
+}
+
+// microTranscript returns twelve exchanges of a user's question and a long reply, so the oldest ones lie outside the tail the running
+// summary leaves alone
+func microTranscript() []*sessionsv1.Message {
+	var messages []*sessionsv1.Message
+	for i := range 12 {
+		messages = append(messages, userMessage(int64(2*i+1), fmt.Sprintf("u%d", i), strings.Repeat(fmt.Sprintf("question %d ", i), 1500)),
+			&sessionsv1.Message{Id: int64(2*i + 2), Uid: fmt.Sprintf("a%d", i), Role: sessionsv1.Role_ROLE_ASSISTANT,
+				Text: strings.Repeat(fmt.Sprintf("answer %d ", i), 1500)})
+	}
+	return messages
+}
+
+// A merge of the running summary that a stop of the turn cut short counts no turn of the cadence: with a pass every second reply, the reply
+// after the stopped one runs the pass rather than waiting a whole cadence again, and the count goes on from that pass (owner's item 6;
+// upstream _micro_compact_turns_since_pass, agent/micro_compaction.py:257-262, counted only by a pass that runs)
+func TestAStoppedRunningSummaryCountsNoTurnOfItsCadence(t *testing.T) {
+	t.Parallel()
+	engine, env := microRig(t, 2, nil)
+	messages := microTranscript()
+	if result, err := engine.Finished(t.Context(), env, messages); result != nil || err != nil {
+		t.Fatalf("the first reply of a cadence of two ran the pass: %v (%v)", result, err)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if result, err := engine.Finished(stopped, env, messages); !errors.Is(err, context.Canceled) || result != nil {
+		t.Fatalf("the pass the turn's stop cut short returned %v (%v), not the stop", result, err)
+	}
+	result, err := engine.Finished(t.Context(), env, messages)
+	if err != nil || result == nil || result.Record.Method != "micro_absorbed" {
+		t.Fatalf("the reply after the stopped pass came to %v (%v), not the pass", result, err)
+	}
+	if result, err := engine.Finished(t.Context(), env, messages); result != nil || err != nil {
+		t.Errorf("the reply right after a pass ran another: %v (%v)", result, err)
+	}
+}
+
+// A stop of the turn that lands after the merge answered keeps the pass's rewrite from its store, and that pass counts no turn of the
+// cadence either: the reply after the stopped one runs the pass. A rewrite whose store failed while the turn went on was a pass that ran, so
+// the next reply waits out the cadence (owner's item 6 to its end; RV4 fault 13: microPass keeps since and stopped, and microSettled puts the
+// count back when the turn's context ended; upstream _micro_compact_turns_since_pass, agent/micro_compaction.py:257-262, counted only by a
+// pass that runs)
+func TestAStopAfterTheMergeAnsweredCountsNoTurnOfTheCadence(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		// The turn the pass ran in was stopped before its rewrite was stored
+		stopped bool
+		failure string
+		// The reply after runs the pass
+		runs bool
+	}{
+		{name: "the turn was stopped", stopped: true, failure: context.Canceled.Error(), runs: true},
+		{name: "the store failed while the turn went on", failure: "the session database failed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			wire := newHeldWire("The user asked twelve questions about the build and each was answered.")
+			wire.free()
+			engine, env := microRig(t, 2, wire)
+			messages := microTranscript()
+			if result, err := engine.Finished(t.Context(), env, messages); result != nil || err != nil {
+				t.Fatalf("the first reply of a cadence of two ran the pass: %v (%v)", result, err)
+			}
+			turn, stop := context.WithCancel(t.Context())
+			defer stop()
+			result, err := engine.Finished(turn, env, messages)
+			if err != nil || result == nil || len(result.Messages) == 0 {
+				t.Fatalf("the pass whose merge answered came to %v (%v), not a rewrite to store", result, err)
+			}
+			if c.stopped {
+				stop()
+			}
+			engine.Settled(contexts.Outcome{Finished: true, Failure: c.failure})
+			result, err = engine.Finished(t.Context(), env, messages)
+			if err != nil {
+				t.Fatalf("the reply after the pass that was not stored failed: %v", err)
+			}
+			if ran := result != nil && result.Record.Method == "micro_absorbed"; ran != c.runs {
+				t.Errorf("the reply after the pass that was not stored came to %v; it runs the pass: %v", result, c.runs)
+			}
+		})
+	}
+}
+
+// A pass whose rewrite was not stored puts back where the folding stood before it: the cursor, the rolling summary, the failures in a row
+// and the summary alone the rolling summary was read back from, so a batch summary is never taken as held by a rolling summary that rolled
+// back to nothing. A store the session moved on from starts the folding over, and a stored pass keeps what it moved to (owner's item 6:
+// microPass saves recovered and the rollback restores it; upstream restores _pre_cursor and _pre_summary together,
+// agent/micro_compaction.py:289-338)
+func TestARunningSummaryRollbackPutsBackTheSummaryItWasReadFrom(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		outcome contexts.Outcome
+		want    microState
+	}{
+		{name: "the store failed", outcome: contexts.Outcome{Finished: true, Failure: "the session database failed"},
+			want: microState{cursor: 2, rolling: "", recovered: "", failures: 1, failedAt: 5}},
+		{name: "the session moved on", outcome: contexts.Outcome{Finished: true, Failure: "the session changed", Stale: true},
+			want: microState{cursor: 0, rolling: "", recovered: "", failures: 0, failedAt: -1}},
+		{name: "stored", outcome: contexts.Outcome{Finished: true, Stored: true, Size: contexts.Sized{Tokens: 40_000}},
+			want: microState{cursor: 9, rolling: "the merged summary", recovered: "uid-batch", failures: 0, failedAt: -1}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			engine, _ := microRig(t, 1, nil)
+			held := engine.(*compressor)
+			held.mu.Lock()
+			held.micro.cursor, held.micro.rolling, held.micro.recovered, held.micro.failures, held.micro.failedAt = 9, "the merged summary",
+				"uid-batch", 0, -1
+			held.micro.pending = &microPass{cursor: 2, rolling: "", recovered: "", failures: 1, failedAt: 5, undo: true, outcome: "absorbed",
+				began: time.Now()}
+			epoch := held.micro.epoch
+			held.mu.Unlock()
+			engine.Settled(c.outcome)
+			held.mu.Lock()
+			got := held.micro
+			held.mu.Unlock()
+			if got.cursor != c.want.cursor || got.rolling != c.want.rolling || got.recovered != c.want.recovered ||
+				got.failures != c.want.failures || got.failedAt != c.want.failedAt {
+				t.Errorf("the folding stands at cursor %d, rolling %q read from %q, %d failures at %d; want cursor %d, rolling %q read from %q, "+
+					"%d failures at %d", got.cursor, got.rolling, got.recovered, got.failures, got.failedAt, c.want.cursor, c.want.rolling,
+					c.want.recovered, c.want.failures, c.want.failedAt)
+			}
+			if got.pending != nil {
+				t.Error("the pass is still waiting on its store once it was settled")
+			}
+			if moved := got.epoch != epoch; moved != c.outcome.Stale {
+				t.Errorf("the folding started over: %v, for a store the session moved on from: %v", moved, c.outcome.Stale)
+			}
+		})
+	}
+}
+
+// A pass a compaction overtook while its merge ran ends as a stale generation that rewrites no stored message; with nothing meanwhile the
+// same pass hands its rewrite to the agent to store (owner's item 6; upstream _sync_micro_compact_to_db refusing a stale generation,
+// agent/micro_compaction.py:328-338, "A true no-op")
+func TestAPassACompactionOvertookWritesNothing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		// meanwhile runs while the merge waits on the summarising model
+		meanwhile func(engine contexts.Engine)
+		stale     bool
+	}{
+		{name: "a compaction stored elsewhere", meanwhile: func(engine contexts.Engine) {
+			engine.Settled(contexts.Outcome{Stored: true, Elsewhere: true, Size: contexts.Sized{Tokens: 30_000}})
+		}, stale: true},
+		{name: "nothing", meanwhile: func(contexts.Engine) {}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			wire := newHeldWire("The user asked twelve questions about the build and each was answered.")
+			engine, env := microRig(t, 1, wire)
+			messages := microTranscript()
+			type finished struct {
+				result *contexts.Result
+				err    error
+			}
+			done := make(chan finished, 1)
+			go func() {
+				result, err := engine.Finished(t.Context(), env, messages)
+				done <- finished{result, err}
+			}()
+			wire.asked(t)
+			returnsAtOnce(t, "What happened while the merge ran", func() { c.meanwhile(engine) })
+			wire.free()
+			var got finished
+			select {
+			case got = <-done:
+			case <-time.After(lockWait):
+				t.Fatal("the pass never returned")
+			}
+			if got.err != nil || got.result == nil {
+				t.Fatalf("the pass returned %v (%v)", got.result, got.err)
+			}
+			if c.stale {
+				if got.result.Messages != nil || got.result.Record.Failure != "stale_generation" {
+					t.Errorf("the pass a compaction overtook rewrote %d messages and failed %q, not a stale generation that writes nothing",
+						len(got.result.Messages), got.result.Record.Failure)
+				}
+				return
+			}
+			if len(got.result.Messages) == 0 || got.result.Record.Method != "micro_absorbed" || got.result.Record.Failure != "" {
+				t.Errorf("the pass nothing overtook came to %d messages, %q, failed %q", len(got.result.Messages), got.result.Record.Method,
+					got.result.Record.Failure)
+			}
+		})
 	}
 }

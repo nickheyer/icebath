@@ -133,6 +133,7 @@ func (g *admGuard) Hold(context.Context, string) (func(), error) {
 
 // The store declares the Admissions capability, because the ledger facet keeps every admission
 func TestLedgerDeclaresAdmissions(t *testing.T) {
+	t.Parallel()
 	st, _, _, _ := admOpen(t)
 	if !st.Capabilities().Admissions {
 		t.Fatal("the store does not declare the Admissions capability")
@@ -143,6 +144,7 @@ func TestLedgerDeclaresAdmissions(t *testing.T) {
 // same sender, session and request id is refused; every row takes the next sequence number; and the checks before the store refuse
 // without a write
 func TestLedgerReplaysAnExactRetry(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	in := admInput(epoch, session, "req-1", "hello")
@@ -196,6 +198,7 @@ func TestLedgerReplaysAnExactRetry(t *testing.T) {
 // A session holds at most authority.QueueMax queued inputs, also while its queue waits behind an unknown turn. An exact replay passes the
 // cap and the gate, and a gate refusal writes nothing
 func TestLedgerCapsTheQueue(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	var ids []string
@@ -233,6 +236,7 @@ func TestLedgerCapsTheQueue(t *testing.T) {
 // A claim starts the oldest queued input under the next generation and the epoch of the caller, only while no turn of the session or of
 // its conversation runs, and starts nothing when the front of the queue moved away from the head the caller saw
 func TestLedgerClaimsTheQueueInOrder(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "first"), true)
@@ -297,6 +301,7 @@ func TestLedgerClaimsTheQueueInOrder(t *testing.T) {
 // An unknown turn holds the queue of its session, refuses its cancel and stops a rehome of the queue, until ResolveUnknown at its exact
 // generation ends it with a boundary on the open transcript. An unknown execution of the conversation holds the queue on its own
 func TestLedgerHoldsTheQueueBehindAnUnknownTurn(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "do the thing"})
@@ -350,6 +355,7 @@ func TestLedgerHoldsTheQueueBehindAnUnknownTurn(t *testing.T) {
 // of the earlier attempts and reserves the execution of the new one. It refuses while other work of the conversation is unknown or runs,
 // and leaves the turn of a live process to that process
 func TestLedgerReclaimsACutOffTurn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	gone, goneSelf := openTestStore(t, dir)
@@ -431,6 +437,7 @@ func TestLedgerReclaimsACutOffTurn(t *testing.T) {
 
 // ReturnClaim puts a claim whose turn never started back as it was, and refuses once an execution is bound to the turn
 func TestLedgerReturnsAClaim(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "hello"), true)
@@ -460,6 +467,7 @@ func TestLedgerReturnsAClaim(t *testing.T) {
 // completed, interrupted when it reached one that did not, and queued again at its place when it never reached the agent. The settlement
 // stores the result cut to the turn with the reply once, and SettledResult reads it back whole
 func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "hi"), true)
@@ -560,6 +568,7 @@ func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 // replaces the text of a boundary this turn wrote above its transcript mark, and leaves the boundary of an earlier turn alone. A
 // resolution without a notice writes the hedged boundary only on an open tail, and a captured result commits without the notice
 func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	child := authoritySession(t, st)
@@ -650,6 +659,7 @@ func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 // settle interrupted, their child executions end and their other live executions become unknown. The work of the caller stays, and a
 // second call finds nothing
 func TestLedgerRecoverTakesOverEndedEpochsOnly(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	fencedExec(t, st, `INSERT INTO runtime_epochs (holder, instance, began_at, retired_at) VALUES ('gone-process', 'old', 1, 2)`)
@@ -685,6 +695,7 @@ func TestLedgerRecoverTakesOverEndedEpochsOnly(t *testing.T) {
 // RehomeQueued moves the queued inputs of a sender to the new session and RetargetAutomation points queued automation at the new
 // transcript, each keeping the id, the place in the queue and the exact retry of every input it moved
 func TestLedgerRehomesAndRetargetsQueuedInputs(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
@@ -756,6 +767,7 @@ func TestLedgerRehomesAndRetargetsQueuedInputs(t *testing.T) {
 
 // The reads answer from the live rows and, where the contract says so, from the retired copies
 func TestLedgerReadsTheLedger(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	marked := func(request string, n int) authority.Input {
@@ -886,6 +898,7 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 // cancelled, an API request id names one session, a completion is folded in only while it is the last input queued, and the member check
 // of a hosted room holds until the write ended. Each refusal admits nothing
 func TestLedgerRunsTheExtrasOfAnInput(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	tick := admAdmit(t, l, admInput(epoch, session, "tick", "tick"), true)
@@ -980,6 +993,7 @@ func TestLedgerRunsTheExtrasOfAnInput(t *testing.T) {
 // or a rewind to a message that carries a summary handoff, which keeps the handoff as a hidden row. A transcript that moved, a target
 // that changed and a live turn lease refuse the input with a RetryRewriteRefused and admit nothing
 func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first"},
@@ -1042,6 +1056,7 @@ func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
 // A settled API input keeps a reference to each inline image it committed in place of its bytes and drops the client history, outside
 // the Responses API, in one write that keeps its digest; an input that is no longer a candidate is left alone
 func TestLedgerCompactsSettledAPIPayloads(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	image := []byte("image bytes")
@@ -1090,6 +1105,7 @@ func TestLedgerCompactsSettledAPIPayloads(t *testing.T) {
 // documents it names under the media root, and a message mentions a file by the tail of its path in either form. The retirement
 // candidates keep the first record of each path until the collector drops them
 func TestLedgerKeepsMediaHeldByInputsAndHistory(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -1170,6 +1186,7 @@ func TestLedgerKeepsMediaHeldByInputsAndHistory(t *testing.T) {
 // A stored result keeps the messages of a turn a summary rebuilt whole, cuts at the turn index the result names, keeps the user row the
 // model saw, escapes a _stored value of its own, and reads back the way it was given. A result that is not a JSON object is refused
 func TestLedgerResultKeepsOneTurnAndOneReply(t *testing.T) {
+	t.Parallel()
 	read := func(result any, payload string) *jsonx.Object {
 		t.Helper()
 		stored, err := ledgerResult(result, payload)
@@ -1257,6 +1274,7 @@ func admIDs(rows []authority.Admission, err error) string {
 // A refused claim writes nothing. A head names the input the caller saw at the front, or none, and the claim carries the highest
 // message id and the epoch the row held while queued
 func TestLedgerClaimAnswersItsGateRightAfterTheEpoch(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	draining := func(err error, what string) {
@@ -1327,6 +1345,7 @@ func TestLedgerClaimAnswersItsGateRightAfterTheEpoch(t *testing.T) {
 // a returned or never claimed row unchanged. A claim token the store moved past is stale_generation: another generation, a passed input
 // bound to the claim, a session at another generation, a settled turn and an unknown turn, and none of them writes
 func TestLedgerReturnClaimRefusesEveryStaleToken(t *testing.T) {
+	t.Parallel()
 	st, l, first, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(first, session, "a", "a"), true)
@@ -1395,6 +1414,7 @@ func TestLedgerReturnClaimRefusesEveryStaleToken(t *testing.T) {
 // MarkUnknown refuses another generation, a queued input and a missing one, marks the started turn unknown with its passed inputs
 // settled and the revision moved forward once, and answers an unknown or terminal row with its status without a write
 func TestLedgerMarkUnknownMovesTheRevisionOnce(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "a"), true)
@@ -1447,6 +1467,7 @@ func TestLedgerMarkUnknownMovesTheRevisionOnce(t *testing.T) {
 // result keeps the turn's work from before a steer, and the next claim takes the next generation. Cancel answers a settled input
 // unchanged and refuses a running one
 func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
@@ -1548,6 +1569,7 @@ func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
 // transcript then gets the hedged boundary on an open tail in place of the notice. A capture from another epoch is left out: the turn
 // settles interrupted with no result, and the notice is written. A resolved turn replays
 func TestLedgerResolveUnknownCommitsOnlyItsOwnCapture(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "a"), true)
@@ -1607,6 +1629,7 @@ func TestLedgerResolveUnknownCommitsOnlyItsOwnCapture(t *testing.T) {
 // The walk along the line of summaries refuses a session the store does not have, a line that leads back into itself and a line of more
 // steps than ledgerChainCap, and follows a line of exactly the cap's sessions to its end
 func TestLedgerChainRefusesALoopAndAnOverlongLine(t *testing.T) {
+	t.Parallel()
 	st, _, _, _ := admOpen(t)
 	ctx := t.Context()
 	continued := func(parent, child string) {
@@ -1639,6 +1662,7 @@ func TestLedgerChainRefusesALoopAndAnOverlongLine(t *testing.T) {
 // Recover counts only the inputs it marks: an ended epoch that left only a running execution is taken over with a count of zero, and the
 // execution it marked unknown still holds the queue of its session
 func TestLedgerRecoverCountsOnlyInputs(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	fencedExec(t, st, `INSERT INTO runtime_epochs (holder, instance, began_at, retired_at) VALUES ('gone-process', 'old', 1, 2)`)
@@ -1660,6 +1684,7 @@ func TestLedgerRecoverCountsOnlyInputs(t *testing.T) {
 // result to its owner and nil to any other reader, a settled result reads back detached, a cancelled input answers nil, a retired copy
 // keeps its result for either reader, and a turn of an earlier epoch of the process is another owner's
 func TestLedgerSettledResultFencesTheEpochThenTheRowThenTheOwner(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "a"), true)
@@ -1722,6 +1747,7 @@ func TestLedgerSettledResultFencesTheEpochThenTheRowThenTheOwner(t *testing.T) {
 // Every check of an input runs before the store is read, so an invalid input is invalid_params also under a stale epoch and writes
 // nothing, and the stored intent is the one given
 func TestLedgerAdmitChecksItsInputBeforeTheStore(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	for what, change := range map[string]func(in *authority.Input){
@@ -1756,6 +1782,7 @@ func TestLedgerAdmitChecksItsInputBeforeTheStore(t *testing.T) {
 // tombstones and retired its session, an exact retry answers the tombstone without a write, another payload conflicts, another request
 // id is not_found, the live reads no longer see the input while Get still does, and a later input takes a higher sequence number
 func TestLedgerAnswersARetiredSessionFromItsTombstones(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	in := admInput(epoch, session, "r1", "r1")
@@ -1823,6 +1850,7 @@ func TestLedgerAnswersARetiredSessionFromItsTombstones(t *testing.T) {
 // The gate comes before every extra of an input: a gated input is refused with the gate's reason where its extra would refuse with its
 // own, and neither refusal writes
 func TestLedgerGateComesBeforeEveryExtra(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
@@ -1867,6 +1895,7 @@ func TestLedgerGateComesBeforeEveryExtra(t *testing.T) {
 // A rehome onto the session the inputs are already on moves each of the two sessions forward, as upstream does, and keeps the exact
 // retries. A nil list of statuses matches any status and an empty one matches none
 func TestLedgerRehomesOntoItsOwnSessionAndReadsEmptyStatuses(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "a"), true)
@@ -1903,6 +1932,7 @@ func TestLedgerRehomesOntoItsOwnSessionAndReadsEmptyStatuses(t *testing.T) {
 // has; List of a session with no rows is empty; Latest takes the newest row by sequence number of any status whose payload has the marker
 // at its top level, and ignores another session's rows
 func TestLedgerMatchesAndFindsTheNewestMarkedInput(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
@@ -1979,6 +2009,7 @@ func TestLedgerMatchesAndFindsTheNewestMarkedInput(t *testing.T) {
 // Each store file keeps its own ledger: an epoch of one store is stale in another that began none, and the same identity admits apart
 // in each, where a claim in one leaves the other's input queued
 func TestLedgerKeepsEachStoreApart(t *testing.T) {
+	t.Parallel()
 	here, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	there, _ := openTestStore(t, t.TempDir())
@@ -2002,6 +2033,7 @@ func TestLedgerKeepsEachStoreApart(t *testing.T) {
 // were, an exact retry answers it, another payload conflicts, the queue holds the input that waited, and the next claim takes the next
 // generation
 func TestLedgerKeepsItsLifecycleForTheNextProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	gone, goneSelf := openTestStore(t, dir)
@@ -2044,6 +2076,7 @@ func TestLedgerKeepsItsLifecycleForTheNextProcess(t *testing.T) {
 // A result list is read the way Python's dict() reads it: pairs given as lists, texts of two characters or objects of two keys, a later
 // equal key replacing the value, keys that are not texts written as JSON writes them. Anything else is refused as invalid_params
 func TestLedgerResultReadsAListTheWayDictDoes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		result any
 		want   string
@@ -2073,6 +2106,7 @@ func TestLedgerResultReadsAListTheWayDictDoes(t *testing.T) {
 // bits a last group leaves over read whatever they are. A compacted payload always has the text key, null when the input had none, and a
 // Responses input keeps its history
 func TestLedgerReadsInlineImagesTheWayUpstreamDoes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		url  string
 		want string
@@ -2118,6 +2152,7 @@ func TestLedgerReadsInlineImagesTheWayUpstreamDoes(t *testing.T) {
 // another sender still cancels, and the pending list holds only the unknown turn (upstream test_runtime_admission.py
 // test_admission_retry_claim_and_restart_are_fenced, the restart half; the takeover marks the turn when the epoch begins, design 1.5)
 func TestLedgerFencesTheTurnOfAnEndedProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	gone, goneSelf := openTestStore(t, dir)
@@ -2166,6 +2201,7 @@ func TestLedgerFencesTheTurnOfAnEndedProcess(t *testing.T) {
 // test_runtime_admission.py test_sqlite_failure_never_acknowledges_or_partially_claims; the wait out of another process's lock is the
 // write ladder's, which write_test.go pins)
 func TestLedgerSQLiteFailureLeavesNothingAcknowledged(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	in := admInput(epoch, session, "one", "hello")
@@ -2199,6 +2235,7 @@ func TestLedgerSQLiteFailureLeavesNothingAcknowledged(t *testing.T) {
 // input. The compaction of a settled API input rewrites such a payload and keeps the surrogate (upstream test_runtime_admission.py
 // test_a_lone_surrogate_in_an_admission_payload_survives_rehome_and_compaction)
 func TestLedgerKeepsALoneSurrogateThroughRehomeAndCompaction(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
@@ -2243,6 +2280,7 @@ func TestLedgerKeepsALoneSurrogateThroughRehomeAndCompaction(t *testing.T) {
 // surrogate pair joins into its character and only a lone surrogate becomes the replacement character (upstream test_runtime_admission.py
 // test_settlement_and_captured_recovery_sanitize_only_unpaired_surrogates)
 func TestLedgerStoresResultsWithOnlyLoneSurrogatesReplaced(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	note := "truncated byte \xed\xb3\x83; explicit pair \xed\xa0\xbc\xed\xbe\xae"

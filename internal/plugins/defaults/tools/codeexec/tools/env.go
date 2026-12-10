@@ -25,7 +25,7 @@ var (
 	safePrefixes = []string{"PATH", "HOME", "USER", "LANG", "LC_", "TERM", "TMPDIR", "TMP", "TEMP", "SHELL", "LOGNAME", "XDG_", "PYTHONPATH",
 		"VIRTUAL_ENV", "CONDA"}
 	// icebathKept lists the icebath variables that a script keeps by exact name
-	icebathKept = []string{"ICEBATH_HOME", "ICEBATH_PROFILE", "ICEBATH_CONFIG", "ICEBATH_ENV", "ICEBATH_DELEGATED_CHILD_CONTEXT"}
+	icebathKept = []string{"ICEBATH_HOME", "ICEBATH_PROFILE", "ICEBATH_CONFIG", "ICEBATH_ENV", "ICEBATH_DELEGATED_CHILD_CONTEXT", terminal.LineageEnv}
 	// windowsEssential lists the variables that every Windows program needs to start
 	windowsEssential = []string{"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 		"PUBLIC", "ALLUSERSPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "APPDATA", "LOCALAPPDATA", "USERPROFILE",

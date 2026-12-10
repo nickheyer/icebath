@@ -131,6 +131,7 @@ func near(a, b float64) bool {
 
 // QueueUsage refuses an empty id and a delta Validate refuses with invalid_params, and queues neither
 func TestQueueUsageRefusesBeforeQueueing(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	nan := math.NaN()
@@ -162,6 +163,7 @@ func TestQueueUsageRefusesBeforeQueueing(t *testing.T) {
 
 // One delta lands every counter and cost on the session row and its attribution row, and three identical deltas triple them
 func TestOneDeltaLandsEveryField(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	actual := 0.4
@@ -189,6 +191,7 @@ func TestOneDeltaLandsEveryField(t *testing.T) {
 
 // A delta with only a billed cost adds the cost to the session and no counter, and with no usage it makes no attribution row
 func TestCostOnlyDeltaLandsOnTheSession(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	billed := 0.9
@@ -205,6 +208,7 @@ func TestCostOnlyDeltaLandsOnTheSession(t *testing.T) {
 // Deltas queued and drained once leave the session exactly as the same deltas each drained on its own: the route switches, the cost
 // statuses and a run of deltas without a billed cost come out the same, so a merge of adjacent deltas can't be told apart
 func TestDeltasDrainedOnceEqualTheSameDrainedOneByOne(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	batched, sequential := usageSession(t, st, ""), usageSession(t, st, "")
 	with := func(d sessions.UsageDelta, status, source, pricing string, billed *float64) sessions.UsageDelta {
@@ -243,6 +247,7 @@ func TestDeltasDrainedOnceEqualTheSameDrainedOneByOne(t *testing.T) {
 // usage, such as a billed cost alone, and where their estimates cancel out: an attribution row counts only a delta with usage, so such
 // deltas never merge
 func TestMergedDeltasKeepTheAttributionOfEachDelta(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	billed := 0.9
 	rows := func(id string) string {
@@ -280,6 +285,7 @@ func TestMergedDeltasKeepTheAttributionOfEachDelta(t *testing.T) {
 // The writer applies deltas in queue order, so the route queued last is the recent route, and one queue carries the deltas of several
 // sessions, each session seeing its own in order
 func TestQueueOrderDecidesTheRecentRoute(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	ab, ba := usageSession(t, st, ""), usageSession(t, st, "")
 	queue(t, st, ab, usageCall(routeA, 1000, 5, 1, 0), usageCall(routeB, 1, 5, 1, 0))
@@ -309,6 +315,7 @@ func TestQueueOrderDecidesTheRecentRoute(t *testing.T) {
 
 // A drain with nothing queued reports true at once, also with no time to wait, and writes nothing
 func TestEmptyDrainReportsTrue(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	if !st.FlushUsage(t.Context(), sessions.UsageFlushWait) || !st.FlushUsage(t.Context(), 0) {
@@ -325,6 +332,7 @@ func TestEmptyDrainReportsTrue(t *testing.T) {
 // Callers queueing into one session at once lose nothing: two callers on routes that alternate so nothing merges, and a storm of eight
 // callers on one route, each sum exactly, and every attribution row holds exactly its calls
 func TestConcurrentCallersSumExactly(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	two := usageSession(t, st, "")
 	const rounds = 25
@@ -385,6 +393,7 @@ func TestConcurrentCallersSumExactly(t *testing.T) {
 // The recent route is the route used last, not the busiest one, a different base URL keeps a row of its own, and of two rows used at the
 // same moment the one made later wins
 func TestRecentRouteIsTheLastUsedRoute(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	a := sessions.BillingRoute{Model: "model-a", HasModel: true, Provider: "prov-a"}
@@ -426,7 +435,8 @@ func TestRecentRouteIsTheLastUsedRoute(t *testing.T) {
 // A delta whose write fails is logged and dropped and never reaches the caller, the session a delete retired is not made again, and the
 // deltas after it still land. Once the store's close stopped the writer, a delta applies at once and the same failure comes back
 func TestFailedDeltaIsLoggedAndDropped(t *testing.T) {
-	lines := logLines(t)
+	t.Parallel()
+	lines := logLines(t, "gone-session")
 	st := usageStore(t)
 	alive := usageSession(t, st, "")
 	fencedExec(t, st, `INSERT INTO retired_sessions (session_id, retired_at) VALUES ('gone-session', 1)`)
@@ -453,7 +463,8 @@ func TestFailedDeltaIsLoggedAndDropped(t *testing.T) {
 // no counter of it lands, while the model the guard filled from its route stays. Once the accounting can land again, the next delta adds
 // to the counters as before
 func TestAccountingFailureKeepsTheGuardRow(t *testing.T) {
-	lines := logLines(t)
+	t.Parallel()
+	lines := logLines(t, "s-guarded")
 	st := usageStore(t)
 	queue(t, st, "s-guarded", sessions.UsageDelta{Tokens: sessions.TokenCounts{Input: 1}, Calls: 1})
 	flushed(t, st)
@@ -487,6 +498,7 @@ func TestAccountingFailureKeepsTheGuardRow(t *testing.T) {
 // source replaces with the surface. A row with a source of its own keeps it, merged deltas keep their source, and an unset model takes
 // the model a route names even from a delta that accounts nothing
 func TestDeltaMakesAMissingRowWithItsSource(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	read := func(id string) string {
 		return fencedText(t, st, `SELECT source || '|' || surface || '|' || profile || '|' || created_by || '|' || conversation_id || '|' ||
@@ -542,6 +554,7 @@ func TestDeltaMakesAMissingRowWithItsSource(t *testing.T) {
 // model, a set route stays, and a delta that accounts nothing fills nothing. An empty model fills an unset model with empty text and
 // takes the session's model for its row
 func TestRouteWithoutAModel(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	providerOnly := sessions.BillingRoute{Provider: "prov", BaseURL: "https://api.example.test", Mode: "chat"}
 	emptyModel := providerOnly
@@ -591,6 +604,7 @@ func TestRouteWithoutAModel(t *testing.T) {
 // a route fills an unset model even from a delta that accounts nothing, the first accounted delta replaces any model, and a delta without
 // a route leaves the model as it is. An estimate of zero is the empty estimate, so it accounts nothing
 func TestUsageProjectsTheRouteOntoTheSession(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	route := sessions.BillingRoute{Model: "m", HasModel: true, Provider: "p", BaseURL: "url", Mode: "api"}
 	half := 0.5
@@ -636,6 +650,7 @@ func TestUsageProjectsTheRouteOntoTheSession(t *testing.T) {
 // Deltas that count no call keep replacing the session's model and provider while the session has counted none, and once a call is
 // counted the model and provider stay, whatever model the session started with
 func TestZeroCallDeltasReplaceTheModelUntilTheFirstCall(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	for _, initial := range []string{"null", "empty", "initial"} {
 		id := usageSession(t, st, "initial")
@@ -663,6 +678,7 @@ func TestZeroCallDeltasReplaceTheModelUntilTheFirstCall(t *testing.T) {
 // A first accounted delta whose model and provider match the session's replaces nothing, so a route set before keeps its base URL and
 // mode, which the delta only fills while unset
 func TestFirstAccountedDeltaOnTheSessionRouteKeepsItsColumns(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "m")
 	keep := "keep"
@@ -680,6 +696,7 @@ func TestFirstAccountedDeltaOnTheSessionRouteKeepsItsColumns(t *testing.T) {
 // The first accounted delta on another model replaces the session's whole route, the base URL and the mode with the delta's, an empty
 // one storing none, also when its provider and base URL are the ones the session stored
 func TestFirstAccountedRouteReplacesEveryRouteField(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	apiKey := "api_key"
 	for _, c := range []struct {
@@ -708,6 +725,7 @@ func TestFirstAccountedRouteReplacesEveryRouteField(t *testing.T) {
 // counts no call. A billed cost alone lands on the session and is no usage. An empty delta starts the estimate at zero and leaves the
 // billed cost unset, which only a billed figure sets
 func TestCostOnlyDeltas(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	route := sessions.BillingRoute{Model: "m", HasModel: true, Provider: "p", BaseURL: "url", Mode: "api"}
 	half, zero := 0.5, 0.0
@@ -760,6 +778,7 @@ func TestCostOnlyDeltas(t *testing.T) {
 // A delta with a task, such as the voice mode model's, counts in the session counters and fills the unset route, lands in its own
 // attribution row that UsageByTask sums, and never becomes the recent route
 func TestTaskDeltaCountsButNeverBecomesTheRecentRoute(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	voice := usageCall(routeB, 7, 0, 2, 0)
@@ -785,6 +804,7 @@ func TestTaskDeltaCountsButNeverBecomesTheRecentRoute(t *testing.T) {
 // given. The model, the settings, the stored prompt, the counters and the attribution stay. Later deltas never take a set route back, a
 // route set before any accounted usage yields to the first delta that accounts usage and to no other, and an unknown session stays unknown
 func TestSetBillingRoute(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	created, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "cli", Model: "model-a",
@@ -929,6 +949,7 @@ func started(t *testing.T, st *store, parent, relation string) string {
 // and a subagent own their spend, so the walk stops at them and their own rows still sum into their continuations. An unknown and an
 // empty id read as an empty map
 func TestUsageByTaskSumsTheLineage(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	root := usageSession(t, st, "")
 	child := continued(t, st, root)
@@ -970,6 +991,7 @@ func TestUsageByTaskSumsTheLineage(t *testing.T) {
 // a missing session row with the source unknown and no model. An empty id or task writes nothing, a retired session is refused, and a
 // call Validate refuses is invalid_params
 func TestAuxiliaryUsageKeepsOffTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
@@ -1038,6 +1060,7 @@ func TestAuxiliaryUsageKeepsOffTheSession(t *testing.T) {
 // UsageTotals sums the input and output tokens and, per session, the billed cost before the estimate, over the root sessions with
 // enough messages, archived ones only when asked and one profile only when named. Child sessions never count
 func TestUsageTotals(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	made := func(profile string, messages int) string {
@@ -1100,6 +1123,7 @@ func TestUsageTotals(t *testing.T) {
 // assistant message stands in for a clock only once the session read or wrote the cache, and the generation counts the rows a compaction
 // folded away, never a rewound row. An unknown session has no clock and generation 0
 func TestCacheClock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	clock := func(id string) *sessions.CacheClock {
@@ -1175,6 +1199,7 @@ func TestCacheClock(t *testing.T) {
 // Adjacent deltas of one session merge where their route, cost fields, source, task and clock agree, in queue order, each merge taking
 // the number of its last delta. Deltas of other sessions, and a delta with another route or clock, stand between them unmerged
 func TestAdjacentDeltasOfOneSessionMerge(t *testing.T) {
+	t.Parallel()
 	delta := func(id string, input int64, model, clock string, seq uint64) queuedUsage {
 		route := sessions.BillingRoute{Model: model, HasModel: true, Provider: "prov", BaseURL: "https://api.example.test"}
 		return queuedUsage{id: id, seq: seq, delta: sessions.UsageDelta{Tokens: sessions.TokenCounts{Input: input, Output: 1}, Calls: 1,
@@ -1219,6 +1244,7 @@ func TestAdjacentDeltasOfOneSessionMerge(t *testing.T) {
 // call count or a cost, which the merge adds, and stay apart for every other field, each field of the route among them. A field added to
 // the delta or to its route without a rule fails here
 func TestEveryDeltaFieldHasAMergeRule(t *testing.T) {
+	t.Parallel()
 	route := sessions.BillingRoute{Model: "m", HasModel: true, Provider: "p", BaseURL: "u", Mode: "plan"}
 	base := sessions.UsageDelta{Calls: 1, Route: &route}
 	vary := func(value reflect.Value, name string) {
@@ -1284,6 +1310,7 @@ func TestEveryDeltaFieldHasAMergeRule(t *testing.T) {
 // The deltas the writer gives back go to the front of the queue in their order, ahead of those queued since, and free the queue. That
 // happens on the error a write returns when another write of this process held the writer connection its whole patience
 func TestGivenBackDeltasGoFirst(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	q := &st.usage
 	q.mu.Lock()
@@ -1314,6 +1341,7 @@ func TestGivenBackDeltasGoFirst(t *testing.T) {
 // While the writer waits for a write lock another connection holds, a drain gives up when its time passes and never fails, and once the
 // lock goes the delta lands once
 func TestDrainGivesUpWhileTheWriterWaits(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	id := usageSession(t, st, "model-a")
@@ -1346,6 +1374,7 @@ func TestDrainGivesUpWhileTheWriterWaits(t *testing.T) {
 // The store's close drains the queue before it closes, and after it a delta applies at once. LetGo drains the queue too, and the next
 // delta starts a new writer
 func TestStopsDrainTheQueue(t *testing.T) {
+	t.Parallel()
 	st := usageStore(t)
 	id := usageSession(t, st, "")
 	parkUsage(t, st)
@@ -1382,6 +1411,7 @@ func TestStopsDrainTheQueue(t *testing.T) {
 // the settings, the billing route, the recent route and the cache clock. A lock without a model, the totals, the helper sums and the cache
 // generation leave the queue as it is
 func TestExactReadersDrainTheQueue(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	id := usageSession(t, st, "model-a")

@@ -38,6 +38,7 @@ func contractRevision(t *testing.T, st *store, session string) int64 {
 // A gate refusal comes back with its reason, field and detail and writes nothing: no row, none of the extras after it, so the queued input
 // it was to replace stays queued, and no move of the session revision (upstream test_a_gate_refusal_raises_and_writes_nothing)
 func TestAdmissionContractGateRefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	first := admAdmit(t, l, admInput(epoch, session, "r0", "r0"), true)
@@ -67,6 +68,7 @@ func TestAdmissionContractGateRefusalWritesNothing(t *testing.T) {
 // The queue cap comes before the gate: a gated input to a full queue is queue_full, while an exact replay passes both (upstream
 // test_gate_runs_after_the_replay_and_the_queue_cap)
 func TestAdmissionContractQueueCapComesBeforeTheGate(t *testing.T) {
+	t.Parallel()
 	_, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	gate := authority.GateRefusal{Reason: "runtime_draining", Field: "owner", Detail: "drain started"}.Gate()
@@ -99,6 +101,7 @@ func TestAdmissionContractQueueCapComesBeforeTheGate(t *testing.T) {
 // A replacement cancels the queued input and binds itself to it: its exact replay answers only while it names that input, and a
 // replacement of the running input is admission_started (upstream test_replaces_cancels_the_queued_row_and_binds_the_replay)
 func TestAdmissionContractReplacementOfTheRunningInputIsRefused(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	old := admAdmit(t, l, admInput(epoch, session, "tick-1", "tick-1"), true)
@@ -131,6 +134,7 @@ func TestAdmissionContractReplacementOfTheRunningInputIsRefused(t *testing.T) {
 // A supersede takes the queued input of its own session only: one queued on another session is stale_generation and stays queued
 // (upstream test_supersedes_requires_the_queued_row_on_this_target)
 func TestAdmissionContractSupersedeTakesItsOwnSessionOnly(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
@@ -159,6 +163,7 @@ func TestAdmissionContractSupersedeTakesItsOwnSessionOnly(t *testing.T) {
 // it as stale_generation and writes nothing, the folded completion keeps only its own identity, an exact replay runs no fold, and a fold
 // of a completion that left the queue is stale_generation (upstream test_a_fold_absorbs_the_queued_tail_completion_and_keeps_only_its_identity)
 func TestAdmissionContractFoldKeepsOnlyTheFoldedIdentity(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	completion := func(request string, fold *authority.QueuedFold) authority.Input {
@@ -201,6 +206,7 @@ func TestAdmissionContractFoldKeepsOnlyTheFoldedIdentity(t *testing.T) {
 // the gate refuses before the rewrite runs (upstream test_active_replace_rewrites_the_transcript_inside_the_admission and
 // test_carrier_rewind_on_a_moved_transcript_is_refused)
 func TestAdmissionContractRefusedRetryLeavesTheTranscript(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first"},
@@ -243,6 +249,7 @@ func TestAdmissionContractRefusedRetryLeavesTheTranscript(t *testing.T) {
 // The gate refuses a hosted input before the member check holds the room, and an exact replay passes the member check (upstream
 // test_hosted_admission_runs_the_member_check)
 func TestAdmissionContractGateComesBeforeTheMemberCheck(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	guard := &admGuard{}

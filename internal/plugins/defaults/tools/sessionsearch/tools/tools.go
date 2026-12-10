@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -154,6 +155,8 @@ type search struct {
 	profile string
 	current string
 	zone    *time.Location
+	// Data use limits of the stored rows the answer shows
+	used map[string]bool
 }
 
 func (r registrant) handle(ctx context.Context, call *tools.Call) string {
@@ -162,14 +165,23 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 		return failure("The session history can't be opened right now.", "Sessions will not be saved until this is fixed. The user can check "+
 			"it with Check in /storage.")
 	}
-	args := call.Args
 	// Only the sessions of the profile of the session the call runs in are searched and read, so no profile learns what another's hold
 	cfg := call.Env.Config
 	zone, err := cfg.Zone()
 	if err != nil || zone == nil {
 		zone = time.Local
 	}
-	s := search{store: store, profile: cfg.Profile(), current: call.SessionID, zone: zone}
+	s := search{store: store, profile: cfg.Profile(), current: call.SessionID, zone: zone, used: map[string]bool{}}
+	answer := s.answer(ctx, call.Args)
+	// Rows recalled from a past session bind the request that reads them as they bound the one that first brought their data in
+	if len(s.used) > 0 {
+		call.DataUse = slices.Sorted(maps.Keys(s.used))
+	}
+	return answer
+}
+
+// Answer of the shape the arguments pick
+func (s search) answer(ctx context.Context, args map[string]any) string {
 	id, foreign := s.bare(transport.Text(args["session_id"]))
 	if foreign {
 		return failure("That session belongs to another profile.", fmt.Sprintf("%s belongs to another profile, and a session can only read "+
@@ -439,6 +451,8 @@ type shaped struct {
 	Anchor     bool    `json:"anchor,omitempty"`
 	Truncated  bool    `json:"content_truncated,omitempty"`
 	Original   int     `json:"original_content_chars,omitempty"`
+	// Data use limits the stored row carries, which the answer's call carries and the model never reads
+	use []string
 }
 
 // Message as a result shows it, the anchor marked and its text cut to the limit, none when zero
@@ -448,7 +462,7 @@ func shape(m *sessionsv1.Message, anchor int64, limit int) shaped {
 		content = term.StripANSI(content)
 	}
 	out := shaped{ID: m.GetId(), Role: export.Role(m), Content: content, ToolName: m.GetToolName(), ToolCallID: m.GetToolCallId(),
-		Anchor: anchor != 0 && m.GetId() == anchor}
+		Anchor: anchor != 0 && m.GetId() == anchor, use: m.GetDataUse()}
 	if t := m.GetTime(); t != nil {
 		out.Timestamp = float64(t.AsTime().UnixNano()) / 1e9
 	}
@@ -471,6 +485,24 @@ func shapeAll(messages []*sessionsv1.Message, anchor int64, limit int) []shaped 
 		out = append(out, shape(m, anchor, limit))
 	}
 	return out
+}
+
+// Notes the data use limits of the rows the answer shows
+func (s search) record(rows ...[]shaped) {
+	for _, list := range rows {
+		for _, row := range list {
+			s.mark(row.use)
+		}
+	}
+}
+
+// Notes the data use limits
+func (s search) mark(uses []string) {
+	for _, use := range uses {
+		if use != "" {
+			s.used[use] = true
+		}
+	}
 }
 
 // Session reference the agent writes, which the app shows as a titled link
@@ -498,6 +530,8 @@ type found struct {
 	Link           string   `json:"link"`
 	// Lineage the session belongs to, which no other result repeats
 	root string
+	// Data use limits of the matched row when its words show only in the snippet
+	use []string
 }
 
 type rebuild struct {
@@ -539,6 +573,10 @@ func (s search) discovered(ctx context.Context, d discovery) string {
 	d.Success, d.Mode, d.Count = true, "discover", len(d.Results)
 	if d.Results == nil {
 		d.Results = []*found{}
+	}
+	for _, result := range d.Results {
+		s.record(result.BookendStart, result.Messages, result.BookendEnd)
+		s.mark(result.use)
 	}
 	// The share done alone, as the counts of messages are of every profile's
 	if indexing, err := s.store.Indexing(ctx); err == nil && indexing != nil {
@@ -751,6 +789,10 @@ func (s search) hydrate(ctx context.Context, root string, hit *sessionsv1.Hit, d
 		Messages: messages, BookendEnd: end, MessagesBefore: window.Before, MessagesAfter: window.After, Detail: detail, root: root}
 	if root != "" && root != id {
 		result.Parent = root
+	}
+	if !slices.ContainsFunc(messages, func(m shaped) bool { return m.ID == hit.GetId() }) {
+		_, anchor := s.locate(ctx, hit.GetId())
+		result.use = anchor.GetDataUse()
 	}
 	return result
 }
@@ -1060,6 +1102,7 @@ func (s search) read(ctx context.Context, id string) (string, bool) {
 		out.Message = fmt.Sprintf("Session has %d messages, showing the first %d and the last %d. Pass around_message_id (any id above) to scroll "+
 			"the middle.", total, ReadHead, ReadTail)
 	}
+	s.record(out.Messages)
 	return tools.JSON(out), true
 }
 
@@ -1187,6 +1230,8 @@ func (s search) scroll(ctx context.Context, id string, raw any, size any) string
 	if len(window.Messages) == 0 {
 		return failure("That message is not in the session.", fmt.Sprintf("around_message_id %d not in session_id %s", anchor, id))
 	}
+	messages := shapeAll(window.Messages, anchor, 0)
+	s.record(messages)
 	return tools.JSON(scrolled{Success: true, Mode: "scroll", ID: id, Anchor: anchor, Meta: s.metaOf(session), Window: width,
-		Messages: shapeAll(window.Messages, anchor, 0), Before: window.Before, After: window.After, Hint: scrollHint, Warning: warning})
+		Messages: messages, Before: window.Before, After: window.After, Hint: scrollHint, Warning: warning})
 }

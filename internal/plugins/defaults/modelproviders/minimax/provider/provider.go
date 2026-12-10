@@ -29,6 +29,7 @@ func (specs) Specs() []provider.Spec {
 		ForwardMaxTokens:   true,
 		ModelsDevID:        "minimax",
 		MetadataHostnames:  []string{"api.minimax"},
+		MessagesBasicBetas: true,
 	}, {
 		Name:               minimaxconfig.CNName,
 		Shape:              shape,
@@ -44,6 +45,7 @@ func (specs) Specs() []provider.Spec {
 		VisionToolMessages: true,
 		ForwardMaxTokens:   true,
 		ModelsDevID:        "minimax-cn",
+		MessagesBasicBetas: true,
 	}, {
 		Name:               minimaxconfig.OAuthName,
 		SignIn:             true,
@@ -60,6 +62,7 @@ func (specs) Specs() []provider.Spec {
 		VisionToolMessages: true,
 		ForwardMaxTokens:   true,
 		ModelsDevID:        "minimax",
+		MessagesBasicBetas: true,
 		Extra:              map[string]any{"region": "global", "cn_portal_base_url": minimaxconfig.OAuthCNPortal, "cn_inference_base_url": minimaxconfig.OAuthCNBaseURL},
 		Account: []config.Setting{
 			{Key: minimaxconfig.AccessToken, Title: "Access token", About: "Your MiniMax sign-in token.", Default: "", Secret: true, Internal: true},

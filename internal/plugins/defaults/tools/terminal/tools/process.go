@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -65,6 +70,12 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	}
 	var run func() *terminal.Report
 	data, _ := args["data"].(string)
+	// What the floor said of text sent to the process's stdin, empty when it let the text go
+	refusal := ""
+	allow := func(sent, text, cwd string) bool {
+		refusal = r.stdinRefusal(ctx, cfg, sent, text, cwd)
+		return refusal == ""
+	}
 	switch action {
 	case "poll":
 		run = func() *terminal.Report { return jobs.Poll(cfg, call.SessionID, id) }
@@ -81,9 +92,9 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	case "kill":
 		run = func() *terminal.Report { return jobs.Kill(ctx, cfg, call.SessionID, id, "process.kill", true) }
 	case "write":
-		run = func() *terminal.Report { return jobs.Write(cfg, call.SessionID, id, data) }
+		run = func() *terminal.Report { return jobs.Write(cfg, call.SessionID, id, data, allow) }
 	case "submit":
-		run = func() *terminal.Report { return jobs.Submit(cfg, call.SessionID, id, data) }
+		run = func() *terminal.Report { return jobs.Submit(cfg, call.SessionID, id, data, allow) }
 	case "close":
 		run = func() *terminal.Report { return jobs.EOF(cfg, call.SessionID, id) }
 	case "handoff":
@@ -98,6 +109,9 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 		return tools.ErrorResult(errors.New("session_id is required for " + action))
 	}
 	report := run()
+	if refusal != "" {
+		return refusal
+	}
 	if action == "wait" || action == "poll" {
 		report = r.quiet(ctx, call, action, id, report)
 	}
@@ -106,6 +120,209 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 		r.redactReport(ctx, call, report)
 	}
 	return tools.JSON(report)
+}
+
+// Most readings of one write the floor reads whole after the lines each ran before, and most starts of a line a program reading the terminal
+// may eat, past which the rest are read for names of the program alone
+const maxJudged = 256
+
+// What a write is refused with when line editing icebath can't follow may make a line that names the program
+const unfollowed = "BLOCKED: this text uses line editing icebath can't follow to the end, such as a key bound to something it can't read, " +
+	"an editor a line opens or a line recalled from further back than it reads, and the lines it may run name this runtime's own icebath " +
+	"program, its folder, its process, its service or its package. It was not sent. Send the command typed out in full, with nothing " +
+	"recalled or edited, or run it with the terminal tool."
+
+// What a write is refused with when a line of the history the process loaded, run as it is by a recall, acts on the program
+const recalledActs = "BLOCKED: this text recalls lines of a shell's history, and a line the process may have loaded from its history file " +
+	"deletes, replaces or stops this runtime's own icebath program. It was not sent. Type the command you mean out in full instead of " +
+	"recalling it."
+
+// What a write is refused with when following its line editing takes more work than icebath gives one text
+const overworked = "BLOCKED: this text edits its lines with more cursor moves, deletes and recalls than icebath follows in one write, " +
+	"so icebath can't tell what would run, and it was not sent. Send it in smaller writes, or type each command out in full."
+
+// What a recall is refused with in a process sent more text than icebath keeps of it
+const forgotten = "BLOCKED: this text recalls a line from the history of a process that was sent more text than icebath keeps, so icebath " +
+	"can't tell which line would run, and it was not sent. Type the whole command out instead of recalling it."
+
+// Refusal of text sent to a background process when the rules no answer lets through refuse it as a command, or when the floor can't read
+// it whole. Whatever the process is, python, node, sqlite3, ssh or an editor among them, it may be a shell or start one, so the text meets
+// the floor a command of the terminal meets. The floor reads it after the text sent before and the lines of it let go of, from the folder
+// the process started in, as every line editor the process may have leaves the lines, each reading after the lines it ran itself: each
+// reading of a key the editors differ on, vi mode, the bindings of the inputrc and of bind lines, each line a recall, search, completion,
+// history expansion, fc or undo may bring, the lines of the history the process may have loaded, and the lines of a terminal's own line
+// discipline. A line may reach the shell with its start eaten by a program that read the terminal before it, so each command it holds is
+// read from where it starts too. When a reading can't be followed, or the lines before may have run as something else, a write whose lines
+// name the program in any spelling the floor knows is refused. Only a process of this machine takes text on its stdin. Empty when it may be
+// sent
+func (r *registrant) stdinRefusal(ctx context.Context, cfg *config.Config, sent, data, cwd string) string {
+	if data == "" {
+		return ""
+	}
+	kept, earlier, dropped, forgot := terminal.Earlier(sent)
+	if len(earlier) > 0 {
+		kept = strings.Join(earlier, "\r") + "\r" + kept
+	}
+	inputrc, whole := approvals.Inputrc(cfg)
+	around := surroundings{completions: approvals.Completions(cfg), inputrc: inputrc, unbound: !whole, dropped: dropped}
+	t := typed(kept, data, around)
+	refuse := func(message string) string {
+		log.Warn().Msg("Blocked text sent to a background process whose line editing icebath can't follow")
+		return tools.JSON(result{ExitCode: ptr(-1), Error: &message, Status: "blocked", UserSummary: "Blocked text sent to a background process"})
+	}
+	if t.recalled {
+		if forgot {
+			return refuse(forgotten)
+		}
+		// The lines of the history the process may have loaded: one that acts on the program as it is is refused, and the rest come back
+		// by a recall, each read with the keys after it
+		history := approvals.History(cfg, cwd, t.historyFiles)
+		if history.Acts {
+			return refuse(recalledActs)
+		}
+		around.history, around.named = history.Lines, history.Named
+		t = typed(kept, data, around)
+	}
+	if t.exhausted {
+		return refuse(overworked)
+	}
+	floor := func(text string) *tools.Refusal {
+		if strings.TrimSpace(text) == "" {
+			return nil
+		}
+		return r.approvals.Preconfirmed(ctx, approvals.Context{Config: cfg}, text, cwd, false).Refusal
+	}
+	// Lines sent before that the rules refuse only since they went, such as under a deny rule added later, leave the floor the lines this
+	// text reaches, read without them. Of the lines sent before, each run of lines that changes nothing a later command reads is read as one
+	// command that does nothing, which still tells the floor something ran
+	stale := false
+	compacted := map[string][]string{}
+	judge := func(lines []string, from int) *tools.Refusal {
+		key := strings.Join(lines[:from], "\n")
+		context, ok := compacted[key]
+		if !ok {
+			for _, line := range lines[:from] {
+				switch {
+				case !approvals.Inert(line):
+					context = append(context, line)
+				case len(context) == 0 || context[len(context)-1] != ":":
+					context = append(context, ":")
+				}
+			}
+			compacted[key] = context
+		}
+		lines, from = slices.Concat(context, lines[from:]), len(context)
+		refusal := floor(strings.Join(lines, "\n"))
+		if refusal != nil && from > 0 && floor(strings.Join(lines[:from], "\n")) != nil {
+			stale = true
+			refusal = floor(strings.Join(lines[from:], "\n"))
+		}
+		return refusal
+	}
+	blocked := func(refusal *tools.Refusal) string {
+		log.Warn().Str("outcome", refusal.Outcome).Msg("Blocked text sent to a background process")
+		return tools.JSON(result{ExitCode: ptr(-1), Error: &refusal.Message, Status: "blocked", UserSummary: refusal.Summary})
+	}
+	readings := []sequence{{lines: t.lines, from: t.from}, {lines: t.plain, from: t.plainFrom}}
+	readings = append(readings, t.others...)
+	// A reading that only runs lines of the loaded history as they are, after lines that change nothing a later command reads, runs what
+	// the history's own check above read already
+	loaded := map[string]bool{}
+	for _, line := range around.history {
+		loaded[line] = true
+	}
+	inert := map[string]bool{}
+	recalledOnly := func(reading sequence) bool {
+		if len(loaded) == 0 || !slices.ContainsFunc(reading.lines[reading.from:], func(line string) bool { return loaded[line] }) {
+			return false
+		}
+		context := strings.Join(reading.lines[:reading.from], "\n")
+		if _, ok := inert[context]; !ok {
+			inert[context] = approvals.Inert(context)
+		}
+		return inert[context] && !slices.ContainsFunc(reading.lines[reading.from:], func(line string) bool {
+			return strings.TrimSpace(line) != "" && !loaded[line]
+		})
+	}
+	var texts []string
+	all := []string{printable(data)}
+	judged, overflow := 0, false
+	seen := map[string]bool{}
+	for _, reading := range readings {
+		whole := strings.Join(reading.lines, "\n")
+		if seen[whole] {
+			continue
+		}
+		seen[whole] = true
+		if recalledOnly(reading) {
+			continue
+		}
+		fresh := reading.lines[min(reading.from, len(reading.lines)):]
+		all = append(all, fresh...)
+		if judged >= maxJudged {
+			overflow = true
+			texts = append(texts, fresh...)
+			continue
+		}
+		judged++
+		if refusal := judge(reading.lines, reading.from); refusal != nil {
+			return blocked(refusal)
+		}
+	}
+	// A program reading the terminal, a pager, an editor or a read -n, may eat the start of a line, so the shell runs it from any command
+	// it holds
+	resumed := 0
+	for _, reading := range readings {
+		if recalledOnly(reading) {
+			// A recalled line reaches the shell from its history, never through the terminal a program reads
+			continue
+		}
+		for i := reading.from; i < len(reading.lines); i++ {
+			for _, rest := range approvals.Resumes(reading.lines[i]) {
+				lines := slices.Clone(reading.lines)
+				lines[i] = rest
+				whole := strings.Join(lines, "\n")
+				if seen[whole] {
+					continue
+				}
+				seen[whole] = true
+				all = append(all, rest)
+				if resumed >= maxJudged {
+					overflow = true
+					texts = append(texts, rest)
+					continue
+				}
+				resumed++
+				if refusal := judge(lines, reading.from); refusal != nil {
+					return blocked(refusal)
+				}
+			}
+		}
+	}
+	// What the floor can't be sure it read in the right place is read for names of the program: every line of a lost reading, for any whole
+	// name in it as an edit it can't follow may cut it down to one; every line after lines the rules refuse now or of a process that may
+	// have changed; the lines of the readings past those it judges; and the text itself when a recall may have reached a line of the history
+	// past those it was given, which the text's own keys edited
+	named := func(cut bool, texts ...string) bool { return approvals.NamesRuntime(cfg, cwd, cut, texts...) }
+	switch {
+	case t.lost && named(true, all...):
+	case (t.tainted || stale) && named(false, all...):
+	case overflow && named(false, texts...):
+	case t.beyond && named(true, printable(data)):
+	default:
+		return ""
+	}
+	return refuse(unfollowed)
+}
+
+// The text with its control characters as blanks, as the words it types
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
 }
 
 // Background processes one subagent may hand over before it must wait on or kill the rest
@@ -128,11 +345,7 @@ func (r *registrant) handOver(call *tools.Call, id, note string) map[string]any 
 	if child.Handoffs() >= maxHandoffs {
 		return map[string]any{"error": fmt.Sprintf("handoff cap reached (%d per subagent). Wait on or kill the rest yourself.", maxHandoffs)}
 	}
-	var send terminal.Deliver
-	if child.Notify != nil {
-		send = func(text, title string) error { return child.Notify(tools.Notice{Text: text, Title: title}) }
-	}
-	if r.host.Jobs.Transfer(call.Env.Config, call.SessionID, j.ID, child.Parent, send, note) == nil {
+	if r.host.Jobs.Transfer(call.Env.Config, call.SessionID, j.ID, child.Parent, child.Notify, note) == nil {
 		return map[string]any{"error": fmt.Sprintf("cannot hand off %s: not a running process you own (already exited? read its result with poll/log and "+
 			"report it instead).", id)}
 	}

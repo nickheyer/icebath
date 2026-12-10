@@ -15,6 +15,7 @@ import (
 // An end and a reopen of an id the store does not have write nothing and create no session: the store answers not found, the typed form of
 // upstream's silent no-op (upstream test_t7_t8_end_and_reopen_missing_are_silent_noops)
 func TestSessionsContractEndOfAMissingIDCreatesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	if err := st.End(ctx, "sessions-missing", sessions.EndNewSession); !errors.Is(err, sessions.ErrNotFound) {
@@ -30,6 +31,7 @@ func TestSessionsContractEndOfAMissingIDCreatesNothing(t *testing.T) {
 // Reopen clears every end that End writes, whatever its reason, and the reopened session ends again with the reason it is given next
 // (upstream test_t5_reopen_clears_end_fields, over the end reasons Icebath stamps)
 func TestSessionsContractReopenClearsEveryEndItTakesBack(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, reason := range []string{sessions.EndNewSession, sessions.EndReset, sessions.EndSwitch, sessions.EndIdle, sessions.EndDaily,
@@ -64,6 +66,7 @@ func TestSessionsContractReopenClearsEveryEndItTakesBack(t *testing.T) {
 // Two discards of one unadmitted session at once remove it once: one gives its id, the other nothing, and neither retires the id, in
 // every round (upstream test_discard_two_discarders_exactly_one_true)
 func TestSessionsContractTwoDiscardsRemoveTheSessionOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for round := range 5 {
@@ -95,6 +98,7 @@ func TestSessionsContractTwoDiscardsRemoveTheSessionOnce(t *testing.T) {
 // beside them with its id retired, so one busy session never stops the sweep (upstream test_delete_empty_skips_busy_rows_instead_of_refusing,
 // test_count_and_delete_empty_sessions)
 func TestSessionsContractDeleteEmptyLeavesABusySession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, id := range []string{"sessions-swept-idle", "sessions-swept-busy", "sessions-swept-open"} {
@@ -130,6 +134,7 @@ func TestSessionsContractDeleteEmptyLeavesABusySession(t *testing.T) {
 // A session whose room was disbanded ends with that reason as a boundary: End stamps it, a second end keeps it, and ReopenClosed leaves it
 // as it leaves every boundary
 func TestSessionsContractADisbandedRoomEndsItsSession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	lifecycleMade(t, st, "sessions-seat", "rooms", "")

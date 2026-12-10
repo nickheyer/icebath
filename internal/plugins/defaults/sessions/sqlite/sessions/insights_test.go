@@ -14,6 +14,7 @@ import (
 // its billing mode, the sums with the billed cost, and the cost status and source the latest report gave, empty where none did. The rows
 // of many ids come from several statements
 func TestInsightsUsagesCarryTheRouteAndTheCostLabels(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "q-1", analyticsC, nil)
 	analyticsUsage(t, st, "q-1", "m-a", "p-1", "", 10, map[string]any{"billing_base_url": "https://a", "billing_mode": "subscription_included",
@@ -52,6 +53,7 @@ func TestInsightsUsagesCarryTheRouteAndTheCostLabels(t *testing.T) {
 // with tool calls: a name that only shows in the arguments of another tool's call, a rewound message and a session not asked for give no
 // call. The messages by who wrote them count the messages a user sees, where the message counts of MessageStats count every stored row
 func TestInsightsCallsReadTheShownSkillCalls(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsMessages(t, st)
 	analyticsMessage(t, st, "m-local", "assistant", analyticsC+9, map[string]any{"active": 0,

@@ -30,7 +30,7 @@ func TestChatAppsSayHowToWriteThere(t *testing.T) {
 	apps.Register(gateway.Platform{Name: "pigeon", Title: "Pigeon", Hint: "You write on paper tied to a pigeon."})
 	apps.Register(gateway.Platform{Name: "lantern", Title: "Lantern", Hint: "never told",
 		HintOf: func(cfg *config.Config) string { return "You signal as " + cfg.GetString(name) + "." }})
-	told := func(app string) string { return platformHint(&prompt.Env{Config: cfg, Platform: app}, apps) }
+	told := func(app string) string { return PlatformHint(&prompt.Env{Config: cfg, Platform: app}, apps) }
 	if got := told("Pigeon "); got != "You write on paper tied to a pigeon." {
 		t.Errorf("a session of the app is told %q", got)
 	}
@@ -43,7 +43,7 @@ func TestChatAppsSayHowToWriteThere(t *testing.T) {
 	if got := told("semaphore"); got != "" {
 		t.Errorf("a session of an app nothing knows is told %q", got)
 	}
-	if got := platformHint(&prompt.Env{Config: cfg, Platform: "pigeon"}, nil); got != "" {
+	if got := PlatformHint(&prompt.Env{Config: cfg, Platform: "pigeon"}, nil); got != "" {
 		t.Errorf("without chat apps a session is told %q", got)
 	}
 	if err := cfg.Set(agentconfig.PlatformHints, map[string]any{"pigeon": "Keep it light.", "lantern": map[string]any{"replace": "Blink twice."}}); err != nil {

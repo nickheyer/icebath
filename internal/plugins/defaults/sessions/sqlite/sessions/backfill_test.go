@@ -49,6 +49,7 @@ func sameAnswers(t *testing.T, label string, got, want map[string][]int64) {
 // Indexing reports nothing while no backfill runs, and otherwise the backfill furthest from done: its marker as stored, not held within its
 // range, its highest id, and the percent done, truncated and 100 at most. A highest id of zero means none runs
 func TestIndexingReportsTheSlowestBackfillAsStored(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	if got := indexing(t, st); got != nil {
 		t.Fatalf("a store without a backfill reports %v", got)
@@ -82,6 +83,7 @@ func TestIndexingReportsTheSlowestBackfillAsStored(t *testing.T) {
 // A search while a backfill fills emptied indexes scans the messages the backfill has yet to reach, so it finds what it found before, and
 // once the backfill is done the indexes answer the same
 func TestSearchFindsTheRowsABackfillHasYetToReach(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	rows := f.rows("lex", 1, lexicon)
@@ -108,6 +110,7 @@ func TestSearchFindsTheRowsABackfillHasYetToReach(t *testing.T) {
 // The scan of the messages a backfill has yet to reach strips each word of the query the way upstream's str.strip does, so a quoted phrase
 // with one of the ASCII separators 0x1c to 0x1f beside a quote scans for the word inside it (upstream _search_unindexed_gap)
 func TestGapStripsTheSeparatorsBesideAQuote(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	rows := f.rows("lex", 1, lexicon)
@@ -137,6 +140,7 @@ func TestGapStripsTheSeparatorsBesideAQuote(t *testing.T) {
 // The progress a foreground fill tells counts stored messages, not ids, so the ids a deleted session left free count for nothing and the
 // last report of each index reads every message done (upstream _BackfillProgress)
 func TestFillTellsProgressInStoredMessages(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("kept", "cli", searchStart)
 	f.session("gone", "cli", searchStart)
@@ -169,6 +173,7 @@ func TestFillTellsProgressInStoredMessages(t *testing.T) {
 // A progress line counts a backfill with no messages left as done, as upstream's _BackfillProgress.info does, holds the percent at 100 and
 // never counts more messages indexed than there are
 func TestFilledReadsAnEmptyBackfillAsDone(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		indexed, total int64
 		percent, count string
@@ -184,6 +189,7 @@ func TestFilledReadsAnEmptyBackfillAsDone(t *testing.T) {
 // backfill under way stays pending as it was: the rebuild leaves the messages it has yet to reach to it, which it then indexes once, so
 // the index passes its integrity check (upstream test_search_contract.py, rebuild keeps every answer and leaves a pending rebuild pending)
 func TestRebuildSearchKeepsEveryAnswerAndLeavesAPendingBackfillPending(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	rows := f.rows("lex", 1, lexicon)
@@ -232,6 +238,7 @@ func TestRebuildSearchKeepsEveryAnswerAndLeavesAPendingBackfillPending(t *testin
 // RebuildSearch on a store whose indexes are set aside after damage makes them again whole, attached and filled, so they serve searches
 // again once it returns
 func TestRebuildSearchRemakesDetachedIndexes(t *testing.T) {
+	t.Parallel()
 	st := staleStore(t)
 	rebuilt, err := st.RebuildSearch(t.Context())
 	if err != nil {
@@ -263,6 +270,7 @@ func TestRebuildSearchRemakesDetachedIndexes(t *testing.T) {
 // holds the shared backoff, and on a halted store, whose backoff starts over. A try after the holders changed rebuilds the indexes and starts
 // the backoff over (upstream test_search_contract.py, retry false with nothing deferred)
 func TestRetrySearchRecoveryTriesOnceWhenTheBackoffAllows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	fresh, _ := openTestStore(t, t.TempDir())
 	if fresh.RetrySearchRecovery(ctx) || fresh.RetrySearchRecovery(ctx) {

@@ -42,6 +42,10 @@ func Register(cfg *config.Config) {
 				{Key: ProjectIdle, Title: "Idle timeout", About: "How long to keep project extensions running after all project sessions become idle.",
 					Default: 15 * time.Minute, Unit: time.Minute, Min: config.Bound(time.Minute), Max: config.Bound(24 * time.Hour),
 					Advanced: true},
+				{Key: ForkTools, Title: "Background run tools", About: "Agent tools an extension's background runs may use.",
+					Help: "List tool names under the extension's name. Approvals stay denied in such a run.", Default: map[string]any{},
+					Empty: true, Advanced: true, Entry: &config.Entry{Noun: "extension", Name: "Extension", Fields: []config.Setting{
+						{Key: "", Title: "Tools", About: "Names of the agent tools such a run may use.", Default: []string{}, Need: true}}}},
 			},
 		},
 	})

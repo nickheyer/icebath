@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,7 +62,7 @@ func (c *Client) preCall(ctx context.Context, task Task, route provider.Route, c
 	started := time.Now()
 	w := &watched{started: started, route: route, base: hooks.Auxiliary{Session: turn.Session, Task: turn.Task, Turn: turn.ID, Platform: turn.Platform, Job: task.Name,
 		ID: record.id, Retries: retries, Count: retries + 1, Model: call.Model, Provider: route.Provider, BaseURL: route.Shown(), Mode: string(route.Mode),
-		Started: float64(started.UnixNano()) / 1e9, Messages: len(call.Messages)}}
+		Started: float64(started.UnixNano()) / 1e9, Messages: len(call.Messages), DataUse: slices.Clone(call.DataUse)}}
 	if h.Has(c.Config, hooks.PreAuxiliaryCall) {
 		chars := hooks.Chars(call.Messages)
 		var limit *int

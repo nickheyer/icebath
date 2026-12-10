@@ -85,6 +85,7 @@ func lifecycleGone(t *testing.T, st *store, id, what string) {
 // have. Only an end that was written for a reset reason moves the conversation generation of the chat, once (upstream t3, t4, t9, t11,
 // t12 of test_sessions_contract.py and _end_and_bump)
 func TestEndAndPromoteMoveTheChatGenerationOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -182,6 +183,7 @@ func TestEndAndPromoteMoveTheChatGenerationOnce(t *testing.T) {
 // session's messages again, leaves its end as it is, takes nothing the second time and refuses a session another live process runs
 // (upstream retire_undrained_queue_rows)
 func TestRetireQueuedTakesOnlyUndrainedPrompts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -315,6 +317,7 @@ func TestReopenTakesBackQueuedRowsAndTheSweptArchive(t *testing.T) {
 // contention when the store stays busy past its patience, lets only one of two callers clear one end, and refuses a session another live
 // process runs (upstream reopen_if_explicitly_closed and its tests in test_sessions.py)
 func TestReopenClosedClearsOnlyAnEndChosenOnPurpose(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -590,6 +593,7 @@ func TestDiscardUnadmittedRemovesWithoutRetiring(t *testing.T) {
 // live process keep it, and a session with a continuation or a subagent session goes through Delete, which removes what it reaches
 // (upstream test_discard_admitted_row_takes_the_fenced_delete_path)
 func TestDiscardUnadmittedLeavesASessionInUseToDelete(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -653,6 +657,7 @@ func TestDiscardUnadmittedLeavesASessionInUseToDelete(t *testing.T) {
 // in any session, one with no archive and an id the store does not have report false with nothing written, and a session another live
 // process runs refuses the whole write (upstream _unarchive_auto_archived_lineage behind unarchive_recoverable)
 func TestUnarchiveTakesOffOnlyTheSweptArchive(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -709,6 +714,7 @@ func TestUnarchiveTakesOffOnlyTheSweptArchive(t *testing.T) {
 // delete_empty_sessions; test_delete_empty_pinned_contract.py, test_empty_sweep_archived_transcript.py, test_session_delete.py
 // test_count_and_delete_empties_only)
 func TestDeleteEmptyTakesOnlyEndedEmptySessions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	kept := []string{"empty-open", "empty-archived", "empty-pinned", "empty-rewound", "empty-spoken", "pin-root"}

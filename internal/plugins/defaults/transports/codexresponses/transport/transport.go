@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,13 +29,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const carrier = string(provider.ModeCodexResponses)
 
 type registrant struct {
+	// Registry the wire registers into, which says how long a request's prompt is cached and which routes key their cache to a slot
+	registry  *transport.Registry
 	config    *config.Config
 	providers *provider.Registry
 	models    *models.Models
@@ -50,7 +52,7 @@ type registrant struct {
 }
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
-	registry.Register(&registrant{config: cfg, providers: providers, models: m})
+	registry.Register(&registrant{registry: registry, config: cfg, providers: providers, models: m})
 }
 
 func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
@@ -62,6 +64,11 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 			return &client{r: r, route: route}, nil
 		},
 	}
+}
+
+// Closes the idle connections the wire pools after a transient transport failure of a route of the wire, so its next request dials anew
+func (r *registrant) Rebuild(route provider.Route) bool {
+	return route.Mode == provider.ModeCodexResponses && r.pool.Reset()
 }
 
 // Key of a session's verdicts on replayed encrypted reasoning, which hold for the endpoint and model that made them
@@ -145,6 +152,8 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		}
 		return fn(event)
 	}
+	// Digests of the replayed blobs the ladder cut from this call's requests after the provider refused them
+	cut := map[string]bool{}
 	for {
 		p, err := c.prepare(ctx, asked, known)
 		if err != nil {
@@ -158,6 +167,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			}
 			if err == nil && response != nil {
 				known.Answered(response.Usage)
+				response.Dropped = dropped(cut, p.withheld)
 			}
 			return response, err
 		}
@@ -167,7 +177,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if ok && p.flex && noRoom(failure) {
 			if wait := failure.RetryAfter; !recovered["flex_wait"] && wait > 0 && wait <= flexWait {
 				recovered["flex_wait"] = true
-				transport.Say(fn, provider.EventWait, fmt.Sprintf("OpenAI's flex tier has no room for %s now, so the request waits %s for it.",
+				transport.Say(fn, provider.EventWait, fmt.Sprintf("The flex tier has no room for %s now, so the request waits %s for it.",
 					p.model, span(wait)))
 				select {
 				case <-ctx.Done():
@@ -179,7 +189,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			}
 			recovered["flex"] = true
 			asked = usual(request, known.Facts)
-			transport.Say(fn, provider.EventStatus, fmt.Sprintf("OpenAI's flex tier has no room for %s now, so this request goes at the usual "+
+			transport.Say(fn, provider.EventStatus, fmt.Sprintf("The flex tier has no room for %s now, so this request goes at the usual "+
 				"tier and costs what it does.", p.model))
 			log.Warn().Str("model", p.model).Msg("The flex tier had no room; the request goes at the usual tier")
 			continue
@@ -195,13 +205,15 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			log.Warn().Str("model", p.model).Msg("The flex tier was refused for the model; the request goes at the usual tier")
 			continue
 		}
-		if !ok || failure.StatusCode != 0 && failure.StatusCode != 400 {
+		if !ok {
 			return nil, err
 		}
-		text := strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err))
+		shaped := failure.StatusCode == 0 || failure.StatusCode == http.StatusBadRequest
 		switch {
-		case encryptedRefusal(text) && c.recoverReplay(fn, asked, p, recovered):
-		case !delivered && known.Taught(err, p.body, allTurns):
+		case shaped && failure.Reason == provider.ReasonEncrypted && c.recoverReplay(fn, asked, p, recovered, cut):
+		// The Codex backend answers a replayed blob it can no longer read as an expired sign-in: the blobs go before any credential is renewed
+		case expiredReplay(failure) && len(p.replayed) > 0 && c.recoverReplay(fn, asked, p, recovered, cut):
+		case shaped && !delivered && known.Taught(err, p.body, allTurns):
 			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
 		default:
 			return nil, err
@@ -209,42 +221,87 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 }
 
+// Digests of the replayed blobs the session's stored messages drop after this call: those the ladder cut and those its requests left out
+// because the endpoint and model refused them before, sorted. nil when there are none
+func dropped(cut, withheld map[string]bool) []string {
+	all := maps.Clone(cut)
+	maps.Copy(all, withheld)
+	if len(all) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(all))
+}
+
+// Whether a refusal is a 401 whose error names token_expired, as the Codex backend answers a replayed encrypted reasoning item it can no
+// longer read: the code of the body's error object, otherwise its type, otherwise its error, the first that is given
+func expiredReplay(failure *provider.APIError) bool {
+	if failure.StatusCode != http.StatusUnauthorized {
+		return false
+	}
+	payload := failure.Body
+	if inner, ok := payload["error"].(map[string]any); ok {
+		payload = inner
+	}
+	for _, field := range []string{"code", "type", "error"} {
+		if value := payload[field]; truthy(value) {
+			text, ok := value.(string)
+			return ok && strings.EqualFold(strings.TrimSpace(text), "token_expired")
+		}
+	}
+	return false
+}
+
 // The ladder a refusal of replayed encrypted reasoning climbs, one rung for each refusal, the request then sent again: first the blobs it
 // replayed with no exact stamp of this endpoint and model are dropped; when there were none, every blob it replayed is, replay kept on for
-// the blobs made from then on; a refusal after that stops replay for the session's endpoint and model. False when no rung applies
-func (c *client) recoverReplay(fn provider.StreamFunc, request *provider.Request, p *prepared, recovered map[string]bool) bool {
+// the blobs made from then on; a refusal after that stops replay for the session's endpoint and model and drops the blobs it replayed. Each
+// blob dropped goes into cut, so the stored messages lose it too. False when no rung applies
+func (c *client) recoverReplay(fn provider.StreamFunc, request *provider.Request, p *prepared, recovered, cut map[string]bool) bool {
 	key := replayKey(request.SessionID, p.issuer, p.model)
 	if c.r.off(key) {
 		return false
 	}
+	refuse := func(sum string) {
+		c.r.refused.Store(key+"\x00"+sum, true)
+		cut[sum] = true
+	}
 	dropped := 0
 	for sum := range stripUnverified(request.Messages, p.issuer, p.model) {
 		if p.replayed[sum] {
-			c.r.refused.Store(key+"\x00"+sum, true)
+			refuse(sum)
 			dropped++
 		}
 	}
 	_, rejected := c.r.rejected.Load(key)
+	status := ""
 	switch {
 	case dropped > 0:
 		log.Warn().Str("model", p.model).Int("items", dropped).Msg("The provider refused replayed encrypted reasoning, so the items not " +
 			"stamped by this endpoint and model are dropped and the request is sent again")
+		status = fmt.Sprintf("The provider refused saved reasoning that another provider or model made, so the request is sent again "+
+			"without %s of it.", strs.Count(dropped, "item"))
 	case len(p.replayed) > 0 && !rejected:
 		for sum := range p.replayed {
-			c.r.refused.Store(key+"\x00"+sum, true)
+			refuse(sum)
 		}
 		c.r.rejected.Store(key, true)
 		recovered["replay_strip"] = true
 		log.Warn().Str("model", p.model).Int("items", len(p.replayed)).Msg("The provider refused the session's own encrypted reasoning, so " +
 			"every item replayed is dropped and the request is sent again with replay kept on")
+		status = fmt.Sprintf("The provider refused the saved reasoning, so the request is sent again without %s of it.",
+			strs.Count(len(p.replayed), "item"))
 	case len(p.replayed) > 0 || recovered["replay_strip"]:
+		for sum := range p.replayed {
+			refuse(sum)
+		}
 		c.r.replayOff.Store(key, true)
 		log.Warn().Str("model", p.model).Int("items", len(p.replayed)).Msg("The provider refused encrypted reasoning again after the " +
 			"session's items were dropped, so the session no longer replays it")
+		status = fmt.Sprintf("The provider refused saved reasoning again, so %s no longer gets it back in this session and the request is "+
+			"sent again without it.", p.model)
 	default:
 		return false
 	}
-	transport.Say(fn, provider.EventStatus, "The provider refused the saved reasoning, so the request is sent again without it.")
+	transport.Say(fn, provider.EventStatus, status)
 	return true
 }
 
@@ -285,20 +342,16 @@ func usual(request *provider.Request, facts provider.Facts) *provider.Request {
 	return &copied
 }
 
-// Whether a refusal is of replayed encrypted reasoning the endpoint can't vouch for
-func encryptedRefusal(text string) bool {
-	return strings.Contains(text, "invalid_encrypted_content") || strings.Contains(text, "encrypted content for item") && strings.Contains(text, "could not be verified") ||
-		strings.Contains(text, "could not decrypt the provided encrypted_content") || strings.Contains(text, "encrypted content could not be decrypted or parsed") ||
-		strings.Contains(text, "encrypted_content") && strings.Contains(text, "was not issued to this caller")
-}
-
 // Physical attempts of one call: a stream that broke on its way before any event asked once more, its oversized tool outputs saved to
 // files first
 func (c *client) attempts(ctx context.Context, p *prepared, w watchdogs, clocks *clocks, fn provider.StreamFunc) (*provider.Response, error) {
 	for attempt := 0; ; attempt++ {
 		response, events, err := c.once(ctx, p, w, attempt, clocks, fn)
-		if err == nil || ctx.Err() != nil {
-			return response, err
+		if err == nil {
+			return response, nil
+		}
+		if ctx.Err() != nil {
+			return nil, interrupted(ctx, clocks, err)
 		}
 		if attempt >= physicalRetries || !broken(err) {
 			return nil, c.classify(ctx, p, err)
@@ -309,6 +362,17 @@ func (c *client) attempts(ctx context.Context, p *prepared, w watchdogs, clocks 
 			spill(p, attempt+1)
 		}
 	}
+}
+
+// Error of a call the caller cancelled: a wait on its first event long enough to count toward the session's stalls, otherwise the attempt's
+// own. A cancel once the reply began stays neutral
+func interrupted(ctx context.Context, clocks *clocks, err error) error {
+	waited := time.Since(clocks.call)
+	if !clocks.event.IsZero() || waited < transport.InterruptedStall {
+		return err
+	}
+	log.Warn().Msgf("Interrupted provider wait counted as stale after %.0fs with no output.", waited.Seconds())
+	return &transport.WaitedError{Waited: waited, Err: ctx.Err()}
 }
 
 // Attempt the watch over the call cut short, which no physical retry asks again: the retry loops of the caller reconnect
@@ -413,7 +477,9 @@ type clocks struct {
 
 // Thresholds of the watch over one call: its whole call silence limit, the first event, the first progress and the silence between events
 type watchdogs struct {
-	stale               time.Duration
+	stale time.Duration
+	// Setting that gave the stale limit, with where it is, empty for the request kind's own under Connections
+	setting             string
 	firstEvent          time.Duration
 	firstEventOn        bool
 	idle                time.Duration
@@ -454,7 +520,8 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 	cfg := p.cfg
 	effort := p.call.Ask.Requested()
 	w := watchdogs{tokens: p.tokens, local: c.route.Local || models.Local(c.route.BaseURL), codexWatched: p.codex}
-	w.stale = p.limits.Call(ctx, effort, 1)
+	quiet := p.limits.Quiet(ctx, effort, p.hops)
+	w.stale, w.setting = quiet.Stale, quiet.Setting
 	effortFloor := transport.EffortFloor(effort)
 	floor := time.Duration(0)
 	if !w.local {
@@ -463,7 +530,7 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 			w.stale = floor
 		}
 		if hard := cfg.GetDuration(codexconfig.HardTimeout); hard > 0 && w.stale > hard {
-			w.stale = hard
+			w.stale, w.setting = hard, "Idle timeout cap in /settings under Connections › OpenAI responses API"
 		}
 	}
 	idle := 12 * time.Second
@@ -602,7 +669,7 @@ func bareBadRequest(data []byte) bool {
 // the headers of that first answer handed back for the opened event they make
 func (c *client) send(ctx context.Context, p *prepared, via *http.Client, call *http.Request, wire, plain []byte) (*http.Response,
 	http.Header, error) {
-	response, err := transport.Send(via, call, wire, true)
+	response, err := transport.Send(via, transport.Pin(call, p.call, p.spec, p.hosted), wire, true)
 	if err != nil || response.StatusCode != http.StatusBadRequest || bytes.Equal(wire, plain) {
 		return response, nil, err
 	}
@@ -619,7 +686,7 @@ func (c *client) send(ctx context.Context, p *prepared, via *http.Client, call *
 	if err != nil {
 		return nil, response.Header, err
 	}
-	answer, err := transport.Send(via, again, resent, true)
+	answer, err := transport.Send(via, transport.Pin(again, p.call, p.spec, p.hosted), resent, true)
 	return answer, response.Header, err
 }
 
@@ -687,10 +754,10 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			p.knowledge.Observe(firstAt.Sub(start), gap)
 		}
 	}
-	kill := func(status, message string) error {
+	kill := func(status string, cut error) error {
 		_ = emit(fn, provider.EventStatus, status)
 		cancel()
-		return &killed{&transport.TimeoutError{Phase: transport.PhaseRead, Err: errors.New(message)}}
+		return &killed{&transport.TimeoutError{Phase: transport.PhaseRead, Err: cut}}
 	}
 	a := newAssembler(p.model)
 	a.text = func(text string) error { return emit(fn, provider.EventTextDelta, text) }
@@ -742,14 +809,7 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 				if err != nil {
 					return nil, 0, err
 				}
-				var whole map[string]any
-				if json.Unmarshal(data, &whole) != nil {
-					return nil, 0, transport.FrameError(string(data), response.Header)
-				}
-				if object, ok := whole["error"].(map[string]any); ok && len(object) > 0 || whole["error"] != nil && !ok {
-					return nil, 0, p.refused.HTTP(response.StatusCode, data, response.Header)
-				}
-				reply, err := c.finish(p, whole, response.Header)
+				reply, _, err := c.answer(p, response, data)
 				if err == nil {
 					err = transport.Replay(reply, fn)
 				}
@@ -767,16 +827,17 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 					"accepted the connection but did not send any stream events. Killing connection so the retry loop can reconnect.",
 					attemptElapsed.Seconds(), w.firstEvent.Seconds(), p.model)
 				p.knowledge.Observe(attemptElapsed, 0)
-				return nil, events, kill(fmt.Sprintf("%s sent nothing in its first %s. Connecting again.", p.model, span(attemptElapsed)),
-					fmt.Sprintf("%s sent nothing in its first %s, past the first output wait of %s. Raise First output wait in "+
-						"/settings under Connections › OpenAI responses API if it needs longer.", p.model, span(attemptElapsed), span(w.firstEvent)))
+				return nil, events, kill(fmt.Sprintf("%s sent nothing in its first %s. Connecting again. %s", p.model, span(attemptElapsed),
+					transport.SilentHint), &transport.CutError{Text: fmt.Sprintf("%s sent nothing in its first %s, past the first output wait of %s. "+
+					"Raise First response timeout in /settings under Connections › OpenAI responses API if it needs longer.", p.model,
+					span(attemptElapsed), span(w.firstEvent)), Unanswered: true})
 			case w.progress > 0 && !clocks.event.IsZero() && clocks.progress.IsZero() && attemptElapsed > w.progress:
 				log.Warn().Msgf("Codex stream produced lifecycle events but no substantive model progress for %.0fs (threshold %.0fs, "+
 					"model=%s, context=~%s tokens). Reconnecting.", attemptElapsed.Seconds(), w.progress.Seconds(), p.model,
 					strs.Thousands(w.tokens))
 				return nil, events, kill(fmt.Sprintf("The reply from %s opened but made no progress for %s. Connecting again.", p.model,
-					span(attemptElapsed)), fmt.Sprintf("The reply from %s made no progress for %s, past the limit of %s.", p.model, span(attemptElapsed),
-					span(w.progress)))
+					span(attemptElapsed)), &transport.CutError{Text: fmt.Sprintf("The reply from %s made no progress for %s, past the limit of %s.",
+					p.model, span(attemptElapsed), span(w.progress))})
 			case w.idleOn && !clocks.event.IsZero() && (!w.afterProgress || !clocks.progress.IsZero()) && now.Sub(clocks.event) > w.idle:
 				idle := now.Sub(clocks.event)
 				point := "it began"
@@ -788,16 +849,22 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 					strs.Thousands(w.tokens))
 				p.knowledge.Observe(0, idle)
 				return nil, events, kill(fmt.Sprintf("The reply from %s went quiet for %s after %s. Connecting again.", p.model, span(idle), point),
-					fmt.Sprintf("The reply from %s went quiet for %s after %s, past the silence limit of %s. Raise Silence limit in /settings under "+
-						"Connections › OpenAI responses API if it needs longer.", p.model, span(idle), point, span(w.idle)))
+					&transport.CutError{Text: fmt.Sprintf("The reply from %s went quiet for %s after %s, past the silence limit of %s. Raise Idle "+
+						"timeout in /settings under Connections › OpenAI responses API if it needs longer.", p.model, span(idle), point, span(w.idle))})
 			case w.stale != transport.Forever && elapsed > w.stale:
-				log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs). model=%s context=~%s tokens. Killing "+
-					"connection.", elapsed.Seconds(), w.stale.Seconds(), p.model, strs.Thousands(w.tokens))
-				p.knowledge.Observe(elapsed, 0)
-				_ = emit(fn, provider.EventStatus, fmt.Sprintf("%s sent nothing for %s. The request is stopped.", p.model, span(elapsed)))
-				cancel()
-				return nil, events, &killed{&transport.TimeoutError{Phase: transport.PhaseRead, Err: &transport.StallError{Silence: elapsed,
-					Model: p.model, Limit: w.stale}}}
+				log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs), %s. model=%s context=~%s tokens. Killing "+
+					"connection.", elapsed.Seconds(), w.stale.Seconds(), strs.Count(events, "event"), p.model, strs.Thousands(w.tokens))
+				// The limit holds the whole call, so it can cut a reply whose events came: only one that sent none is unanswered
+				stall := &transport.StallError{Silence: elapsed, Model: p.model, Limit: w.stale, Unanswered: events == 0, Setting: w.setting}
+				status := fmt.Sprintf("%s was still answering after %s, past the limit for a whole reply. The request is stopped.", p.model,
+					span(elapsed))
+				if stall.Unanswered {
+					p.knowledge.Observe(attemptElapsed, 0)
+					status = fmt.Sprintf("%s sent nothing for %s. The request is stopped. %s", p.model, span(elapsed), transport.SilentHint)
+				} else {
+					p.knowledge.Observe(0, now.Sub(clocks.event))
+				}
+				return nil, events, kill(status, stall)
 			}
 		case f := <-frames:
 			if f.err != nil {
@@ -856,7 +923,7 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 				drain(frames, p, c.r.config)
 				cancel()
 				assembled := a.result()
-				if state, _ := assembled["status"].(string); state == "incomplete" || state == "failed" {
+				if state, _ := assembled["status"].(string); state == "incomplete" || state == "failed" || state == "cancelled" {
 					log.Warn().Msgf("Codex Responses stream terminal status=%s (incomplete_details=%v, error=%v, streamed_chars=%d).",
 						state, assembled["incomplete_details"], assembled["error"], len(fmt.Sprint(assembled["output_text"])))
 				}
@@ -868,6 +935,21 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			}
 		}
 	}
+}
+
+// answer reads a Responses object the provider sent whole, and the object as it decoded: a body that is no JSON, the error the object
+// carries, or its reply. A Responses object that failed or was cancelled carries its error too, which finish reads with its state
+func (c *client) answer(p *prepared, response *http.Response, data []byte) (*provider.Response, map[string]any, error) {
+	var whole map[string]any
+	if json.Unmarshal(data, &whole) != nil {
+		return nil, nil, transport.FrameError(string(data), response.Header)
+	}
+	failed := softFailure(whole, lower(whole["status"])) != nil
+	if object, ok := whole["error"].(map[string]any); !failed && (ok && len(object) > 0 || whole["error"] != nil && !ok) {
+		return nil, whole, p.refused.HTTP(response.StatusCode, data, response.Header)
+	}
+	reply, err := c.finish(p, whole, response.Header)
+	return reply, whole, err
 }
 
 // Reads a stream's frames until it ends or the attempt is cut
@@ -970,24 +1052,35 @@ func (n *waiting) poll(now time.Time, clocks *clocks, w watchdogs, p *prepared, 
 // Reply of a Responses object, its tool calls sent on as they end when nothing streamed them
 func (c *client) finish(p *prepared, response map[string]any, header http.Header) (*provider.Response, error) {
 	r, err := normalize(p, response, p.issuer, p.model, p.recovering)
+	if soft, ok := errors.AsType[*softFailed](err); ok {
+		return nil, soft.classified(p.refused)
+	}
 	if err != nil {
 		return nil, p.refused.Empty(err.Error(), err)
 	}
-	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: r.text, Reasoning: r.reasoning, ToolCalls: r.calls, FinishReason: r.finish}
-	if len(r.kept.Reasoning) > 0 || len(r.kept.Messages) > 0 || r.kept.Phase != "" {
-		if raw, err := json.Marshal(r.kept); err == nil {
-			message.Carriers = map[string][]byte{carrier: raw}
-		}
-	}
-	reply := &provider.Response{Message: message, FinishReason: r.finish, Header: header}
-	reply.Model, _ = response["model"].(string)
-	if usage, ok := response["usage"].(map[string]any); ok {
-		reply.Usage = usageOf(usage, response["service_tier"])
-	}
+	reply := &provider.Response{Message: r.message(), FinishReason: r.finish, Header: header, Exhausted: r.exhausted}
+	identified(p, reply, response, header)
 	return reply, nil
 }
 
-// Tokens of a Responses usage object, the cached and written input taken out of the input
+// identified gives the reply what its Responses object says of it: the model that served it, its id, who served it behind a router, the
+// tokens it used, and the reasoning count its encrypted reasoning is billed at when it is replayed
+func identified(p *prepared, reply *provider.Response, response map[string]any, header http.Header) {
+	// A reply is read from a 2xx answer alone, so a header naming the deployment that served it names the model
+	model, _ := response["model"].(string)
+	reply.Model = transport.Served(header, http.StatusOK, model, slices.Concat(p.spec.ServedHeaders, p.hosted.ServedHeaders))
+	reply.ID, _ = response["id"].(string)
+	reply.Upstream = transport.Upstream(response)
+	if usage, ok := response["usage"].(map[string]any); ok {
+		reply.Usage = usageOf(usage, response["service_tier"])
+		// A replay of the reply's encrypted reasoning is billed at the reasoning count the provider reports for it here
+		reply.Message.ReasoningTokens = reply.Usage.Reasoning
+	}
+}
+
+// Tokens of a Responses usage object, the cached and written input taken out of the input. The writes are split by the lifetime they were
+// written for where the object names it, as cache_write_tokens_details does with ttl_30m_tokens and ttl_12h_tokens, and they count at least
+// what that split adds up to
 func usageOf(u map[string]any, tier any) *provider.Usage {
 	count := func(paths ...[]string) int64 {
 		for _, path := range paths {
@@ -1005,10 +1098,17 @@ func usageOf(u map[string]any, tier any) *provider.Usage {
 	input := count([]string{"input_tokens"})
 	read := count([]string{"input_tokens_details", "cached_tokens"})
 	write := count([]string{"input_tokens_details", "cache_write_tokens"}, []string{"input_tokens_details", "cache_creation_tokens"})
+	var writes provider.Writes
+	split := int64(0)
+	for i, lifetime := range provider.WriteTiers {
+		writes[i] = count([]string{"input_tokens_details", "cache_write_tokens_details", "ttl_" + lifetime + "_tokens"})
+		split += writes[i]
+	}
+	write = max(write, split)
 	tierName, _ := tier.(string)
 	return &provider.Usage{Input: max(input-read-write, 0), CacheRead: read, CacheWrite: write, Output: count([]string{"output_tokens"}),
 		Reasoning: count([]string{"output_tokens_details", "reasoning_tokens"}, []string{"completion_tokens_details", "reasoning_tokens"}),
-		Tier:      strings.ToLower(tierName)}
+		Tier:      strings.ToLower(tierName), Writes: writes}
 }
 
 // Length of time in words, rounded to whole seconds

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/md5"
 	"encoding/hex"
@@ -8,16 +9,15 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -51,8 +51,6 @@ const (
 )
 
 var (
-	exitCode     = regexp.MustCompile(`"exit_code"\s*:\s*(-?\d+)`)
-	totalCount   = regexp.MustCompile(`"total_count"\s*:\s*(\d+)`)
 	demotedLine  = regexp.MustCompile(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
 	invokedSkill = regexp.MustCompile(`^\[IMPORTANT: The user has invoked the "([^"]*)"`)
 	bundleSkills = regexp.MustCompile(`(?m)^Skills loaded: (.+)$`)
@@ -105,37 +103,135 @@ func demoted(text string) bool {
 // Whether a tool result is already a one line summary: a size summary under 400 code points, or a demoted line
 func summaryLine(text string) bool {
 	s := strings.ReplaceAll(text, skillSafetySuffix, "")
-	return strings.HasPrefix(s, "[") && strings.Contains(s, " chars)") && utf8.RuneCountInString(s) < 400 || demoted(s)
+	return strings.HasPrefix(s, "[") && (strings.Contains(s, " chars)") || strings.Contains(s, " chars result)")) && utf8.RuneCountInString(s) < 400 ||
+		demoted(s)
 }
 
-// Failure a tool result reports with an error or success false, as a suffix of its summary. Empty when it reports none
-func failureOf(content string) string {
+// Whether a tool result is text a prune may still cut down: longer than the least, and not already a note, a summary or the line that
+// points at its archived original, which is the only way back to the body
+func demotable(content string, minChars int) bool {
+	return utf8.RuneCountInString(content) > minChars && content != prunedPlaceholder && !strings.HasPrefix(content, "[Duplicate tool output") &&
+		!strings.HasPrefix(content, "[screenshot removed") && !summaryLine(content) && !tools.ArchivePointer(content)
+}
+
+// Tools whose result is a JSON object that wraps the output, whose lines are counted on the output it wraps
+var envelopeTools = []string{"terminal", "execute_code"}
+
+// Text a tool result shows the model, which lines are counted on: the output, stdout, result and text of the JSON object an envelope tool
+// answers with, joined by line breaks, and any other result as it is
+func outputText(name, content string) string {
+	if !slices.Contains(envelopeTools, name) || !strings.HasPrefix(strings.TrimLeftFunc(content, unicode.IsSpace), "{") {
+		return content
+	}
 	var payload map[string]any
-	if json.Unmarshal([]byte(content), &payload) != nil {
-		return ""
+	if json.Unmarshal([]byte(content), &payload) != nil || payload == nil {
+		return content
 	}
-	return payloadFailure(payload)
+	var parts []string
+	for _, key := range []string{"output", "stdout", "result", "text"} {
+		if part, ok := payload[key].(string); ok {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
+		return content
+	}
+	return strings.Join(parts, "\n")
 }
 
-func payloadFailure(payload map[string]any) string {
-	failure, hasError := payload["error"]
-	success, hasSuccess := payload["success"]
-	if !(hasError && config.Truthy(failure)) && !(hasSuccess && success == false) {
-		return ""
+// Lines of a text as Python's str.splitlines cuts them: at every line boundary it knows, a boundary at the end making no empty line
+func splitLines(text string) []string {
+	var lines []string
+	start := 0
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch r {
+		case '\n', '\v', '\f', '\x1c', '\x1d', '\x1e', '\u0085', 0x2028, 0x2029:
+			lines = append(lines, text[start:i])
+			start = i + size
+		case '\r':
+			lines = append(lines, text[start:i])
+			if strings.HasPrefix(text[i+size:], "\n") {
+				size++
+			}
+			start = i + size
+		}
+		i += size
 	}
-	return suffix(failure, "FAILED")
+	if start < len(text) {
+		lines = append(lines, text[start:])
+	}
+	return lines
 }
 
-// The label and the reason's first 80 code points on one line
-func suffix(reason any, label string) string {
-	preview := ""
-	if config.Truthy(reason) {
-		preview = strs.Head(strs.Line(fmt.Sprint(reason)), 80)
+// Text on one line: its lines joined by spaces
+func oneLine(text string) string {
+	return strings.Join(splitLines(text), " ")
+}
+
+// Head and tail kept from an unread tool result the prune must still cut down
+const unreadExcerptChars = 600
+
+// Line of an unread tool result that must give way: its summary, and past twice the excerpt its first and last characters with how to
+// read the rest, so the model neither answers blind nor runs the call again
+func unreadExcerpt(summary, name, content string) string {
+	output := outputText(name, content)
+	if utf8.RuneCountInString(output) <= unreadExcerptChars*2 {
+		return summary
 	}
-	if preview != "" {
-		return " " + label + ": " + preview
+	return fmt.Sprintf("%s — the full output was demoted unread; its first %s and last %s chars follow. Re-read the rest from the source "+
+		"(or page it with a narrower command) rather than re-running this call.\n--- begin excerpt ---\n%s\n--- end of head / start of tail "+
+		"---\n%s\n--- end excerpt ---", summary, strs.Thousands(unreadExcerptChars), strs.Thousands(unreadExcerptChars),
+		strs.Head(output, unreadExcerptChars), strs.Tail(output, unreadExcerptChars))
+}
+
+// Arguments of a call in the order the call gives them, each with its text: a string as it is, any other value as compact JSON. Empty for
+// arguments that are not a JSON object. A key given twice keeps its first place and its last value
+func orderedArguments(raw string) [][2]string {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return nil
 	}
-	return " " + label
+	var out [][2]string
+	at := map[string]int{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok {
+			return nil
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return nil
+		}
+		text := string(value)
+		var s string
+		if json.Unmarshal(value, &s) == nil {
+			text = s
+		} else if compact := new(bytes.Buffer); json.Compact(compact, value) == nil {
+			text = compact.String()
+		}
+		if i, seen := at[key]; seen {
+			out[i][1] = text
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, [2]string{key, text})
+	}
+	return out
+}
+
+// Arguments of a call as the generic summary shows them, in their own order: each key with the first 40 code points of its value on one
+// line, cut at 120 code points
+func shownArguments(raw string) string {
+	var out strings.Builder
+	for _, arg := range orderedArguments(raw) {
+		out.WriteString(" " + arg[0] + "=" + strs.Head(oneLine(arg[1]), 40))
+		if utf8.RuneCountInString(out.String()) >= 120 {
+			return strs.Head(out.String(), 120)
+		}
+	}
+	return out.String()
 }
 
 // Arguments of a call as an object, empty for none or a broken one
@@ -147,223 +243,10 @@ func argumentsOf(raw string) map[string]any {
 	return args
 }
 
-// Text of an argument, the default for one absent or null
-func text(args map[string]any, key, def string) string {
-	value, ok := args[key]
-	if !ok || value == nil {
-		return def
-	}
-	if s, ok := value.(string); ok {
-		return s
-	}
-	data, _ := json.Marshal(value)
-	return string(data)
-}
-
-// The first keep code points and an ellipsis once the text is longer than limit
-func clip(s string, limit, keep int) string {
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	return strs.Head(s, keep) + "..."
-}
-
 // Whether a skill_view result says it failed rather than loading the skill
 func skillViewFailed(content string) bool {
 	head, _, _ := strings.Cut(content, " (")
-	return failureOf(content) != "" || strings.HasPrefix(content, "[skill_view] ") && strings.Contains(head, " FAILED")
-}
-
-type summarizer func(name string, args map[string]any, content string, length, lines int) string
-
-// One line summaries of the tools whose calls say most
-var summarizers = map[string]summarizer{
-	"terminal": func(_ string, args map[string]any, content string, _, lines int) string {
-		code := "?"
-		if m := exitCode.FindStringSubmatch(content); m != nil {
-			code = m[1]
-		}
-		return fmt.Sprintf("[terminal] ran `%s` -> exit %s, %d lines output", clip(text(args, "command", ""), 80, 77), code, lines)
-	},
-	"read_file": func(_ string, args map[string]any, content string, length, _ int) string {
-		return fmt.Sprintf("[read_file] read %s from line %s (%s chars)", text(args, "path", "?"), text(args, "offset", "1"), strs.Thousands(length)) +
-			failureOf(content)
-	},
-	"write_file": func(_ string, args map[string]any, content string, _, _ int) string {
-		path := text(args, "path", "?")
-		if failed := failureOf(content); failed != "" {
-			return "[write_file] " + path + failed
-		}
-		written := "?"
-		if config.Truthy(args["content"]) {
-			written = strconv.Itoa(strings.Count(text(args, "content", ""), "\n") + 1)
-		}
-		return "[write_file] wrote to " + path + " (" + written + " lines)"
-	},
-	"search_files": func(_ string, args map[string]any, content string, _, _ int) string {
-		count := "?"
-		if m := totalCount.FindStringSubmatch(content); m != nil {
-			count = m[1]
-		}
-		return "[search_files] " + text(args, "target", "content") + " search for '" + text(args, "pattern", "?") + "' in " + text(args, "path", ".") +
-			" -> " + count + " matches"
-	},
-	"patch": func(_ string, args map[string]any, content string, length, _ int) string {
-		return fmt.Sprintf("[patch] %s in %s (%s chars result)", text(args, "mode", "replace"), text(args, "path", "?"), strs.Thousands(length)) +
-			failureOf(content)
-	},
-	"web_search": func(_ string, args map[string]any, content string, length, _ int) string {
-		return fmt.Sprintf("[web_search] query='%s' (%s chars result)", text(args, "query", "?"), strs.Thousands(length)) + failureOf(content)
-	},
-	"web_extract": func(_ string, args map[string]any, content string, length, _ int) string {
-		urls, _ := args["urls"].([]any)
-		first := "?"
-		if len(urls) > 0 {
-			switch u := urls[0].(type) {
-			case string:
-				first = u
-			case map[string]any:
-				first = text(u, "url", text(u, "href", "?"))
-			}
-		}
-		if len(urls) > 1 {
-			first += fmt.Sprintf(" (+%d more)", len(urls)-1)
-		}
-		return "[web_extract] " + first + " (" + strs.Thousands(length) + " chars)" + failureOf(content)
-	},
-	"delegate_task": func(_ string, args map[string]any, content string, length, _ int) string {
-		return "[delegate_task] '" + clip(text(args, "goal", ""), 60, 57) + "' (" + strs.Thousands(length) + " chars result)" + failureOf(content)
-	},
-	"execute_code": func(_ string, args map[string]any, _ string, _, lines int) string {
-		preview := strings.ReplaceAll(strs.Clip(text(args, "code", ""), 60), "\n", " ")
-		return fmt.Sprintf("[execute_code] `%s` (%d lines output)", preview, lines)
-	},
-	"skill_view": func(_ string, args map[string]any, content string, length, _ int) string {
-		skill := text(args, "name", "?")
-		failed := failureOf(content)
-		if failed == "" && skillViewFailed(content) {
-			failed = " FAILED"
-		}
-		keep := failed == ""
-		if summaryLine(content) {
-			keep = strings.Contains(content, contexts.SkillMarkerStart)
-		}
-		marker := ""
-		if skill != "?" && keep {
-			marker = " " + contexts.SkillPrunedMarker(skill)
-		}
-		return "[skill_view] name=" + skill + failed + " (" + strs.Thousands(length) + " chars)" + marker
-	},
-	"skills_list": func(_ string, args map[string]any, content string, length, _ int) string {
-		scope := ""
-		if category := text(args, "category", ""); category != "" {
-			scope = " category=" + category
-		}
-		listed := ""
-		var payload map[string]any
-		if json.Unmarshal([]byte(content), &payload) == nil {
-			switch count := payload["count"].(type) {
-			case float64:
-				listed = " " + strs.Count(int(count), "skill")
-			case bool:
-				listed = fmt.Sprintf(" %v skills", count)
-			}
-		}
-		return "[skills_list]" + scope + listed + failureOf(content) + " (" + strs.Thousands(length) + " chars)"
-	},
-	"skill_manage": func(_ string, args map[string]any, content string, length, _ int) string {
-		var summary string
-		if ops, ok := args["operations"].([]any); ok && len(ops) > 0 {
-			var rendered []string
-			for _, raw := range ops {
-				if op, ok := raw.(map[string]any); ok {
-					rendered = append(rendered, text(op, "action", "?")+" "+text(op, "name", "?"))
-				}
-			}
-			summary = "[skill_manage] " + strings.Join(rendered[:min(3, len(rendered))], "; ")
-			if len(ops) > 3 {
-				summary += fmt.Sprintf(" (+%d more)", len(ops)-3)
-			}
-		} else {
-			summary = "[skill_manage] " + text(args, "action", "?") + " " + text(args, "name", "?")
-		}
-		return summary + failureOf(content) + " (" + strs.Thousands(length) + " chars)"
-	},
-	"vision_analyze": func(_ string, args map[string]any, content string, length, _ int) string {
-		return "[vision_analyze] '" + strs.Head(text(args, "question", ""), 50) + "' (" + strs.Thousands(length) + " chars)" + failureOf(content)
-	},
-	"memory": func(_ string, args map[string]any, content string, _, _ int) string {
-		return fmt.Sprintf("[memory] %s on %s", text(args, "action", "?"), text(args, "target", "?")) + failureOf(content)
-	},
-	"todo_list": func(string, map[string]any, string, int, int) string { return "[todo] updated task list" },
-	"clarify": func(_ string, _ map[string]any, content string, _, _ int) string {
-		var payload struct {
-			Responses []struct {
-				Status   string `json:"status"`
-				Response any    `json:"user_response"`
-			} `json:"responses"`
-		}
-		var kept []string
-		if json.Unmarshal([]byte(content), &payload) == nil {
-			for _, r := range payload.Responses {
-				if r.Status != "answered" {
-					continue
-				}
-				values, ok := r.Response.([]any)
-				if !ok {
-					values = []any{r.Response}
-				}
-				for _, v := range values {
-					if s, ok := v.(string); ok && s != "" {
-						kept = append(kept, s)
-					}
-				}
-			}
-		}
-		if len(kept) == 0 {
-			return "[clarify] asked user a question"
-		}
-		var subject any = kept
-		if len(kept) == 1 {
-			subject = kept[0]
-		}
-		data, _ := json.Marshal(subject)
-		return contexts.Elide("[clarify] user responded: "+string(data), pruneMinChars-1)
-	},
-	"text_to_speech": func(_ string, _ map[string]any, content string, length, _ int) string {
-		return fmt.Sprintf("[text_to_speech] generated audio (%s chars)", strs.Thousands(length)) + failureOf(content)
-	},
-	"cronjob": func(_ string, args map[string]any, content string, _, _ int) string {
-		return "[cronjob] " + text(args, "action", "?") + failureOf(content)
-	},
-	"browser_navigate": browse,
-	"browser_click":    browse,
-	"browser_snapshot": browse,
-	"browser_type":     browse,
-	"browser_scroll":   browse,
-	"browser_vision":   browse,
-	"process_manage": func(_ string, args map[string]any, content string, _, _ int) string {
-		var payload map[string]any
-		_ = json.Unmarshal([]byte(content), &payload)
-		tail := payloadFailure(payload)
-		if tail == "" {
-			if code, ok := payload["exit_code"].(float64); ok && code != 0 && payload["completion_reason"] != "killed" {
-				tail = suffix("exit code "+strconv.Itoa(int(code)), "FAILED")
-			}
-		}
-		return "[process] " + text(args, "action", "?") + " session=" + text(args, "session_id", "?") + tail
-	},
-}
-
-// Summary of a call of a browser tool: the page or the element, and the size of what came back
-func browse(name string, args map[string]any, content string, length, _ int) string {
-	detail := ""
-	if url := text(args, "url", ""); url != "" {
-		detail = " " + url
-	} else if ref := text(args, "ref", ""); ref != "" {
-		detail = " ref=" + ref
-	}
-	return "[" + name + "]" + detail + " (" + strs.Thousands(length) + " chars)" + failureOf(content)
+	return tools.SummaryFailure(content) != "" || strings.HasPrefix(content, "[skill_view] ") && strings.Contains(head, " FAILED")
 }
 
 // Summary of a call an approval or a guard refused, below the shortest result worth pruning. false for any other call
@@ -387,41 +270,44 @@ func refusedSummary(name string, args map[string]any, content string) (string, b
 	default:
 		return "", false
 	}
-	target := text(args, "command", "")
+	target := tools.SummaryText(args, "command", "")
 	if target == "" {
-		target = text(args, "path", "")
+		target = tools.SummaryText(args, "path", "")
 	}
 	if target != "" {
-		target = " `" + clip(target, 60, 57) + "`"
+		target = " `" + tools.SummaryClip(target, 60, 57) + "`"
 	}
 	line := "[" + name + "]" + target + " " + outcome
 	return strs.Head(line, pruneMinChars-1), true
 }
 
-// One line summary of a call and its result
-func summarize(name, rawArgs, content string) string {
+// One line summary of a call and its result, the line the tool's own definition gives taken first
+func (c *compressor) line(name, rawArgs, content string) string {
+	var own func(tool string, args map[string]any, content string, length, lines int) (string, bool)
+	if c.env != nil {
+		own = c.env.Summary
+	}
+	return describe(name, rawArgs, content, own)
+}
+
+// One line summary of a call and its result: a refused call as refused, then the line own gives for the tool (nil for none), then the
+// tool with its arguments and the size of its result. Lines are counted on the output the result shows the model
+func describe(name, rawArgs, content string, own func(tool string, args map[string]any, content string, length, lines int) (string,
+	bool)) string {
 	args := argumentsOf(rawArgs)
 	if refused, ok := refusedSummary(name, args, content); ok {
 		return refused
 	}
 	length, lines := utf8.RuneCountInString(content), 0
-	if strings.TrimSpace(content) != "" {
-		lines = strings.Count(content, "\n") + 1
+	if output := outputText(name, content); strings.TrimSpace(output) != "" {
+		lines = strings.Count(output, "\n") + 1
 	}
-	if fn, ok := summarizers[name]; ok {
-		return fn(name, args, content, length, lines)
+	if own != nil {
+		if line, ok := own(name, args, content, length, lines); ok {
+			return line
+		}
 	}
-	keys := make([]string, 0, len(args))
-	for key := range args {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	first := ""
-	for _, key := range keys[:min(2, len(keys))] {
-		value := text(args, key, "null")
-		first += " " + key + "=" + strs.Head(value, 40)
-	}
-	return "[" + name + "]" + first + " (" + strs.Thousands(length) + " chars result)" + failureOf(content)
+	return "[" + name + "]" + shownArguments(rawArgs) + " (" + strs.Thousands(length) + " chars result)" + tools.SummaryFailure(content)
 }
 
 // Each call of the replies by its id, with its tool and arguments
@@ -445,7 +331,7 @@ func skillViews(messages []*sessionsv1.Message) map[string]string {
 			if call.GetName() != "skill_view" {
 				continue
 			}
-			if name := text(argumentsOf(call.GetArguments()), "name", ""); name != "" {
+			if name := tools.SummaryText(argumentsOf(call.GetArguments()), "name", ""); name != "" {
 				out[call.GetId()] = name
 			}
 		}
@@ -509,7 +395,7 @@ func protectedSkills(messages []*sessionsv1.Message, boundary int) map[string]bo
 			if call.GetName() != "skill_view" {
 				continue
 			}
-			name := strings.ToLower(text(argumentsOf(call.GetArguments()), "name", ""))
+			name := strings.ToLower(tools.SummaryText(argumentsOf(call.GetArguments()), "name", ""))
 			if name == "" {
 				continue
 			}
@@ -531,8 +417,21 @@ func stripToolImages(m *sessionsv1.Message) *sessionsv1.Message {
 	return out
 }
 
+// Tool and arguments of the call a tool result answers, unknown when no reply of the messages made it
+func callOf(m *sessionsv1.Message, byID map[string]*sessionsv1.ToolCall) (string, string) {
+	if call := byID[m.GetToolCallId()]; call != nil {
+		return call.GetName(), call.GetArguments()
+	}
+	return "unknown", ""
+}
+
+// Whether a tool result is the loaded text of a skill the prune spares
+func protectedSkill(name, args string, protected map[string]bool) bool {
+	return len(protected) > 0 && name == "skill_view" && protected[strings.ToLower(tools.SummaryText(argumentsOf(args), "name", ""))]
+}
+
 // Cuts the tool result at the index to its one line summary, the loaded text of a protected skill spared. Whether it changed it
-func demote(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.ToolCall, minChars int, protected map[string]bool) bool {
+func (c *compressor) demote(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.ToolCall, minChars int, protected map[string]bool) bool {
 	m := messages[i]
 	if !isTool(m) {
 		return false
@@ -545,20 +444,37 @@ func demote(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.T
 		return false
 	}
 	content := contexts.Text(m)
-	if content == "" || content == prunedPlaceholder || strings.HasPrefix(content, "[Duplicate tool output") || strings.HasPrefix(content, "[screenshot removed") ||
-		summaryLine(content) || utf8.RuneCountInString(content) <= minChars {
+	if !demotable(content, minChars) {
 		return false
 	}
-	call := byID[m.GetToolCallId()]
-	name, args := "unknown", ""
-	if call != nil {
-		name, args = call.GetName(), call.GetArguments()
-	}
-	if len(protected) > 0 && name == "skill_view" && protected[strings.ToLower(text(argumentsOf(args), "name", ""))] {
+	name, args := callOf(m, byID)
+	if protectedSkill(name, args, protected) {
 		return false
 	}
-	messages[i] = contexts.Rewritten(m, summarize(name, args, content))
+	messages[i] = contexts.Rewritten(m, c.line(name, args, content))
 	return true
+}
+
+// Cuts a tool result the model has not read yet down to its summary with the head and tail of its output, marked so it is never cut down
+// that way twice. A result the excerpt can't make shorter, such as one with images or one barely past the excerpt, is cut down as demote
+// cuts it, as an unread round over its share of the window must still give way. Whether it changed it
+func (c *compressor) demoteUnread(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.ToolCall, minChars int,
+	protected map[string]bool) bool {
+	m := messages[i]
+	if m.GetUnreadExcerpt() {
+		return false
+	}
+	content := contexts.Text(m)
+	name, args := callOf(m, byID)
+	if isTool(m) && len(m.GetMedia()) == 0 && demotable(content, minChars) && !protectedSkill(name, args, protected) {
+		if excerpt := unreadExcerpt(c.line(name, args, content), name, content); utf8.RuneCountInString(excerpt) < utf8.RuneCountInString(content) {
+			out := contexts.Rewritten(m, excerpt)
+			out.UnreadExcerpt = true
+			messages[i] = out
+			return true
+		}
+	}
+	return c.demote(messages, i, byID, minChars, protected)
 }
 
 // Older identical tool results replaced by a note that the newest carries the same, how many
@@ -631,9 +547,9 @@ func (c *compressor) sparedRound(messages []*sessionsv1.Message) (int, int) {
 		start--
 	}
 	share := int(float64(inputWindow(c.window, c.reserve)) * tailMaxContextFraction)
-	total := 0
+	total, image := 0, c.imageTokens()
 	for i := start; i < end; i++ {
-		total += c.budgetTokens(messages[i], true)
+		total += c.budgetTokens(messages[i], true, image)
 	}
 	if total <= share {
 		return start, end
@@ -647,18 +563,27 @@ func (c *compressor) pressureDemote(messages []*sessionsv1.Message, boundary, ke
 	sparedEnd int) int {
 	soft := c.softCeiling(keepTokens)
 	end := len(messages) - min(pressureKeep, len(messages))
-	start := max(0, boundary)
+	start, image := max(0, boundary), c.imageTokens()
 	region := func() int {
 		total := 0
 		for i := start; i < len(messages); i++ {
-			total += c.budgetTokens(messages[i], true)
+			total += c.budgetTokens(messages[i], true, image)
 		}
 		return total
 	}
 	spared := func(i int) bool { return i >= sparedStart && i < sparedEnd }
+	// Every result of the round the model has not read yet keeps the head and tail of its output when it must give way
+	unreadStart, unreadEnd := pendingRound(messages)
 	demoted := 0
 	shrink := func(i int) {
-		if !spared(i) && demote(messages, i, byID, minChars, nil) {
+		if spared(i) {
+			return
+		}
+		if i >= unreadStart && i < unreadEnd {
+			if c.demoteUnread(messages, i, byID, minChars, nil) {
+				demoted++
+			}
+		} else if c.demote(messages, i, byID, minChars, nil) {
 			demoted++
 		}
 	}
@@ -684,8 +609,8 @@ func (c *compressor) pressureDemote(messages []*sessionsv1.Message, boundary, ke
 				shrink(i)
 			}
 		}
-		if last >= 0 && !spared(last) && last >= boundary && region() > soft && demote(messages, last, byID, minChars, nil) {
-			demoted++
+		if last >= 0 && last >= boundary && region() > soft {
+			shrink(last)
 		}
 	}
 	if demoted > 0 {
@@ -710,7 +635,13 @@ func (c *compressor) pruneResults(messages []*sessionsv1.Message, keepCount, kee
 	}
 	pruned := dedupeResults(result)
 	protected := protectedSkills(result, boundary)
+	// An unread round too large to spare can straddle the boundary, and its results before it keep the same excerpt the rest is given
+	unreadStart, unreadEnd := pendingRound(result)
 	for i := 0; i < max(0, boundary); i++ {
+		demote := c.demote
+		if i >= unreadStart && i < unreadEnd {
+			demote = c.demoteUnread
+		}
 		if demote(result, i, byID, minChars, protected) {
 			pruned++
 		}
@@ -762,7 +693,7 @@ func demoteStaleTail(messages []*sessionsv1.Message, tailStart int, session stri
 			continue
 		}
 		line := recoveryLine(m.GetToolName(), length, session)
-		if skill := views[m.GetToolCallId()]; skill != "" && failureOf(content) == "" {
+		if skill := views[m.GetToolCallId()]; skill != "" && tools.SummaryFailure(content) == "" {
 			line += " " + contexts.SkillPrunedMarker(skill)
 		}
 		result[i] = contexts.Rewritten(m, line)

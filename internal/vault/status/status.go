@@ -45,6 +45,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case !source.Ready:
 			item.Mark = status.Off
 		}
+		if source.Missing != "" {
+			item.Notes = []string{source.Missing}
+		}
 		row.Rows = append(row.Rows, item)
 	}
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}

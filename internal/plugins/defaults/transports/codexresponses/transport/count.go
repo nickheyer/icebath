@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // countFields lists the Responses request fields that the input_tokens endpoint reads. The other fields shape the reply or how the reply
@@ -28,7 +28,7 @@ const countTimeout = 20 * time.Second
 // for the request. ChatGPT's Codex backend and the other endpoints that speak the Responses API do not offer this count, so Count returns
 // provider.ErrNoCount for them.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
-	if httpx.BaseHost(c.route.BaseURL) != "api.openai.com" {
+	if spec, hosted := c.kinds(cmp.Or(request.Config, c.r.config)); !spec.ResponsesCounts && !hosted.ResponsesCounts {
 		return 0, provider.ErrNoCount
 	}
 	p, err := c.prepare(ctx, request, nil)
@@ -96,5 +96,5 @@ func (c *client) Wired(ctx context.Context, request *provider.Request) (int, boo
 	if _, ok := p.body["context_management"]; !ok || !slices.ContainsFunc(items, checkpoint) {
 		return 0, false
 	}
-	return transport.Tokens(p.body), true
+	return p.tokens, true
 }

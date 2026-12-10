@@ -2,6 +2,7 @@ package tools
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -166,8 +167,8 @@ type Assembly struct {
 	Unlisted, Gone []string
 }
 
-// Name the session keeps the description of tool_search under
-const searchKept = "tool_search"
+// Name the session keeps the description of tool_search under, which a pin of the session's tools keeps beside the bytes of tool_search
+const KeptSearch = "tool_search"
 
 // What the session keeps of the description of tool_search: the text, how much of the tools it names and the groups it names with how many
 // tools each has
@@ -225,34 +226,187 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 		out.Definitions = Definitions(kept, env)
 		return out
 	}
-	held := env.kept(searchKept, func() string {
-		listing, form := root.listing(env, s, scope, out.Budget)
-		data, _ := json.Marshal(searchPin{Description: searchDescription(len(deferred), listing, form), Form: form, Groups: groups(deferred)})
-		return string(data)
-	})
-	var pin searchPin
-	if json.Unmarshal([]byte(held), &pin) != nil {
-		listing, form := root.listing(env, s, scope, out.Budget)
-		pin = searchPin{Description: searchDescription(len(deferred), listing, form), Form: form, Groups: groups(deferred)}
-	}
-	out.Form = pin.Form
-	if pin.Form != toolsearch.None {
-		live := groups(deferred)
-		for _, label := range slices.Sorted(maps.Keys(live)) {
-			if _, named := pin.Groups[label]; !named {
-				out.Unlisted = append(out.Unlisted, fmt.Sprintf("%s (%d)", label, live[label]))
-			}
-		}
-		for _, label := range slices.Sorted(maps.Keys(pin.Groups)) {
-			if _, still := live[label]; !still {
-				out.Gone = append(out.Gone, label)
-			}
-		}
-	}
+	pin := root.keptSearch(env, s, scope, out.Budget)
+	out.told(pin, deferred)
 	out.Deferred = deferred
 	out.Defs = append(listed, root.bridges(pin.Description, s.Default)...)
 	out.Definitions = Definitions(out.Defs, env)
 	return out
+}
+
+// What the session keeps of the description of tool_search, made the first time from the tools the scope has search find
+func (r *Registry) keptSearch(env *Env, s Searching, scope *searched, budget int) searchPin {
+	made := func() searchPin {
+		listing, form := r.listing(env, s, scope, budget)
+		return searchPin{Description: searchDescription(len(scope.order), listing, form), Form: form, Groups: groups(scope.order)}
+	}
+	held := env.kept(KeptSearch, func() string {
+		data, _ := json.Marshal(made())
+		return string(data)
+	})
+	var pin searchPin
+	if json.Unmarshal([]byte(held), &pin) != nil {
+		pin = made()
+	}
+	return pin
+}
+
+// Fills in how much of the tools search finds the kept description of tool_search names, the groups of tools search finds that it does not
+// name, and the groups it names that search finds no longer
+func (a *Assembly) told(pin searchPin, deferred []Def) {
+	a.Form, a.Unlisted, a.Gone = pin.Form, nil, nil
+	if pin.Form == toolsearch.None {
+		return
+	}
+	live := groups(deferred)
+	for _, label := range slices.Sorted(maps.Keys(live)) {
+		if _, named := pin.Groups[label]; !named {
+			a.Unlisted = append(a.Unlisted, fmt.Sprintf("%s (%d)", label, live[label]))
+		}
+	}
+	for _, label := range slices.Sorted(maps.Keys(pin.Groups)) {
+		if _, still := live[label]; !still {
+			a.Gone = append(a.Gone, label)
+		}
+	}
+}
+
+// Fits the assembly to the definitions the session's requests carry in place of those it made, such as those a pin of the session's tools
+// holds so a provider's prompt cache holds: the tools of the definitions in their order, a definition of a tool no registrant has left out.
+// While the definitions carry the three tools of tool search, each tool the assembly offered that they leave out is found by search, and
+// otherwise none is. What the three tools read of the session, and what the assembly tells of the search, follow the definitions
+func (r *Registry) Refit(env *Env, assembly *Assembly, definitions []map[string]any) {
+	root := r.root()
+	known := map[string]Def{}
+	var offered []Def
+	for _, def := range slices.Concat(assembly.Defs, assembly.Deferred) {
+		if _, seen := known[def.Name]; seen {
+			continue
+		}
+		known[def.Name] = def
+		if !toolsearch.Bridge(def.Name) {
+			offered = append(offered, def)
+		}
+	}
+	// A tool the assembly did not offer is the one of the session's profile among those of the name, which runs only while the session may
+	// use it
+	profile := env.Config.Profile()
+	for _, def := range root.Tools() {
+		if _, seen := known[def.Name]; !seen && def.Schema != nil && def.Handler != nil && (def.Profile == "" || def.Profile == profile) {
+			def.carried = true
+			// Nothing is asked ahead for a call of it the session may not make, which is refused as it runs
+			if prepare := def.Prepare; prepare != nil {
+				lacking := def
+				def.Prepare = func(ctx context.Context, call *Call) (Prepared, bool) {
+					if call.Env != nil && call.Env.Config != nil && root.lacked(call.Env, lacking) != "" {
+						return Prepared{}, false
+					}
+					return prepare(ctx, call)
+				}
+			}
+			known[def.Name] = def
+		}
+	}
+	defs := make([]Def, 0, len(definitions))
+	kept := make([]map[string]any, 0, len(definitions))
+	carried := map[string]bool{}
+	for _, definition := range definitions {
+		name := definitionName(definition)
+		def, ok := known[name]
+		if !ok || carried[name] {
+			continue
+		}
+		carried[name] = true
+		defs, kept = append(defs, def), append(kept, definition)
+	}
+	on := carried[SearchTool] && carried[DescribeTool] && carried[CallTool]
+	var deferred []Def
+	if on {
+		for _, def := range offered {
+			if !carried[def.Name] {
+				deferred = append(deferred, def)
+			}
+		}
+	}
+	scope := &searched{host: root, env: *env, settings: assembly.Searching, on: on, order: deferred, deferred: map[string]Def{},
+		listed: map[string]bool{}}
+	scope.env.search = nil
+	for _, def := range deferred {
+		scope.deferred[def.Name] = def
+	}
+	for _, def := range defs {
+		if !toolsearch.Bridge(def.Name) {
+			scope.listed[def.Name] = true
+		}
+	}
+	env.search = scope
+	assembly.Defs, assembly.Definitions, assembly.Deferred = defs, kept, deferred
+	assembly.On, assembly.Found, assembly.Tokens = on, len(deferred), 0
+	if len(deferred) > 0 {
+		assembly.Tokens = env.tokens("", Definitions(deferred, env))
+	}
+	if !on {
+		assembly.Form, assembly.Unlisted, assembly.Gone = "", nil, nil
+		return
+	}
+	assembly.Off, assembly.Muted = "", false
+	assembly.told(root.keptSearch(env, assembly.Searching, scope, assembly.Budget), deferred)
+}
+
+// Name of the tool a definition is of, as the model is sent it
+func definitionName(definition map[string]any) string {
+	function, _ := definition["function"].(map[string]any)
+	name, _ := function["name"].(string)
+	return name
+}
+
+// Tools the settings of the session of the env let it be offered, whatever their checks say now: those of its profile its place gets that
+// are set up and not turned off, and the three tools of tool search unless one of them is turned off. Those an assembly may carry or have
+// search find for the session, in the order the registrants give them
+func (r *Registry) Permitted(env *Env) []Def {
+	root := r.root()
+	off, profile := disabledSet(env.Config), env.Config.Profile()
+	place := root.Select(env.Config, env.Platform)
+	bridged := !root.bridgeOff(env.Config)
+	var out []Def
+	for _, def := range root.Tools() {
+		switch {
+		case def.Schema == nil || def.Handler == nil || off[def.Name] || def.Profile != "" && def.Profile != profile:
+		case toolsearch.Bridge(def.Name):
+			if bridged {
+				out = append(out, def)
+			}
+		case place.Holds(def.Name):
+			out = append(out, def)
+		}
+	}
+	return out
+}
+
+// Registrant whose tools a person can load again from scratch for a profile, such as the MCP servers a profile connects
+type Reloader interface {
+	// Times the tools of the profile were loaded again from scratch
+	Reloads(profile string) uint64
+}
+
+// Times the registrants loaded the tools of the profile again from scratch, together. A session of the profile takes the tools it is
+// offered whole, with every byte a reload changed, once the count moved
+func (r *Registry) Reloads(profile string) uint64 {
+	return r.root().reloads(profile)
+}
+
+// Times the registrants of this registry and of those nested in it loaded the tools of the profile again from scratch
+func (r *Registry) reloads(profile string) uint64 {
+	var n uint64
+	for _, registrant := range r.registrants {
+		switch at := registrant.(type) {
+		case *Registry:
+			n += at.reloads(profile)
+		case Reloader:
+			n += at.Reloads(profile)
+		}
+	}
+	return n
 }
 
 // About describes tool search status in a short phrase.

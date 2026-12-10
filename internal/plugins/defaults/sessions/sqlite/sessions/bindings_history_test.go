@@ -21,6 +21,7 @@ func historyCheck(st *store, t *testing.T, session, subject string, mayCreate bo
 
 // A missing row and a routed row are not history, and unrouted local history needs its owner and a caller that may create sessions
 func TestHistoryNeedsAnUnroutedRowItsOwnerAndCreate(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at) VALUES ('h-free', 'default', 'tui', 'tui', 1)`)
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, user_id, started_at) VALUES ('h-owned', 'default', 'cli', 'cli', 'uid:7', 1)`)
@@ -47,6 +48,7 @@ func second(_ bool, err error) error { return err }
 // A history-control binding decides alone, whatever the row's label, and its profile half is never compared, so a store that moved with
 // its home keeps its bindings
 func TestHistoryBindingDecidesAlone(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, user_id, started_at) VALUES ('h-bound', 'default', 'telegram', 'telegram', 'uid:9', 1)`)
 	binding := authority.ControlBinding("a-home-that-moved", "uid:7")
@@ -66,6 +68,7 @@ func TestHistoryBindingDecidesAlone(t *testing.T) {
 // With the transport registry's answer the claim check runs first: an unbound row passes only for its stamped owner in its own profile
 // or when the registry holds the caller, and a bound or routed row passes to the authorization
 func TestHistoryClaimCheckRunsFirst(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	yes, no := true, false
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at) VALUES ('h-free', 'default', 'tui', 'tui', 1)`)
@@ -87,6 +90,7 @@ func TestHistoryClaimCheckRunsFirst(t *testing.T) {
 // A claim binds unbound history to the actor inside the caller's write, and an import binds every session it creates to the owner of
 // this computer and lifts the deletion marker of an id it restores
 func TestHistoryClaimAndImportWriteTheBinding(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at) VALUES ('h-free', 'default', 'tui', 'tui', 1)`)
 	actor := authority.NewHistoryActor("default", "uid:7", true)
@@ -134,6 +138,7 @@ func sameOwner(t *testing.T, st *store, anchor, member string, rule *authority.O
 // A routed member of a chain is the anchor's history only with the anchor's exact user stamp, session key and chat id, which a real
 // continuation copies from its parent. A missing anchor or member is nobody's history
 func TestSameHistoryOwnerOfARoutedMember(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, row := range []struct{ id, user, key, chat string }{
 		{"r-anchor", "telegram:42", "agent:main:telegram:dm:42", "42"},
@@ -166,6 +171,7 @@ func TestSameHistoryOwnerOfARoutedMember(t *testing.T) {
 // an anchor that has no route itself, and its user stamp is empty or names the anchor's owner. A stamped member is never the history of
 // an anchor without a stamp
 func TestSameHistoryOwnerOfAnUnboundMember(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at) VALUES ('u-plain', 'default', 'desktop', 'desktop', 1)`)
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at) VALUES ('u-free', 'default', 'tui', 'tui', 1)`)
@@ -207,6 +213,7 @@ func TestSameHistoryOwnerOfAnUnboundMember(t *testing.T) {
 // name the same owner, whatever the row's label and stamp, and a bound anchor never reaches an unbound row, nor an unbound anchor a
 // bound one. Under the owner rule a binding a sign-in stored agrees with the binding of the owner of this computer
 func TestSameHistoryOwnerReadsTheBindings(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, id := range []string{"b-anchor", "b-same", "b-moved", "b-other", "b-free", "b-login"} {
 		fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, user_id, started_at) VALUES (?, 'default', 'telegram', 'telegram', 'telegram:9', 1)`, id)
@@ -244,6 +251,7 @@ func TestSameHistoryOwnerReadsTheBindings(t *testing.T) {
 // The delete walk takes a compression step only into history of the same owner: the continuation of an unstamped local session goes
 // with it, and a continuation that carries another owner's stamp stays
 func TestDeleteWalkStopsAtAnotherOwner(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, started_at, ended_at, end_reason)
 		VALUES ('w-first', 'default', 'tui', 'tui', 1, 2, ?)`, sessions.EndCompression)
@@ -273,6 +281,7 @@ func historyUnder(st *store, t *testing.T, session, subject string, native *bool
 // check passes both without the transport registry and the authorization allows them, while another subject, and the owner without the
 // rule, are refused. A claim reads the stamp of the row through the rule as well, and a refused claim binds nothing
 func TestHistoryReadsStampsAndBindingsThroughTheRule(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	rule := &authority.OwnerRule{HostSubject: "uid:7", LoginProviders: map[string]bool{"basic": true}}
 	no := false
@@ -311,6 +320,7 @@ func TestHistoryReadsStampsAndBindingsThroughTheRule(t *testing.T) {
 // and leaves the row with its owner. The binding a claim stores is the compact JSON array of the profile and the subject with every
 // character past ASCII escaped, which HistoryBinding returns byte for byte
 func TestHistoryOfASignInLabelAndARefusedClaim(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	alice, bob := `auth:v1:["basic","","alice"]`, `auth:v1:["basic","","bob"]`
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, user_id, started_at) VALUES ('l-label', 'default', 'desktop', 'desktop', 'basic:alice', 1)`)
@@ -351,6 +361,7 @@ func TestHistoryOfASignInLabelAndARefusedClaim(t *testing.T) {
 // Every label of a session that a user runs at this computer makes an unrouted row history, and so does the label of an import,
 // whichever of the two labels of the row carries it. The unrouted row of an API session is no history
 func TestHistoryOfEveryLocalLabelAndAnImport(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	rows := map[string][2]string{"e-import": {importSource, importSource}, "e-imported": {importSource, "webhook"},
 		"e-api": {authority.APISource, authority.APISource}}
@@ -370,6 +381,7 @@ func TestHistoryOfEveryLocalLabelAndAnImport(t *testing.T) {
 // A routed member carries the anchor's route only when each of its user stamp, session key and chat id is the anchor's as the rows
 // store them: a stored empty value and an absent one are two values, so neither row is the history of the other
 func TestSameHistoryOwnerTellsAnAbsentStampFromAnEmptyOne(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, id := range []string{"n-empty", "n-empty-copy"} {
 		fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, user_id, session_key, chat_id, started_at)
@@ -397,6 +409,7 @@ func TestSameHistoryOwnerTellsAnAbsentStampFromAnEmptyOne(t *testing.T) {
 // A member without a route and without a binding whose user stamp names the anchor's owner under the owner rule is the anchor's history,
 // and without the rule it is not, so the delete walk takes the continuation that a sign-in stamped only under the rule
 func TestSameHistoryOwnerAgreesOnAStampUnderTheRule(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	rule := &authority.OwnerRule{HostSubject: "uid:7", LoginProviders: map[string]bool{"basic": true}}
 	fencedExec(t, st, `INSERT INTO sessions (id, profile, source, surface, user_id, started_at, ended_at, end_reason)

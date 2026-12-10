@@ -58,23 +58,30 @@ func (c *compressor) moved() (int, bool) {
 	return without, without != c.threshold
 }
 
-// announce notifies the user when Provider start changes the trigger for the session's model. The profile gets one notice for each
-// provider, model and pair of triggers, in the first session with that change.
-func (c *compressor) announce() {
+// announce returns the change Provider start made to the trigger for the session's model that the user may not have heard of yet, nil for
+// none. tellStart tells it once the lock is let go. Called with the lock held
+func (c *compressor) announce() *startChange {
 	without, ok := c.moved()
 	if !ok || !c.s.enabled || !c.s.startNotice || c.notify == nil || c.env == nil || c.env.Config == nil {
-		return
+		return nil
 	}
 	change := startChange{provider: c.route.Provider, model: c.route.Model, without: without, with: c.threshold}
 	if change == c.announced {
-		return
+		return nil
 	}
 	c.announced = change
-	if recordStart(c.env.Config, change) {
-		c.notify(fmt.Sprintf("Sessions on %s are summarized at %s tokens instead of %s because Provider start applies the provider's threshold. "+
-			"Turn off Provider start in /settings under Long sessions › Summaries to use the Start at threshold instead.", change.model, strs.Thousands(change.with),
-			strs.Thousands(change.without)))
+	return &change
+}
+
+// tellStart notifies the user of a change Provider start made to the trigger. The profile gets one notice for each provider, model and pair
+// of triggers, in the first session with that change. Called without the lock
+func (c *compressor) tellStart(change startChange, cfg *config.Config, notify func(string)) {
+	if notify == nil || cfg == nil || !recordStart(cfg, change) {
+		return
 	}
+	notify(fmt.Sprintf("Sessions on %s are summarized at %s tokens instead of %s because Provider start applies the provider's threshold. "+
+		"Turn off Provider start in /settings under Long sessions › Summaries to use the Start at threshold instead.", change.model,
+		strs.Thousands(change.with), strs.Thousands(change.without)))
 }
 
 // recordStart records the change in the profile's notices and reports whether the change is new to the profile. A change that can't be

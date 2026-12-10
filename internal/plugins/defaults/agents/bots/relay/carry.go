@@ -94,11 +94,11 @@ func (f *follow) hand(ctx context.Context, target peers.Target) (mail.Receipt, b
 }
 
 // The delivery as the routes of the bots of the peer take it, from this icebath of the id given: the message as its sender wrote it, from
-// a bot of this icebath or a person on one of its profiles
+// a bot of this icebath or a person on one of its profiles, with the message of the exchange the chain of the bot counted it as
 func (f *follow) letter(icebath string) mail.Letter {
 	d := f.delivery
 	return mail.Letter{ID: d.ID, Text: d.Message, From: mail.Sender{Handle: d.Author.Handle, Name: d.Author.Name, Icebath: icebath,
-		Person: d.Author.Kind == mail.FromPerson}}
+		Person: d.Author.Kind == mail.FromPerson, Hops: d.Author.Hops}}
 }
 
 // The end of a delivery the peer did not take: refused by its bots for what they named, or not reached

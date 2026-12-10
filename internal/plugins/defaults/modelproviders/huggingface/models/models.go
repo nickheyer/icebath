@@ -206,7 +206,7 @@ func priced(entry map[string]any) *provider.Price {
 		return ""
 	}
 	price := provider.Price{Input: amount("input"), Output: amount("output"), CacheRead: amount("input_cache_read"),
-		CacheWrite: amount("input_cache_write"), Version: models.FromProvider}
+		CacheWrite: amount("input_cache_write"), CacheWriteLong: amount("input_cache_write_1h"), Version: models.FromProvider}
 	if price.Input == "" && price.Output == "" {
 		return nil
 	}

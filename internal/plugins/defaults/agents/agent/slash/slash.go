@@ -19,7 +19,7 @@ import (
 
 type Agent interface {
 	Title(sessionID, title string) (string, error)
-	Retry(sessionID string) error
+	Retry(ctx context.Context, sessionID string) error
 	Undo(sessionID string, count int) (string, error)
 	Approve(sessionID string, answer approvals.Answer) (int, error)
 	Deny(sessionID string, answer approvals.Answer) (int, error)
@@ -47,13 +47,13 @@ type Agent interface {
 	Approvals(sessionID, argument string) (string, error)
 	Profile(sessionID, name string) (string, error)
 	Diff(ctx context.Context, sessionID, argument string) (string, error)
-	Personality(sessionID, name string) (string, error)
+	Personality(ctx context.Context, sessionID, name string) (string, error)
 	Usage(ctx context.Context, sessionID, argument string) (string, error)
 	RefreshModels(ctx context.Context, sessionID string) error
 	Compact(ctx context.Context, sessionID, argument string) (string, error)
 	Context(ctx context.Context, sessionID, argument string) (string, error)
 	Agents(ctx context.Context, sessionID, argument string) (string, error)
-	Delegation(sessionID, argument string) (string, error)
+	Delegation(ctx context.Context, sessionID, argument string) (string, error)
 	// Values a hole of the agent's commands takes, by the kind asked: delegation, model, provider or account (server.Choice*)
 	Choices(ctx context.Context, cfg *config.Config, sessionID, kind string) []slash.Value
 	Review(ctx context.Context, sessionID, instructions string) (string, error)
@@ -149,7 +149,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 			Help: "Show what fills the model's context window", Run: c.context},
 		{Name: "agents", Aliases: []string{"tasks"}, Usage: "[pause|resume|status]",
 			Help: "Show running subagents, or pause new ones", Run: c.agents},
-		{Name: "delegation", Usage: "[name]", Help: "Choose where subagents run", Run: c.delegation, Values: c.places},
+		{Name: "delegation", Usage: DelegationUsage, Help: "Choose where subagents run", Run: c.delegation, Values: c.places},
 		{Name: "review", Usage: "[instructions]", Help: "Have a subagent review the work just discussed", Run: c.review},
 		{Name: "steer", Aliases: []string{"s"}, Usage: "<message>", Help: "Tell the agent and its subagents something at their next step", Run: c.steer},
 		{Name: "busy", Usage: BusyUsage, Help: "Choose what enter does in this session while the agent replies", Run: c.busy},
@@ -174,8 +174,8 @@ func (c commands) agents(ctx context.Context, call *slash.Call) (string, error) 
 	return c.agent.Agents(ctx, call.SessionID, call.Argument)
 }
 
-func (c commands) delegation(_ context.Context, call *slash.Call) (string, error) {
-	return c.agent.Delegation(call.SessionID, call.Argument)
+func (c commands) delegation(ctx context.Context, call *slash.Call) (string, error) {
+	return c.agent.Delegation(ctx, call.SessionID, call.Argument)
 }
 
 func (c commands) review(ctx context.Context, call *slash.Call) (string, error) {
@@ -212,13 +212,14 @@ func (c commands) steer(ctx context.Context, call *slash.Call) (string, error) {
 
 // Words the commands take, the same the slash list shows and the session's own commands of the same names show
 const (
-	ModelUsage     = "[model|reset] [--provider name] [--reasoning level] [--account name] [--global|--session|--once] [--refresh]"
-	ReasoningUsage = "[level|reset] [--model]"
-	BusyUsage      = "[queue|steer|interrupt|status|reset]"
-	FastUsage      = "[normal|fast|ultrafast|auto|cold|slow|on|off|toggle|status|reset] [--global]"
-	MoaUsage       = "[<message> | list | use <name> | off | reset]"
-	QueueUsage     = "[<message> | add <message> | list | edit N <message> | rm N | move A B | steer N | send | clear]"
-	GoalUsage      = "[<text> | -- <text> | draft <text> | status | show | pause | resume | clear | gate [list | add <command> | rm N | clear] | " +
+	ModelUsage      = "[model|reset] [--provider name] [--reasoning level] [--account name] [--global|--session|--once] [--refresh]"
+	ReasoningUsage  = "[level|reset] [--model]"
+	DelegationUsage = "[name] [now]"
+	BusyUsage       = "[queue|steer|interrupt|status|reset]"
+	FastUsage       = "[normal|fast|ultrafast|auto|cold|slow|on|off|toggle|status|reset] [--global]"
+	MoaUsage        = "[<message> | list | use <name> | off | reset]"
+	QueueUsage      = "[<message> | add <message> | list | edit N <message> | rm N | move A B | steer N | send | clear]"
+	GoalUsage       = "[<text> | -- <text> | draft <text> | status | show | pause | resume | clear | gate [list | add <command> | rm N | clear] | " +
 		"wait <pid> [reason] | unwait]"
 	SubgoalUsage = "[<text> | remove N | clear]"
 	gateUsage    = "[list | add <command> | rm N | clear]"
@@ -297,7 +298,7 @@ func (c commands) personality(ctx context.Context, call *slash.Call) (string, er
 	if call.Picks && strings.TrimSpace(call.Argument) == "" {
 		return c.agent.PickPersonality(ctx, call.SessionID)
 	}
-	return c.agent.Personality(call.SessionID, call.Argument)
+	return c.agent.Personality(ctx, call.SessionID, call.Argument)
 }
 
 func (c commands) profile(_ context.Context, call *slash.Call) (string, error) {
@@ -391,8 +392,8 @@ func (c commands) title(_ context.Context, call *slash.Call) (string, error) {
 	return c.agent.Title(call.SessionID, call.Argument)
 }
 
-func (c commands) retry(_ context.Context, call *slash.Call) (string, error) {
-	return "", c.agent.Retry(call.SessionID)
+func (c commands) retry(ctx context.Context, call *slash.Call) (string, error) {
+	return "", c.agent.Retry(ctx, call.SessionID)
 }
 
 func (c commands) undo(ctx context.Context, call *slash.Call) (string, error) {

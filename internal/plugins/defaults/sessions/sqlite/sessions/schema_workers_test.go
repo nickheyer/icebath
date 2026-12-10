@@ -6,6 +6,7 @@ import "testing"
 // each place answers once, and neither the execution nor its session is deleted while a row points at it. A takeover reads the live
 // executions by epoch, and a check reads the executions for one session, each through its own index
 func TestExecutionsAndReceiptsKeepTheirRules(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ledgerSession(t, db, "s1")
 	register := `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status, adoption_digest, last_sequence)

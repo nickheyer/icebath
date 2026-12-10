@@ -135,6 +135,8 @@ type SubagentResult struct {
 	Answer string
 	Usage  SubagentUsage
 	Model  string
+	// The turn's own conversation was compacted on its own while it ran
+	Compacted bool
 }
 
 // Tokens a turn took
@@ -325,7 +327,7 @@ func (s *Subagent) follow(ctx context.Context, wait time.Duration) *protocolv1.D
 				if s.failure != nil {
 					out.Failure = s.failure.Error()
 				} else {
-					out.Answer, out.Model = s.result.Answer, s.result.Model
+					out.Answer, out.Model, out.Compacted = s.result.Answer, s.result.Model, s.result.Compacted
 					usage := s.result.Usage
 					out.Usage = &protocolv1.DelegationUsage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite,
 						Output: usage.Output, Reasoning: usage.Reasoning}

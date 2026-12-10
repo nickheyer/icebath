@@ -224,6 +224,8 @@ message Attempt {
   string delivery = 25;
   // Outcome is delivered, waiting, given up or unknown. For a run, it sums up the delivery results
   string outcome = 26;
+  // The classifier's reason or the turn's code that ended it, such as rate_limit or truncated
+  string reason = 27;
 }
 
 message AttemptsRequest {

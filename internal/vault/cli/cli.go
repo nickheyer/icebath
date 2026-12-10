@@ -297,6 +297,8 @@ func managerWords(c *cli.Console, source *vaultv1.Source) string {
 		return c.Paint("In use", cli.Green)
 	case source.GetState() == "off":
 		return c.Paint("Off", cli.Dim)
+	case source.GetMissing() != "":
+		return c.Paint("Unavailable", cli.Dim) + ". " + source.GetMissing()
 	}
 	return c.Paint("Not installed", cli.Dim)
 }

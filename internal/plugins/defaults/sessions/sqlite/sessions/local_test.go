@@ -131,6 +131,7 @@ func localRolledBack(t *testing.T, st *store, what, event string, call func() er
 // route or request is invalid_params, the epoch comes before the replay, and a held route, a deleted id and a row without a receipt
 // refuse without writing anything
 func TestReserveReplaysAnExactRetryAndRefusesTheRest(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "local")
 	facet := bindings{st}
@@ -206,6 +207,7 @@ func TestReserveReplaysAnExactRetryAndRefusesTheRest(t *testing.T) {
 // row's project (upstream test_reserve_publishes_session_route_and_receipt_together, test_a_source_that_is_no_surface_stores_no_created_source,
 // test_row_cwd_follows_the_create_request, test_reservation_survives_reopen_and_replays, test_bindings_and_epochs_are_scope_isolated)
 func TestReserveStoresTheRowTheRouteAndTheReceiptWhole(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	st, _ := openTestStore(t, dir)
@@ -302,6 +304,7 @@ func TestReserveStoresTheRowTheRouteAndTheReceiptWhole(t *testing.T) {
 // test_client_env_retry_is_judged_by_the_frozen_rules, test_corrupt_stored_receipt_is_storage_unavailable,
 // test_receipt_is_storage_unavailable_without_a_receipt)
 func TestReserveJudgesARetryByItsIdentityAndItsFrozenRequest(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet := bindings{st}
@@ -389,6 +392,7 @@ func TestReserveJudgesARetryByItsIdentityAndItsFrozenRequest(t *testing.T) {
 // forward, moves the receipt, its segments and its route to the child, and moves the creation id's generation and revision forward. The
 // lineage reads follow it, and live work on the conversation refuses the next reset
 func TestResetTargetMovesTheReceipt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "local")
 	facet := bindings{st}
@@ -464,6 +468,7 @@ func TestResetTargetMovesTheReceipt(t *testing.T) {
 // id that is taken each refuse (upstream reset_local_target, _publish_child_session_row,
 // test_target_advance_allows_queued_follower_and_refuses_started_head)
 func TestResetTargetMakesTheChildFromThePolicy(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -535,6 +540,7 @@ func TestResetTargetMakesTheChildFromThePolicy(t *testing.T) {
 // An idle end stamps the open target only while no input waits on the conversation and no worker runs on either id, and a missing target
 // answers no row stamped whatever the reason (upstream test_end_idle_stamps_only_an_idle_open_target)
 func TestEndIdleEndsOnlyAnIdleTarget(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "local")
 	facet := bindings{st}
@@ -574,6 +580,7 @@ func TestEndIdleEndsOnlyAnIdleTarget(t *testing.T) {
 // The adoption arm binds unrouted local history of the profile to a new receipt with an adoption binding, refuses a row of another label
 // and history bound to another owner, and the adopted receipt validates
 func TestReserveAdoptsUnroutedLocalHistory(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "local")
 	facet := bindings{st}
@@ -628,6 +635,7 @@ func TestReserveAdoptsUnroutedLocalHistory(t *testing.T) {
 // A user stamp of the sender itself and a history-control binding naming the sender adopt, and each refusal leaves the row unrouted
 // (upstream test_legacy_arm_refusals, test_legacy_arm_binds_an_unrouted_local_row, validate_legacy_row, bind_legacy_target)
 func TestReserveAdoptionArmRefusesInItsOrder(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -696,6 +704,7 @@ func TestReserveAdoptionArmRefusesInItsOrder(t *testing.T) {
 // sender and request id. Each hop after a reset must carry the marker naming the session the reset ended (upstream legacy_lineage_root,
 // validate_local_lineage)
 func TestValidateLineageChecksTheRootAndEachResetHop(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -764,6 +773,7 @@ func TestValidateLineageChecksTheRootAndEachResetHop(t *testing.T) {
 // an adopted one without its receipt is storage_unavailable, a receipt that does not target the parent is storage_unavailable, and a
 // route that moved on is admission_conflict (upstream advance_local_target, _commit_local_target, publish_compression_child)
 func TestAdvanceReceiptMovesTheConversationToTheContinuation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -855,6 +865,7 @@ func TestAdvanceReceiptMovesTheConversationToTheContinuation(t *testing.T) {
 // creation id and sender and the route still targets the tip; the adoption moves the receipt and its route once, and the route keeps
 // what its own entry holds with the last step as its session (upstream adopt_untracked_compression, _commit_local_target)
 func TestAdoptCompressionAppendsUntrackedSteps(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "local")
 	facet := bindings{st}
@@ -917,6 +928,7 @@ func TestAdoptCompressionAppendsUntrackedSteps(t *testing.T) {
 // test_reserve_legacy_arm_is_one_write, test_adopt_untracked_compression_is_one_write, test_reset_target_is_one_write,
 // test_end_idle_is_one_write, test_release_handed_off_receipts_is_one_write)
 func TestLocalWritesRollBackWhole(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -982,6 +994,7 @@ func TestLocalWritesRollBackWhole(t *testing.T) {
 // time and id, and a session has history when it holds a message, an input, a worker execution or a child (upstream handoff_head,
 // local_receipt_ids, local_lineages, legacy_adoption_scan, binding_marks, target_has_history)
 func TestLocalReadsAnswerFromTheReceipts(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1096,6 +1109,7 @@ func localPlanSteps(t *testing.T, st *store, query string, args ...any) []string
 // test_an_out_of_range_chat_id_raises_the_drivers_overflow_error, test_an_unbindable_chat_id_raises_permanent_store_error_from_the_driver,
 // test_naive_binding_timestamp_uses_local_timezone)
 func TestReserveKeepsTheChatIDAsTextAndRefusesOneItCannotKeep(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1154,6 +1168,7 @@ func TestReserveKeepsTheChatIDAsTextAndRefusesOneItCannotKeep(t *testing.T) {
 // text as it was and inserts no row (upstream test_binding_receipt_and_reservation_replay_keep_stored_lineage,
 // test_binding_receipt_without_lineage_defaults_to_its_session)
 func TestReserveReplayKeepsTheStoredLineage(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1189,6 +1204,7 @@ func TestReserveReplayKeepsTheStoredLineage(t *testing.T) {
 // with other settings replays and leaves the stored settings as they were, and the adoption arm, whose row exists, keeps the settings
 // of that row
 func TestReserveStartsTheRowWithItsSettings(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1244,6 +1260,7 @@ func TestReserveStartsTheRowWithItsSettings(t *testing.T) {
 // stored value that is neither text nor null answers only for a retry that reads it (upstream same_create_retry, retry_matches,
 // commit_local_session)
 func TestReserveReadsTheFrozenEnvironmentOnlyWhenTheRetryNeedsIt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1291,6 +1308,7 @@ func TestReserveReadsTheFrozenEnvironmentOnlyWhenTheRetryNeedsIt(t *testing.T) {
 // moves the generation once and ends the conversation for good (upstream end_idle_local_session, end_idle_viewer_session,
 // end_idle_acp_session, _end_and_bump)
 func TestEndIdleStampsTheReasonItIsGiven(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1322,6 +1340,7 @@ func TestEndIdleStampsTheReasonItIsGiven(t *testing.T) {
 // executions, so a session with a long finished history is answered without reading that history (upstream
 // test_pending_and_idle_probes_do_not_scan_finished_history, its end_idle probe)
 func TestEndIdleProbeReadsOnlyLiveWork(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	steps := localPlanSteps(t, st, idleProbe, "s", "s", "t")
 	for _, table := range []string{"admissions", "worker_executions"} {
@@ -1338,6 +1357,7 @@ func TestEndIdleProbeReadsOnlyLiveWork(t *testing.T) {
 // none, a viewer close of another id never counts, and a receipt that moved to another row follows that row (upstream
 // test_boot_scan_returns_the_blob_scan_ids_for_every_receipt_shape)
 func TestBootIDsRestoresEveryReceiptShapeThatNeedsIt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1392,6 +1412,7 @@ func TestBootIDsRestoresEveryReceiptShapeThatNeedsIt(t *testing.T) {
 // The boot scan reads the creation id and the target of every receipt from idx_receipts_target alone and calls no JSON or LIKE function,
 // so it never reads the settings a receipt froze (upstream test_boot_scan_reads_targets_from_the_index_without_parsing_receipts)
 func TestBootIDsScanReadsTheTargetIndexOnly(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	steps := localPlanSteps(t, st, bootReceipts, sessions.EndCompression, closePrefix)
 	if !slices.ContainsFunc(steps, func(step string) bool { return strings.Contains(step, "COVERING INDEX idx_receipts_target") }) {
@@ -1440,6 +1461,7 @@ func TestBootIDsScanReadsTheTargetIndexOnly(t *testing.T) {
 // unchanged. A reservation under an id that is not the LocalID of its identity is kept, and its receipt never validates nor restores
 // (upstream test_validate_lineage_refuses_receipts_the_rows_do_not_support, test_restorable_judges_the_receipt_as_a_restore_would_commit_it)
 func TestValidateLineageRefusesAShapeTheRowsDoNotSupport(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1477,6 +1499,7 @@ func TestValidateLineageRefusesAShapeTheRowsDoNotSupport(t *testing.T) {
 // its own row alone. Marks reads the lineage owner only for an id that is marked (upstream
 // test_lineage_owner_and_conversation_ids_follow_the_receipt, test_marks_ids_and_lineages, test_target_has_history_counts_messages_and_children)
 func TestLineageOwnerFollowsTheReceiptLineageOnly(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1515,6 +1538,7 @@ func TestLineageOwnerFollowsTheReceiptLineageOnly(t *testing.T) {
 // entry (upstream test_adopt_untracked_compression_appends_the_steps_once, test_restorable_judges_the_receipt_as_a_restore_would_commit_it,
 // test_compression_steps_of_another_identity_are_not_adoptable, adoptable_compression, _routed_entry)
 func TestAdoptCompressionTakesEveryUntrackedStep(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")
@@ -1587,6 +1611,7 @@ func TestAdoptCompressionTakesEveryUntrackedStep(t *testing.T) {
 // No file of the store imports the gateway, so the store works out every identity of a local conversation, its id, its receipt and its
 // lineage, from the sessions host and its contracts alone (upstream test_runtime_storage_modules_import_without_loading_gateway)
 func TestLocalStoreImportsNoGateway(t *testing.T) {
+	t.Parallel()
 	gateway := "github.com/nickheyer/icebath/v2/internal/gateway"
 	names, err := filepath.Glob("*.go")
 	if err != nil {
@@ -1623,6 +1648,7 @@ func TestLocalStoreImportsNoGateway(t *testing.T) {
 // test_local_reset_refuses_over_live_compute_worker_but_not_a_queued_follower,
 // test_local_reset_stamps_ended_at_on_the_same_float_clock_as_started_at)
 func TestResetTargetWaitsForWorkersAndStampsTheEndAfterTheStart(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "local")

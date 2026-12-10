@@ -205,26 +205,36 @@ func (t *Tokenizers) Text(ctx context.Context, cfg *config.Config, route provide
 	if m := t.ready(ctx, cfg, route); m != nil {
 		return Count{Tokens: m.Text(text), How: Exact, By: m.Name()}
 	}
-	return Count{Tokens: contexts.Tokens(text), How: Estimated}
+	return Count{Tokens: contexts.EstimateText(text), How: Estimated}
 }
 
-// Tokens of a request for the route's model, the framing of the model's chat format with them: exact where its tokenizer is loaded,
-// estimated otherwise. Never waits
-func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
-	if m := t.ready(ctx, cfg, route); m != nil {
-		return Count{Tokens: m.Request(request), How: Exact, By: m.Name()}
+// Tokens one image costs the route's model: the price its provider's usage taught, the default while none is learned
+func (t *Tokenizers) ImagePrice(cfg *config.Config, route provider.Route) int {
+	if t.catalog == nil {
+		return provider.ImageTokens
 	}
-	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools), How: Estimated}
+	learned, _ := t.catalog.ImageCost(cfg, route)
+	return provider.ImagePrice(learned)
+}
+
+// Tokens of a request for the route's model, the framing of the model's chat format with them, each picture at the image price and the
+// reasoning the messages replay as replayed gives it, as Model.Request takes it: exact where its tokenizer is loaded, estimated otherwise.
+// Never waits
+func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route provider.Route, request Request, image int, replayed []int) Count {
+	if m := t.ready(ctx, cfg, route); m != nil {
+		return Count{Tokens: m.Request(request, image, replayed), How: Exact, By: m.Name()}
+	}
+	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools, image, replayed), How: Estimated}
 }
 
 // Tokens of a request as Request counts them, the model's tokenizer loaded first when nothing of it is to be downloaded, such as the
 // tokenizer a model file of this computer carries. One that must be downloaded starts in the background and the request is estimated
 // meanwhile. For a choice the exact number decides before the request goes out, such as the window a local model is loaded with
-func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
+func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provider.Route, request Request, image int) Count {
 	for _, s := range t.sources(ctx, cfg, route, true) {
 		m, err := t.wait(ctx, cfg, s, true)
 		if err == nil {
-			return Count{Tokens: m.Request(request), How: Exact, By: m.Name()}
+			return Count{Tokens: m.Request(request, image, nil), How: Exact, By: m.Name()}
 		}
 		if errors.Is(err, errNotKept) {
 			t.start(cfg, s)
@@ -234,16 +244,17 @@ func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provid
 			break
 		}
 	}
-	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools), How: Estimated}
+	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools, image, nil), How: Estimated}
 }
 
 // Measure counts a request's tokens for a decision that needs the exact number. The provider counts the request when Provider counting is
-// on and the provider has a count endpoint, within the context's deadline. Otherwise Request counts it.
-func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
+// on and the provider has a count endpoint, within the context's deadline. Otherwise Request counts it with the image price and the
+// reasoning replayed.
+func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route provider.Route, request Request, image int, replayed []int) Count {
 	if count, ok := t.asked(ctx, cfg, route, request); ok {
 		return count
 	}
-	return t.Request(ctx, cfg, route, request)
+	return t.Request(ctx, cfg, route, request, image, replayed)
 }
 
 // asked returns the provider's own count of a request. It returns false when Provider counting is off, the provider has no count
@@ -428,18 +439,19 @@ func (c *Counter) Text(text string) (int, bool) {
 	return n.Tokens, n.How == Exact
 }
 
-// Tokens of messages as the provider is sent them, the framing of the model's chat format with them, and whether the model's tokenizer
-// counted them
-func (c *Counter) Messages(messages []*sessionsv1.Message) (int, bool) {
+// Tokens of messages as the provider is sent them, the framing of the model's chat format with them, each picture at the image price and
+// the reasoning they replay as replayed gives it, and whether the model's tokenizer counted them
+func (c *Counter) Messages(messages []*sessionsv1.Message, image int, replayed []int) (int, bool) {
 	if m := c.host.ready(context.Background(), c.cfg, c.route); m != nil {
-		return m.Messages(messages), true
+		return m.Messages(messages, image, replayed), true
 	}
-	return contexts.Estimate(messages), false
+	return contexts.Estimate(messages, image, replayed), false
 }
 
-// Tokens of a whole request, and whether the model's tokenizer counted them
-func (c *Counter) Request(system string, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool) {
-	n := c.host.Request(context.Background(), c.cfg, c.route, Request{System: system, Messages: messages, Tools: definitions})
+// Tokens of a whole request priced as Messages prices its messages, and whether the model's tokenizer counted them
+func (c *Counter) Request(system string, messages []*sessionsv1.Message, definitions []map[string]any, image int, replayed []int) (int,
+	bool) {
+	n := c.host.Request(context.Background(), c.cfg, c.route, Request{System: system, Messages: messages, Tools: definitions}, image, replayed)
 	return n.Tokens, n.How == Exact
 }
 

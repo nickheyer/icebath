@@ -49,6 +49,7 @@ var importedAt = timestamppb.New(time.Unix(1_700_000_000, 0))
 // loop of parents is dropped, and a parent in neither the import nor the store leaves its child on its own; both are counted as detached
 // (upstream _attach_import_parents, test_maintenance_contract.py)
 func TestImportLinksParentsOnceEverySessionIsStored(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	session := func(id, parent, relation string) *sessionsv1.Transcript {
@@ -83,6 +84,7 @@ func TestImportLinksParentsOnceEverySessionIsStored(t *testing.T) {
 // only while the project is kept, and lifts the deletion marker of the id it restores (upstream _import_session_row,
 // _import_float_or_finite and _import_project_id; ruling 3.16)
 func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Filing(func(project string) bool { return project == "kept" })
@@ -149,6 +151,7 @@ func TestImportResetsTheRouteAndLiftsTheMarker(t *testing.T) {
 // of its session there, or by the agent and the file when it has none. The session keeps where it came from (upstream
 // import_foreign_history and _find_foreign_import_on_conn)
 func TestImportFindsAConversationImportedBefore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	foreign := func(path, id string) *sessionsv1.Transcript {
@@ -182,6 +185,7 @@ func TestImportFindsAConversationImportedBefore(t *testing.T) {
 // opens again a session that ended for a compression whose continuation it did not bring, while a session whose continuation came stays
 // closed (upstream export_session_lineage, test_portability_parity.py; CMP1's orphan reopen)
 func TestImportReopensAnOrphanAndExportMergesALineage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	chain := []*sessionsv1.Transcript{
 		{Session: &sessionsv1.Session{Id: "root", Source: "cli", Created: importedAt, Ended: importedAt, EndReason: sessions.EndCompression},
@@ -230,6 +234,7 @@ func TestImportReopensAnOrphanAndExportMergesALineage(t *testing.T) {
 // An import moves the last message a branch copied to the new row id of that message, and stores the reactions of each message in list
 // order, one for each author with the later one kept, leaving out a cleared mark; an export reads them back
 func TestImportKeepsTheBranchPointAndTheReactions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	given := &sessionsv1.Transcript{Session: &sessionsv1.Session{Id: "branched", Source: "cli", Created: importedAt, ForkAfterRowId: 41},
@@ -257,6 +262,7 @@ func TestImportKeepsTheBranchPointAndTheReactions(t *testing.T) {
 // the start becomes the time of the import, the read mark none, a message and a reaction the time of the write, and an end the latest
 // trusted time the session shows, so the session still reads as ended (upstream _import_session_row with coerce_epoch)
 func TestImportStoresNoTimeOutsideTheWindow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	// 2600 is past the 2262 that a count of nanoseconds reaches, and wraps to a time inside the window when it is counted that way
@@ -307,6 +313,7 @@ func TestImportStoresNoTimeOutsideTheWindow(t *testing.T) {
 // it already stores without touching it (upstream test_maintenance_contract.py: test_import_keeps_flags_and_restores_archived_messages,
 // test_import_counters_rebuilt_not_trusted, test_import_skips_existing_ids_and_rejects_invalid_payloads_wholesale)
 func TestImportKeepsTheFlagsAndSkipsAStoredID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	flagged := &sessionsv1.Transcript{Session: &sessionsv1.Session{Id: "flags", Source: "cli", Created: importedAt, Archived: true,
@@ -354,6 +361,7 @@ func TestImportKeepsTheFlagsAndSkipsAStoredID(t *testing.T) {
 // An import keeps a title whose source is outside the vocabulary as a user title, where upstream imports the title and leaves its source
 // out, and keeps a known source as given
 func TestImportKeepsATitleOfAnUnknownSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	if _, err := st.Import(ctx, "default", []*sessionsv1.Transcript{
@@ -387,6 +395,7 @@ func TestImportKeepsATitleOfAnUnknownSource(t *testing.T) {
 // An export gives the sessions in the order of their recency, the one that moved last first, and an imported session moves last at its
 // latest message (upstream export_all, test_export_all_orders_by_recency_and_filters_by_source)
 func TestExportOrdersByRecency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	at := func(offset int64) *timestamppb.Timestamp { return timestamppb.New(time.Unix(1_700_000_000+offset, 0)) }
@@ -425,6 +434,7 @@ func TestExportOrdersByRecency(t *testing.T) {
 // folder. The record reads both states in either store (upstream _import_float_or_finite "missing stays missing" and _import_project_id;
 // test_session_project_membership.py)
 func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	detached, folder, billed := storedSession(t, st, nil), storedSession(t, st, nil), storedSession(t, st, nil)
@@ -479,6 +489,7 @@ func TestImportKeepsAMissingCostAndADetach(t *testing.T) {
 // An export carries every column of the session's stored row, each under its own name, the backup line writes the columns the session
 // fields leave out, and an import resets them (upstream _export_row, test_maintenance_contract.py test_export_row_is_the_stored_row)
 func TestExportCarriesTheStoredRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -551,7 +562,7 @@ func (checkpointWire) Checkpointed(key string, carrier []byte) bool {
 	return key == "wire" && held
 }
 
-func (checkpointWire) Shed(key string, carrier []byte) ([]byte, bool) {
+func (checkpointWire) Shed(key string, _, carrier []byte) ([]byte, bool) {
 	if key != "wire" {
 		return carrier, false
 	}
@@ -562,6 +573,7 @@ func (checkpointWire) Shed(key string, carrier []byte) ([]byte, bool) {
 // newest keeps its own, a reply the import kept out of the model context keeps its checkpoint as in the donor and never counts as the
 // newest, and a carrier no transport sheds stays whole (upstream _portability.py _import_session_row and _prune_shadowed_checkpoints)
 func TestShedImportedDropsTheCheckpointsANewerReplyShadows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st, _ := openTestStore(t, t.TempDir())
 	reply := func(compacted bool) *sessionsv1.Message {

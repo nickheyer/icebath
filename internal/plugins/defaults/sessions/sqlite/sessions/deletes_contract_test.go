@@ -14,6 +14,7 @@ import (
 // test_delete_cascades_delegate_children_only, test_delete_cascades_recursive_delegate_chain,
 // test_delete_missing_removes_nothing_and_targets_empty)
 func TestSessionsContractDeleteTakesSubagentsAndLeavesBranches(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := storedSession(t, st, &sessionsv1.Session{Id: "sessions-del-par"})
@@ -52,6 +53,7 @@ func TestSessionsContractDeleteTakesSubagentsAndLeavesBranches(t *testing.T) {
 // (upstream test_delete_many_skips_unknown_ids, test_delete_many_refuses_batch_on_busy_delegate_descendant,
 // test_delete_many_cascades_and_retires_delegate_descendants, test_delete_many_refuses_whole_batch_on_one_busy_target)
 func TestSessionsContractDeletesByIDSkipWhatIsBusy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	made := func(id, parent string) string {

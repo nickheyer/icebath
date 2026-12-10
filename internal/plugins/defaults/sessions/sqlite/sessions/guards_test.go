@@ -14,6 +14,7 @@ import (
 // A lock or lease holder is judged dead only when it names a process that ended. A holder in another form names no process, so it
 // stays live until its row expires
 func TestHolderLivesOnlyJudgesANamedProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -74,6 +75,7 @@ func footprintIs(t *testing.T, st *store, id string, targets []string, children 
 // refusal names the field session_id, and settled work passes (upstream require_not_executing, require_target_advanceable, require_idle;
 // test_target_advance_allows_queued_follower_and_refuses_started_head, test_delete_refuses_outstanding_descendant_obligations)
 func TestGuardsRefuseLiveWork(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	for _, id := range []string{"idle", "queued", "started", "unknown", "registered", "running", "lost"} {
@@ -126,6 +128,7 @@ func TestGuardsRefuseLiveWork(t *testing.T) {
 // leases, and requireTargetAdvanceable lets a queued input through to the lock (upstream _require_transcript_unleased,
 // _check_transcript_write_guards, _stale_holder)
 func TestRequireUnleasedRefusesLiveLocksAndLeases(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	st, _ := openTestStore(t, dir)
@@ -223,6 +226,7 @@ func TestRequireUnleasedRefusesLiveLocksAndLeases(t *testing.T) {
 // as one salvaged from a damaged page, counts as none; then the latest started and the greatest id. An open session and a parent whose
 // only child is a branch have no step (upstream _CHAIN_STEP_SQL, _sql_session_last_active, _sql_freshest_of)
 func TestCompressionStepTakesTheFreshestContinuation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	step := func(parent string) string {
 		t.Helper()
@@ -281,6 +285,7 @@ func TestCompressionStepTakesTheFreshestContinuation(t *testing.T) {
 // local_lineage_owner; test_delete_footprint_contract.py, test_runtime_destructive_mutations.py
 // test_idle_delete_takes_every_delegate_and_fork_continuation)
 func TestDeleteFootprintWalksChainsSegmentsAndDelegates(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	walkSession(t, st, "lone", "", "", "")

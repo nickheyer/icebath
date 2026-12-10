@@ -37,6 +37,9 @@ func (p *page) page(id string) tea.Cmd {
 		// The frame's trailer shows the server's state, so turning it on or off does not move any row.
 		Status: func() string {
 			if srv := p.server(id); srv != nil {
+				if by := p.offWith(srv); by != "" && !p.switchedOff(srv) {
+					return "Off while " + by + " is off"
+				}
 				return stateWords(srv)
 			}
 			return ""
@@ -129,8 +132,12 @@ func (p *page) lines(id string) []line {
 			func(*cards.List) tea.Cmd { return p.install(id) }}})
 	}
 	toggle := &act{"Disable", "Disable the server and its file checks.", "disable", func(*cards.List) tea.Cmd { return p.turn(srv, false) }}
-	if srv.GetState() == lspconfig.Off {
-		toggle = &act{"Enable", "Start on the next edit to a supported file.", "enable", func(*cards.List) tea.Cmd { return p.turn(srv, true) }}
+	if p.switchedOff(srv) {
+		about := "Start on the next edit to a supported file."
+		if by := p.offWith(srv); by != "" {
+			about = "Turn it on. It starts once " + by + " is on too."
+		}
+		toggle = &act{"Enable", about, "enable", func(*cards.List) tea.Cmd { return p.turn(srv, true) }}
 	}
 	out = append(out, line{act: toggle})
 	// The options are the fields that lspconfig.Fields declares for the server entry, except the off switch, which the row above changes.

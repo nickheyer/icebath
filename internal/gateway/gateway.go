@@ -202,6 +202,9 @@ type Agent interface {
 	// Ends the session a chat leaves for the next session, with the given reason: its reply stops, its hooks learn that it ended, and
 	// their output goes to the next session
 	Leave(ctx context.Context, left, next, reason string) error
+	// Ends the session a chat leaves after a reply failed on it for outgrowing the model's context window, as Leave does for a reset, once
+	// next took the messages that waited behind that reply and, where it may, the failed message to send again. With next empty, left goes on
+	Outgrown(ctx context.Context, left, next string) (Outgrowth, error)
 	// Makes the session follow the current chat rules from now on. Each part replaces what the rules said before
 	Tune(ctx context.Context, session string, tuning Tuning) error
 	// Retracts the message a user sent the session, by the ID their chat app uses for it. If the agent has not read the message yet, it
@@ -236,6 +239,16 @@ type Speech interface {
 	Voiced(ctx context.Context, cfg *config.Config, path, format string) (string, bool)
 }
 
+// What the next session of a chat took from the session that outgrew the model's context window
+type Outgrowth struct {
+	// The message of the reply that failed is sent again in the next session. Message is its id in the chat app, empty for one that has
+	// none
+	Again   bool
+	Message string
+	// Messages that waited behind the reply that failed and go on in the next session
+	Carried int
+}
+
 // Chat rules for the session the chat talks to
 type Tuning struct {
 	// Extra instructions for the agent in that chat, on top of the instructions for every session. Empty adds nothing
@@ -252,6 +265,14 @@ type Tuning struct {
 // A user message in the form the agent receives
 type Said struct {
 	Text string
+	// The words the user typed alone, without what the chat adds above them for the agent, such as the other messages of a group chat,
+	// the message answered or the room's note. A session's title is made from them, and only they attach what their @ references name.
+	// Empty for a command, and when the user typed nothing, such as for a voice message alone, where the title is made from Written
+	Typed string
+	// The message as its writer wrote it, with the message it answers, their name in a group chat and its files, without the other
+	// messages of the chat or the room's note above it for the agent: what the session shows of it, and what the hooks and memory read.
+	// Empty when it is Text
+	Written string
 	// Message ID in the chat app, which the agent uses to find the message when the user retracts it there
 	ID string
 	// Name of the chat app where it was written. The app takes the session over when another client had it, for example the terminal
@@ -318,8 +339,9 @@ type Event struct {
 	Reasoning string
 	// Session status, when it changed
 	Standing *Standing
-	// The outcome for a message the user sent while the agent worked on a reply: TakenQueued, TakenSteered or TakenStopping. Tip is
-	// advice the agent gives a user the first time, for example which command changes that outcome. Empty when there is no tip
+	// The outcome for a message the user sent while the agent worked on a reply: TakenQueued, TakenSteered, TakenRedirected or
+	// TakenStopping. Tip is advice the agent gives a user the first time, for example which command changes that outcome. Empty when there
+	// is no tip
 	Taken string
 	Tip   string
 	// Reply progress so far: the model calls the reply made and the call limit, which is zero when unlimited. Model is the model its last
@@ -333,6 +355,9 @@ type Event struct {
 	// Summary line for a reply that ended, sent with the end of the reply: what its tool calls did, how long it took, its tokens and its
 	// cost. Empty when there is no summary. A chat gets it when the app settings ask for it
 	Summary string
+	// The reply failed because its session no longer fits the model's context window, however much it was shortened. It comes after the
+	// notice of the failure, and the chat goes on in a new session, which takes what waited behind the reply (Agent.Outgrown)
+	Exhausted bool
 }
 
 // The outcome for a message sent while the agent worked on a reply
@@ -341,6 +366,8 @@ const (
 	TakenQueued = "queued"
 	// The agent reads it at the next reply step
 	TakenSteered = "steered"
+	// It stopped the model request in flight, and the reply goes on with it
+	TakenRedirected = "redirected"
 	// It stops the reply, and is answered next
 	TakenStopping = "stopping"
 )

@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
@@ -199,8 +200,9 @@ func (c *Child) listen(r io.ReadCloser, read chan struct{}) {
 		if c.log != nil {
 			c.log.Write([]byte(line + "\n"))
 		}
+		// What is kept to say why it ended is shown on screens and in failures, masked as its log line is
 		c.mu.Lock()
-		if c.tail = append(c.tail, line); len(c.tail) > tailLines {
+		if c.tail = append(c.tail, redact.LogLine(redact.Logged(line))); len(c.tail) > tailLines {
 			c.tail = c.tail[len(c.tail)-tailLines:]
 		}
 		c.mu.Unlock()

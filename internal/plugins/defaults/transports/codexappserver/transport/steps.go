@@ -1,12 +1,15 @@
 package transport
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -97,17 +100,16 @@ func called(item appserver.Item) (*sessionsv1.ToolCall, bool) {
 	return &sessionsv1.ToolCall{Id: "codex_" + item.Type + "_" + item.ID, Name: name, Arguments: string(encoded)}, true
 }
 
-// The arguments of a call as JSON gives them, an object. Other JSON wrapped as one
+// The arguments of a call as JSON gives them, an object, kept as written so a number in them stays exact. Other JSON wrapped as one
 func object(raw json.RawMessage) any {
-	var value map[string]any
-	if json.Unmarshal(raw, &value) == nil && value != nil {
-		return value
+	raw = bytes.TrimSpace(raw)
+	switch {
+	case len(raw) == 0 || !json.Valid(raw) || string(raw) == "null":
+		return map[string]any{}
+	case raw[0] == '{':
+		return raw
 	}
-	var other any
-	if json.Unmarshal(raw, &other) == nil && other != nil {
-		return map[string]any{"arguments": other}
-	}
-	return map[string]any{}
+	return map[string]any{"arguments": raw}
 }
 
 var upper = regexp.MustCompile(`[A-Z]`)
@@ -261,15 +263,21 @@ func pictureOf(path string) *sessionsv1.Media {
 		return nil
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() > pictureSize {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > pictureSize {
 		return nil
 	}
 	kind := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
 	if !strings.HasPrefix(kind, "image/") {
 		return nil
 	}
-	data, err := os.ReadFile(path)
+	// The path is Codex's, so the file is read no further than a picture may be long, and kept only when its bytes are a picture's
+	file, err := os.Open(path)
 	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, pictureSize+1))
+	if err != nil || len(data) > pictureSize || !strings.HasPrefix(http.DetectContentType(data), "image/") {
 		return nil
 	}
 	return &sessionsv1.Media{MimeType: kind, Data: data}
@@ -286,7 +294,11 @@ func encodedPicture(raw json.RawMessage) *sessionsv1.Media {
 	if err != nil || len(data) > pictureSize {
 		return nil
 	}
-	return &sessionsv1.Media{MimeType: "image/png", Data: data}
+	kind := http.DetectContentType(data)
+	if !strings.HasPrefix(kind, "image/") {
+		return nil
+	}
+	return &sessionsv1.Media{MimeType: kind, Data: data}
 }
 
 // The plan Codex set, as a call of its plan tool and what the user reads of it

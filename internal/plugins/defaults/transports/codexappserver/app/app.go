@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -404,13 +405,19 @@ func (p *page) accountLines() []string {
 		return render.Blocks([]string{"Codex is not signed in."}, []string{render.Dim("Sign in below.", t)})
 	}
 	var head []string
-	switch {
-	case p.account.GetKind() == "apiKey":
+	switch kind := p.account.GetKind(); kind {
+	case "":
+		head = []string{"Codex needs no sign-in of its own, as the model provider its own settings name takes no OpenAI sign-in."}
+	case appserver.AccountAPIKey:
 		head = []string{"Signed in with an API key."}
-	case p.account.GetPlan() != "":
-		head = []string{"Signed in to ChatGPT " + p.account.GetPlan() + "."}
+	case appserver.AccountChatGPT:
+		head = []string{strings.TrimSpace("Signed in to ChatGPT "+p.account.GetPlan()) + "."}
+	case appserver.AccountBedrock:
+		head = []string{"Signed in to Amazon Bedrock."}
+	case appserver.AccountGoogleGCP:
+		head = []string{"Signed in to Google Cloud."}
 	default:
-		head = []string{"Signed in to ChatGPT."}
+		head = []string{"Signed in with " + kind + "."}
 	}
 	var limits []string
 	for _, limit := range p.account.GetLimits() {

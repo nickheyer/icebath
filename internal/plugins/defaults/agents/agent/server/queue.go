@@ -62,8 +62,13 @@ func (a *Agent) enqueue(ctx context.Context, id string, message queued, now, lat
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	item := r.said(message.text, false).admitted(a.admit(r, message.text))
+	// A message a command queues for its sender is written by them
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	from := message.byline
+	from.author = cmp.Or(from.author, by.author)
+	item := r.said(message.text, false).admitted(a.admit(r, message.text, from))
 	item.display, item.mixture, item.ticket = cmp.Or(message.display, item.display), message.mixture, message.ticket
+	item.byline = from
 	r.release()
 	r.push(item)
 	r.publishQueue()
@@ -221,15 +226,17 @@ func (a *Agent) editQueued(id string, p pick, text string) (string, []*agentv1.P
 				return "", errors.New("Subagents read that message already, so it can't change. Take it out and send another.")
 			}
 			a.settleAdmission(r, s.admission)
-			s.text, s.display, s.admission = text, "", a.admit(r, text)
+			// The new text is all its writer's own words, with nothing a chat put above them
+			s.text, s.display, s.byline = text, "", byline{author: s.author}
+			s.admission = a.admit(r, text, s.byline)
 		} else {
 			item := &r.queue[r.queuedAt(pending.GetId())]
 			if item.late {
 				return "", fmt.Errorf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n)
 			}
 			a.settleAdmission(r, item.admission)
-			item.text, item.display = text, ""
-			item.admission = a.admit(r, text)
+			item.text, item.display, item.byline = text, "", byline{author: item.author}
+			item.admission = a.admit(r, text, item.byline)
 		}
 		r.publishQueue()
 		return fmt.Sprintf("Waiting message %d is now “%s”.", n, strs.Line(text)), nil
@@ -342,7 +349,8 @@ func (a *Agent) steerQueued(ctx context.Context, id string, p pick) (string, []*
 		r.queue = slices.Delete(r.queue, at, at+1)
 		// The message starts no turn of its own any more, which what waited for that turn hears
 		q.ticket.end(turnEnd{})
-		moved = &steer{seq: q.seq, text: q.text, display: q.display, from: fromPerson, voice: q.voice, admission: q.admission, platform: q.platform}
+		moved = &steer{seq: q.seq, text: q.text, display: q.display, from: fromPerson, voice: q.voice, admission: q.admission, platform: q.platform,
+			byline: q.byline}
 		r.steering = append(r.steering, moved)
 		r.joined(q.asker.ID)
 		r.yield.Store(true)
@@ -501,15 +509,19 @@ func (a *Agent) restoreLeft(r *run, still func(admission string) bool) {
 	for _, q := range kept {
 		q.seq = 0
 		if q.carried {
-			q.admission, q.carried = a.admit(r, q.text), false
+			q.admission, q.carried = a.admit(r, q.text, q.byline), false
 		}
 		closed = closed || !q.idle
 		sent = sent || q.idle && q.mine()
 		q.idle = false
-		r.push(q)
+		if q.notice {
+			r.pushNotice(q)
+		} else {
+			r.push(q)
+		}
 	}
 	if closed && !sent {
-		r.hold(heldClosed, "")
+		r.holdQueue(heldClosed, "")
 		if slices.ContainsFunc(kept, queued.mine) {
 			a.notify(r, "What you sent before the session was closed waits in the queue. It goes with your next message, or /queue send sends it now.")
 		}

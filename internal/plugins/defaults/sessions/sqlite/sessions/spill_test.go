@@ -57,6 +57,7 @@ func spillRecorded(t *testing.T, st *store) []string {
 // nothing. A later delete that names a recorded result keeps the one candidate (upstream test_spillover_retirement_contract.py
 // test_a_delete_records_every_archive_its_rows_and_its_delegates_rows_name)
 func TestDeleteRecordsTheSavedResultsItsRowsName(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	root, keep := authoritySession(t, st), authoritySession(t, st)
@@ -99,6 +100,7 @@ func TestDeleteRecordsTheSavedResultsItsRowsName(t *testing.T) {
 // A delete that the store still matches records the saved results of what it removes, one whose check fails deletes nothing and records
 // nothing, and a delete refused for live work records nothing either, because the record shares the write that rolls back
 func TestOnlyACommittedDeleteRecordsSavedResults(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	checked, busy := authoritySession(t, st), authoritySession(t, st)
@@ -128,6 +130,7 @@ func TestOnlyACommittedDeleteRecordsSavedResults(t *testing.T) {
 // the sessions of another profile record nothing (upstream test_spillover_retirement_contract.py
 // test_a_bulk_delete_records_the_archives_of_the_sessions_it_removes)
 func TestProfileDeleteRecordsTheSavedResultsOfItsSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	first, second, kept := besideSession(t, st, "work", ""), besideSession(t, st, "work", ""), authoritySession(t, st)
 	spillAppend(t, st, first, plainMessage(sessionsv1.Role_ROLE_USER, "spillover/many-1.txt"))
@@ -145,6 +148,7 @@ func TestProfileDeleteRecordsTheSavedResultsOfItsSessions(t *testing.T) {
 // the runtime authority records those of its targets inside its write (upstream test_spillover_retirement_contract.py
 // test_a_prune_records_the_archives_of_the_ended_sessions_it_removes and test_a_runtime_delete_records_the_archives_of_its_targets)
 func TestSweepsAndRuntimeDeletesRecordSavedResults(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	old, open, commanded := authoritySession(t, st), authoritySession(t, st), authoritySession(t, st)
@@ -175,6 +179,7 @@ func TestSweepsAndRuntimeDeletesRecordSavedResults(t *testing.T) {
 // without a pointer and the bare folder word give nothing, and a store with no message gives no name (upstream
 // test_message_verbs_contract.py test_has_any_message_and_spillover_reference_rows_read_the_whole_scope; defect 7.12)
 func TestSpillReferencesReadEveryRow(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	if got, err := st.SpillReferences(ctx); err != nil || got == nil || len(got) != 0 {
@@ -209,6 +214,7 @@ func TestSpillReferencesReadEveryRow(t *testing.T) {
 // test_spillover_reference_rows_have_no_row_cap and test_message_reference_reads.py
 // test_spillover_reference_rows_stream_every_referencing_row)
 func TestSpillReferencesHaveNoRowCap(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	session := authoritySession(t, st)
 	spillAppend(t, st, session, plainMessage(sessionsv1.Role_ROLE_USER, "nothing to see"))
@@ -228,6 +234,7 @@ func TestSpillReferencesHaveNoRowCap(t *testing.T) {
 // is a SHA-256 digest in hex as a name stays apart from the media candidate with that key. Forgetting takes the spill candidates with the
 // keys and leaves a media candidate, a key no candidate has and every other spill candidate
 func TestRetiredSpillAndForgetSpill(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	digest := strings.Repeat("a", 64)

@@ -610,7 +610,7 @@ func (o *ops) walkKeys(roots []string) []string {
 		if !strings.HasPrefix(root, "/") && !filepath.IsAbs(root) {
 			root = join(o.base, root)
 		}
-		key := fmt.Sprintf("%p", o.env) + "\x00" + fold(posixClean(root))
+		key := fmt.Sprintf("%p", o.env) + "\x00" + fsx.Fold(posixClean(root))
 		if !slices.Contains(keys, key) {
 			keys = append(keys, key)
 		}
@@ -1070,11 +1070,11 @@ func (o *ops) broadRoot(root string) bool {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(o.base, p)
 		}
-		return fold(fsx.Resolved(p))
+		return fsx.Fold(fsx.Resolved(p))
 	}
 	target := normalized(root)
 	home, _ := os.UserHomeDir()
-	if target == fold(filepath.VolumeName(target)+string(filepath.Separator)) {
+	if target == fsx.Fold(filepath.VolumeName(target)+string(filepath.Separator)) {
 		return true
 	}
 	homeDir := normalized(home)

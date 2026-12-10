@@ -41,6 +41,12 @@ var layouts = []struct {
 // Version and release at the end of an Alpine package's name
 var apkVersion = regexp.MustCompile(`^(.+)-[0-9][^-]*-r[0-9]+$`)
 
+// What owns the program at the path when icebath does not, and the name it holds it under, from the image marker, the layouts of package
+// managers and the system's package database alone, whatever a stamp beside it says. Loose for none
+func Owner(exe string) (Method, string) {
+	return owner(exe)
+}
+
 // What owns the program at the path when icebath does not, and the name it holds it under: its image when the image's marker describes it,
 // a package manager by the place it keeps programs in, or the system's package database. Loose for none
 func owner(exe string) (Method, string) {

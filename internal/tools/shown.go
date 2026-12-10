@@ -53,6 +53,12 @@ func (d Def) project(cfg *config.Config, args map[string]any) map[string]any {
 // arguments, and cleared on every other call: a clone when a call changes, otherwise the message itself. The arguments stay as the model
 // wrote them
 func (r *Registry) Show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
+	// A message a pre_llm_call hook withheld shows what the user typed, which no model is sent
+	if typed := message.GetWithheld(); typed != "" && message.GetRole() == sessionsv1.Role_ROLE_USER {
+		shown := proto.CloneOf(message)
+		shown.Text = typed
+		return shown
+	}
 	calls := message.GetToolCalls()
 	if len(calls) == 0 {
 		return message

@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -14,20 +13,15 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// infoLines captures what the store logs at the info level and above while the test runs
-func infoLines(t *testing.T) *bytes.Buffer {
+// infoLines captures what the store logs at the info level and above while the test runs about a database file in the test's own folders
+func infoLines(t *testing.T) *logCapture {
 	t.Helper()
-	var out bytes.Buffer
-	was := log.Logger
-	log.Logger = zerolog.New(&out).Level(zerolog.InfoLevel)
-	t.Cleanup(func() { log.Logger = was })
-	return &out
+	return captureLog(t, zerolog.InfoLevel)
 }
 
 // readerOf returns the readers of the file the store has open
@@ -41,6 +35,7 @@ func readerOf(st *store) *sql.DB {
 // comes back, however long that takes. A release gives its permit back once however often it is called (upstream
 // test_search_burst_leaves_reads_and_writes_available and test_a_search_waits_for_a_permit_with_no_deadline)
 func TestAdmitHoldsAFifthSearchUntilAPermitReturns(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	b := budgetOf(path)
 	t.Cleanup(func() { leave(path) })
@@ -89,6 +84,7 @@ func TestAdmitHoldsAFifthSearchUntilAPermitReturns(t *testing.T) {
 // A search takes a permit of the file the store has open before it reads, and gives it back once it is done: with every permit out a
 // search whose context ends fails with the context's error, and one with a permit free answers
 func TestSearchWaitsForAPermit(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
@@ -122,6 +118,7 @@ func TestSearchWaitsForAPermit(t *testing.T) {
 // A read counts on the budget of its file from its start to its end: the reads, how many run at once and the most there were at once.
 // The release that ends a read counts it once however often it is called (upstream _PathReadBudget.note_borrow and note_return)
 func TestBorrowCountsTheReadsAndTheirPeak(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
@@ -164,6 +161,7 @@ func TestBorrowCountsTheReadsAndTheirPeak(t *testing.T) {
 // the context's error, and one that a reader given back serves counts as served (upstream test_a_wait_served_by_a_returned_reader_is_counted
 // and test_a_wait_that_runs_out_and_takes_the_writer_is_counted)
 func TestBorrowCountsTheWaitsForAReader(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
@@ -226,6 +224,7 @@ func TestBorrowCountsTheWaitsForAReader(t *testing.T) {
 // for a reader at once, then at most once a minute with the waits since its last line (upstream
 // test_the_stats_line_waits_one_window_after_the_first_read and test_pool_exhaustion_warns_once_per_window_with_a_count)
 func TestReadPoolLogsAtMostOnceAMinute(t *testing.T) {
+	t.Parallel()
 	out := infoLines(t)
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	b := budgetOf(path)
@@ -272,6 +271,7 @@ func TestReadPoolLogsAtMostOnceAMinute(t *testing.T) {
 // The stores of this process that have one database file open share its budget, and the budget goes with the last of them (upstream
 // _read_budget_for and its budget map, which keeps a budget only while a handle on the file lives)
 func TestABudgetIsSharedByTheStoresOfAFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -310,6 +310,7 @@ func TestABudgetIsSharedByTheStoresOfAFile(t *testing.T) {
 // Two spellings of one file share its budget. While any store has the file open the budget keeps every spelling resolved as it was, and
 // leave drops the budget and the spellings with the last store
 func TestLeaveDropsTheBudgetAfterTheLastStore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sessions.db")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {

@@ -86,6 +86,7 @@ func columnIn(table *sqlitex.Table, name string) (sqlitex.Column, bool) {
 // Every schema fragment runs in the design order and adds tables or objects to the ones before it, and the declared shape has every
 // table, column, index and trigger that the core, display and list revision fragments write
 func TestEveryFragmentDeclares(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	if err := registerFunctions(); err != nil {
 		t.Fatal(err)
@@ -184,6 +185,7 @@ func TestEveryFragmentDeclares(t *testing.T) {
 // idx_messages_platform_msg_id keys the messages on their session and then their chat app message id, and covers only the messages that
 // have a chat app message id
 func TestPlatformMessageIndexKeysSessionAndPlatformID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := declaredDB(t, "file::memory:")
 	if got := firstColumn(t, db, `SELECT name FROM pragma_index_info('idx_messages_platform_msg_id') ORDER BY seqno`); !slices.Equal(got,
@@ -211,6 +213,7 @@ func TestPlatformMessageIndexKeysSessionAndPlatformID(t *testing.T) {
 // No trigger reads or writes display_slot. The statement that inserts a row writes the slot once, a later row edit leaves the slot in
 // place, and an insert leaves transcript_revision unchanged because no trigger updates the inserted row
 func TestNoTriggerWritesTheDisplaySlot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	shape, err := declare(ctx)
 	if err != nil {
@@ -262,6 +265,7 @@ func TestNoTriggerWritesTheDisplaySlot(t *testing.T) {
 // The session list revision moves when a session is added or deleted and when a write changes a listed column. It stays when a write
 // changes another column or writes a listed column with its stored value
 func TestListRevisionMovesWithListedColumns(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	if !slices.Equal(listFields, []string{"id", "profile", "source", "surface", "session_key", "display_name", "model", "parent_session_id",
 		"relation", "started_at", "ended_at", "end_reason", "message_count", "tool_call_count", "cwd", "git_branch", "git_repo_root", "title",
@@ -337,6 +341,7 @@ func TestListRevisionMovesWithListedColumns(t *testing.T) {
 // Two usage reports under one key add up, a report under another billing mode makes a separate row, and an empty cost status or cost
 // source keeps the stored value. The upsert target is the declared primary key, so SQLite accepts the statement
 func TestUsageRowsKeyOnBillingMode(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := declaredDB(t, "file::memory:?_pragma=foreign_keys(1)")
 	exec := execer(t, db)
@@ -386,6 +391,7 @@ func TestUsageRowsKeyOnBillingMode(t *testing.T) {
 // A usage row takes the session billing mode only while the call stays on the session provider and base URL, and a call billed to its
 // own provider keeps that provider
 func TestUsageRowsTakeTheSessionModeOnTheSessionRoute(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		billed               sessions.BillingRoute
 		provider, base, mode string
@@ -409,6 +415,7 @@ func TestUsageRowsTakeTheSessionModeOnTheSessionRoute(t *testing.T) {
 // The usage writer keeps a main loop call billed on the session route, or billed to no provider, under the session billing mode, and a
 // call billed to another provider under an empty mode, so the store keeps two usage rows for the three calls
 func TestQueuedUsageKeysOnTheBillingMode(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	created, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "cli", Surface: "cli"})
@@ -452,6 +459,7 @@ func TestQueuedUsageKeysOnTheBillingMode(t *testing.T) {
 // only the leftover data tables for that index and keeps the data tables for every live index, and the index made again finds the stored
 // messages
 func TestOrphanSearchTablesAreDroppedForTheirIndexOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "state.db")
 	db := declaredDB(t, "file:"+path)
@@ -614,6 +622,7 @@ func staleStore(t *testing.T) *store {
 // drops the leftover tables of that index only, makes it again, and its backfill finds the stored messages, while the healthy trigram
 // index keeps its objects as they were
 func TestOpenRepairsOrphanSearchTables(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
@@ -678,6 +687,7 @@ func TestOpenRepairsOrphanSearchTables(t *testing.T) {
 // lock, clears the stale mark and the deferral record, and the backfill then finds the messages stored while they were detached. Where
 // the platform's scan finds other holders, or cannot tell, the open records the deferral and leaves the indexes detached
 func TestOpenRebuildsDetachedIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := staleStore(t)
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES (?, '{"attempts": 1}')`, deferralKey)
@@ -736,6 +746,7 @@ func TestOpenRebuildsDetachedIndexes(t *testing.T) {
 // and tries at once when they changed, which rebuilds the indexes and starts the backoff over. A halted file is never tried, and its
 // backoff starts over
 func TestRetryBackoffResetsWhenTheHoldersChange(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := staleStore(t)
 	r := retry{after: time.Now().Add(retryLongest), interval: retryLongest}
@@ -776,6 +787,7 @@ func TestRetryBackoffResetsWhenTheHoldersChange(t *testing.T) {
 // present, a record that does not read starting over, and waiting turning futile once the same processes kept the rebuild ten times over
 // half an hour. Escalation needs three deferrals spanning a minute
 func TestDeferralRecordCountsAndTurnsFutile(t *testing.T) {
+	t.Parallel()
 	stored := func(d deferral) string {
 		t.Helper()
 		data, err := json.Marshal(d)
@@ -841,6 +853,7 @@ func TestDeferralRecordCountsAndTurnsFutile(t *testing.T) {
 
 // The drift probe reads a file of the declared layout as current, and names each declared table a file lacks, without changing the file
 func TestDriftReasonNamesWhatTheFileLacks(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	current := declaredDB(t, "file:"+filepath.Join(dir, "current.db"))
@@ -861,6 +874,7 @@ func TestDriftReasonNamesWhatTheFileLacks(t *testing.T) {
 // and nothing that a later open would add or make again. The drift probe names a declared column that a file lacks and leaves the file
 // without it (upstream test_schema_sql_is_source_of_truth and test_probes_fail_on_missing_column)
 func TestOpenedStoreHoldsTheDeclaredLayout(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	want, err := declare(ctx, st.indexedKeys()...)
@@ -897,6 +911,7 @@ func TestOpenedStoreHoldsTheDeclaredLayout(t *testing.T) {
 
 // The rebuild lock lets one holder at a time rebuild. A holder in this process is never waited for, and a lock that was let go is taken
 func TestAdmissionLetsOneRebuildAtATime(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	release, held, _, err := fsx.LockRecorded(t.Context(), path+rebuildLock, 0)
 	if err != nil || !held {
@@ -930,6 +945,7 @@ func TestAdmissionLetsOneRebuildAtATime(t *testing.T) {
 // cap of merge commands on each index table the file has, passes over an index whose table is gone, and leaves the index finding every
 // message. Counts that are not above zero are refused
 func TestMergeLowersTheThresholdAndBoundsEachIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)

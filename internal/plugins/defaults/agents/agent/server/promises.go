@@ -54,10 +54,11 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 	logged.Str("session", r.sessionID()).Str("model", route.Model).Str("kind", kind).Int("results", resultsSince(history)).
 		Msgf("The reply ended on %s without a tool call, asking the model to act (%d/%d)", endedOn[kind], *sent, promiseRetries)
 	reply.FinishReason = sentBack
-	a.interim(ctx, settings, th, route, reply)
+	words := heldInterim(r, settings, th, reply)
 	if err := a.append(store, r, reply); err != nil {
 		return false, err
 	}
+	a.interim(ctx, settings, th, route, words)
 	if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: nudge, Display: "hidden"}); err != nil {
 		return false, err
 	}

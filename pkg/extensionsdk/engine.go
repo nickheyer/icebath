@@ -48,20 +48,22 @@ type Engine interface {
 	Maintain(ctx context.Context, messages []*Message) (bool, error)
 	// Whether the messages hold anything between what is always kept to compress
 	Compressible(ctx context.Context, messages []*Message) (bool, error)
-	// The messages compressed. nil stores nothing
+	// The messages compressed. nil stores nothing. Once ctx ended, as when icebath gave the compression up, what it answers is not taken
 	Compress(ctx context.Context, env *EngineEnv, request *EngineRequest) (*EngineResult, error)
-	// The messages with old tool results cut down without summarizing, and how many were: ContextEngine.Prunes
-	Prune(ctx context.Context, env *EngineEnv, messages []*Message, tokens int) ([]*Message, int, error)
+	// The messages with old tool results cut down without summarizing, and how many were: ContextEngine.Prunes. cold says the provider's
+	// cache of the prompt expired; the messages from turnStart on are the turn in progress, which icebath keeps whole (-1 for none)
+	Prune(ctx context.Context, env *EngineEnv, messages []*Message, tokens int, cold bool, turnStart int) ([]*Message, int, error)
 	// Messages the request is to carry in place of those given, picked from the whole session within the budget, and whether to keep those
 	// given: ContextEngine.Selects
 	Select(ctx context.Context, request, conversation []*Message, incoming *Message, budget int) ([]*Message, bool, error)
 	// Starts work ahead of the next compression as the session nears the trigger: ContextEngine.Prepares
 	Prepare(ctx context.Context, env *EngineEnv, messages []*Message, origin string) error
-	// Told a turn ended with the messages it left. A result to store in their place, nil for none: ContextEngine.Finishes
+	// Told a turn ended with the messages it left. A result to store in their place, nil for none: ContextEngine.Finishes. A result
+	// without messages stores nothing, its record naming the work's failure, if any
 	Finished(ctx context.Context, env *EngineEnv, messages []*Message) (*EngineResult, error)
 	// Status line shown while it compresses in the phase, from the default given. Empty shows none
 	Announce(ctx context.Context, phase, text string) (string, error)
-	// Told how the result of its last compression came to an end
+	// Told how the result of its last compression or Finished came to an end, or of a compression of the session another engine stored
 	Settled(ctx context.Context, outcome *EngineOutcome) error
 	// Told its last compression was given up for want of progress or time, so the next waits longer
 	TimedOut(ctx context.Context, failure, kind string, idle time.Duration) error
@@ -88,7 +90,7 @@ func (EngineBase) Maintain(context.Context, []*Message) (bool, error)  { return 
 func (EngineBase) Compressible(context.Context, []*Message) (bool, error) {
 	return true, nil
 }
-func (EngineBase) Prune(_ context.Context, _ *EngineEnv, messages []*Message, _ int) ([]*Message, int, error) {
+func (EngineBase) Prune(_ context.Context, _ *EngineEnv, messages []*Message, _ int, _ bool, _ int) ([]*Message, int, error) {
 	return messages, 0, nil
 }
 func (EngineBase) Select(context.Context, []*Message, []*Message, *Message, int) ([]*Message, bool, error) {
@@ -192,12 +194,14 @@ type ContextEngine struct {
 	Prunes    bool
 }
 
-// Engines of the sessions icebath opened, by handle, and the snapshots they kept
+// Engines of the sessions icebath opened, by handle, and the snapshots they kept: the newest of each engine, which every try of a
+// compression that was given up puts back, so a restore leaves it in place until the next snapshot or the end of the engine
 type sessions struct {
 	mu        sync.Mutex
 	made      int
 	open      map[string]Engine
 	snapshots map[string]func()
+	newest    map[string]string
 }
 
 // Engine of the handle, the protocol's unknown failure for one this process does not hold, which icebath opens again
@@ -252,7 +256,7 @@ func (c ContextEngine) bind() (*binding, error) {
 		commands[bound.key] = bound
 		spec.Commands = append(spec.Commands, bound.spec.(*protocolv1.Command))
 	}
-	open := &sessions{open: map[string]Engine{}, snapshots: map[string]func(){}}
+	open := &sessions{open: map[string]Engine{}, snapshots: map[string]func(){}, newest: map[string]string{}}
 	// An answer with the engine's figures as they stand
 	stated := func(engine Engine, err error) (proto.Message, error) {
 		if err != nil {
@@ -332,7 +336,8 @@ func (c ContextEngine) bind() (*binding, error) {
 			result, err := engine.Finished(ctx, asked.GetEnv(), asked.GetMessages())
 			return resulted(engine, result, err)
 		case *protocolv1.EnginePrune:
-			messages, pruned, err := engine.Prune(ctx, asked.GetEnv(), asked.GetMessages(), int(asked.GetTokens()))
+			messages, pruned, err := engine.Prune(ctx, asked.GetEnv(), asked.GetMessages(), int(asked.GetTokens()), asked.GetCold(),
+				int(asked.GetTurnStart()))
 			if err != nil {
 				return nil, err
 			}
@@ -363,6 +368,8 @@ func (c ContextEngine) bind() (*binding, error) {
 		case *protocolv1.EngineEnd:
 			open.mu.Lock()
 			delete(open.open, asked.GetHandle())
+			delete(open.snapshots, open.newest[asked.GetHandle()])
+			delete(open.newest, asked.GetHandle())
 			open.mu.Unlock()
 			return nil, engine.End(ctx, asked.GetMessages())
 		case *protocolv1.EngineSnapshot:
@@ -373,13 +380,14 @@ func (c ContextEngine) bind() (*binding, error) {
 			open.mu.Lock()
 			open.made++
 			snapshot := "snapshot" + strconv.Itoa(open.made)
+			delete(open.snapshots, open.newest[asked.GetHandle()])
+			open.newest[asked.GetHandle()] = snapshot
 			open.snapshots[snapshot] = restore
 			open.mu.Unlock()
 			return &protocolv1.EngineSnapshotted{Snapshot: snapshot}, nil
 		case *protocolv1.EngineRestore:
 			open.mu.Lock()
 			restore := open.snapshots[asked.GetSnapshot()]
-			delete(open.snapshots, asked.GetSnapshot())
 			open.mu.Unlock()
 			if restore != nil {
 				restore()
@@ -391,9 +399,10 @@ func (c ContextEngine) bind() (*binding, error) {
 				return nil, wire.Unknown("context engine %s has no tool %s", name, asked.GetTool())
 			}
 			run := asked.GetRun()
+			var use []string
 			text, err := tool.Run(ctx, engine, ToolCall{Args: run.GetArgs().AsMap(), CallID: run.GetCall(), SessionID: run.GetSession(),
-				Cwd: run.GetCwd()})
-			return &protocolv1.Text{Text: text}, err
+				Cwd: run.GetCwd(), use: &use})
+			return &protocolv1.ToolResult{Text: text, DataUse: use}, err
 		}
 		return nil, unserved("context engine", name, request)
 	}}, nil

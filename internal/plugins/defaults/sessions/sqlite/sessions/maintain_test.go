@@ -104,6 +104,7 @@ func liveAlone(seconds string) repairLine {
 // and the donor ends for the repair, while an orphan without a donor stays as it was. On the next run the repaired session is no orphan,
 // and an orphan that can't be repaired alone leaves the repair nothing to do
 func TestOrphanRepairListsOnADryRunAndRepairsWithout(t *testing.T) {
+	t.Parallel()
 	st, _ := orphanIncident(t)
 	orphanRow(t, st, "far", map[string]any{"user_id": "u9", "started_at": 20000.0, "last_activity_at": 21000.0})
 	for range 2 {
@@ -137,6 +138,7 @@ func TestOrphanRepairListsOnADryRunAndRepairsWithout(t *testing.T) {
 // donor that fell quiet 1000 seconds before the orphan started is none within the default window or a narrower one, which the repair
 // tells in the seconds of that window and changes nothing for, and the donor of a window of 1200 seconds the orphan takes the key of
 func TestOrphanRepairTakesTheWindowOfTheRequest(t *testing.T) {
+	t.Parallel()
 	st, _ := orphanIncident(t)
 	fencedExec(t, st, `UPDATE sessions SET started_at = 6000 WHERE id = 'live'`)
 	before := columnsOf(t, st, "live", "stale")
@@ -161,6 +163,7 @@ func TestOrphanRepairTakesTheWindowOfTheRequest(t *testing.T) {
 // A keyed session of another profile is never the donor, whether the request names the orphan's profile or every profile, and a profile
 // whose sessions all keep their chat identity leaves the repair nothing to do. Neither run changes a session
 func TestOrphanRepairKeepsToTheProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := orphanIncident(t)
 	fencedExec(t, st, `UPDATE sessions SET profile = 'work' WHERE id = 'stale'`)
 	before := columnsOf(t, st, "live", "stale")
@@ -178,6 +181,7 @@ func TestOrphanRepairKeepsToTheProfile(t *testing.T) {
 // An orphan that changed between the check and its repair is told as not repaired, in the tone of a warning that the count of the repaired
 // takes too, and the orphan and its donor keep what they had
 func TestOrphanRepairTellsOfAnOrphanThatChanged(t *testing.T) {
+	t.Parallel()
 	st, _ := orphanIncident(t)
 	keyed := func(line string) {
 		if strings.Contains(line, " takes the chat key ") {
@@ -201,6 +205,7 @@ func TestOrphanRepairTellsOfAnOrphanThatChanged(t *testing.T) {
 // A store with no orphan leaves the repair nothing to do, on a dry run too, and tells no line: a keyed session with messages and an
 // unkeyed one without messages are no orphans
 func TestOrphanRepairWithoutOrphansHasNothingToDo(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, dry := range []bool{false, true} {
 		lines, err := maintainedOrphans(t, st, &sessionsv1.MaintainRequest{Profile: "default", DryRun: dry}, nil)

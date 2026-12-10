@@ -24,11 +24,18 @@ const (
 // windowTTL is how long a window found for a route is used before it is found again.
 const windowTTL = 5 * time.Minute
 
+// windowsKept is how many routes the windows found are kept for; past it every one is dropped
+const windowsKept = 512
+
 type windowKey struct{ provider, kind, model, base, key string }
 
+// windowHit is the window last found for a route, whether it was DefaultContext because no source states one, what the profile's overrides
+// stated about the window then, and when it was found: zero once forgotten, so it is found again while Assumed still reads it
 type windowHit struct {
-	window int
-	at     time.Time
+	window  int
+	at      time.Time
+	assumed bool
+	pins    windowPins
 }
 
 // WindowSet returns the context window the profile's overrides set for the route's model, otherwise for every model on its provider. ok
@@ -43,33 +50,74 @@ func (m *Models) WindowSet(cfg *config.Config, route provider.Route) (int, bool)
 // ContextLength returns the tokens the route's model takes in at once: the window the profile's overrides set, otherwise the window the
 // provider's listing states, then a window a refusal of the provider taught, then the models.dev registry's window, then the window a
 // server on this machine reports, otherwise DefaultContext. A window a refusal taught is also the most the listing's or the registry's
-// window can give. The window found is used for five minutes, or until a window is learned or forgotten.
+// window can give. The window found is used for five minutes, or until a window is learned or forgotten or the overrides state another.
 func (m *Models) ContextLength(ctx context.Context, cfg *config.Config, route provider.Route) int {
-	s := m.of(cfg)
-	key := windowKey{route.Provider, route.Spec, route.Model, strings.TrimRight(route.BaseURL, "/"), m.identity(cfg, route)}
-	s.mu.Lock()
-	hit, ok := s.windows[key]
-	s.mu.Unlock()
-	if ok && time.Since(hit.at) < windowTTL {
-		return hit.window
-	}
-	n := m.contextLength(ctx, cfg, route)
-	s.mu.Lock()
-	s.windows[key] = windowHit{n, time.Now()}
-	s.mu.Unlock()
+	n, _ := m.Window(ctx, cfg, route)
 	return n
 }
 
-func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route provider.Route) int {
+// Window returns the window ContextLength gives and whether it is DefaultContext assumed because no source states a window, the route
+// having no model included. The answer is kept for the route, so Assumed reads it later. Inside the offline scope a window found is
+// returned without being kept, so an offline read never relabels a route.
+func (m *Models) Window(ctx context.Context, cfg *config.Config, route provider.Route) (int, bool) {
+	s := m.of(cfg)
+	key := m.windowFor(cfg, route)
+	pins := m.pins(cfg, route)
+	s.mu.Lock()
+	hit, ok := s.windows[key]
+	s.mu.Unlock()
+	if ok && hit.pins == pins && time.Since(hit.at) < windowTTL {
+		return hit.window, hit.assumed
+	}
+	n, assumed := m.contextLength(ctx, cfg, route, pins)
+	if IsOffline(ctx) {
+		return n, assumed
+	}
+	s.mu.Lock()
+	if _, kept := s.windows[key]; !kept && len(s.windows) >= windowsKept {
+		clear(s.windows)
+	}
+	s.windows[key] = windowHit{window: n, at: time.Now(), assumed: assumed, pins: pins}
+	s.mu.Unlock()
+	return n, assumed
+}
+
+// Assumed reports whether the window last found for the route, at any age, is the window given and was assumed because no source states
+// one.
+func (m *Models) Assumed(cfg *config.Config, route provider.Route, window int) bool {
+	s := m.of(cfg)
+	key := m.windowFor(cfg, route)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hit, ok := s.windows[key]
+	return ok && hit.assumed && hit.window == window
+}
+
+func (m *Models) windowFor(cfg *config.Config, route provider.Route) windowKey {
+	return windowKey{route.Provider, route.Spec, route.Model, strings.TrimRight(route.BaseURL, "/"), m.identity(cfg, route)}
+}
+
+// contextLength finds the route's window, and warns once when the window its own entry or its provider's entry for every model sets
+// differs from the window its provider states. pins is what the profile's overrides state about the window.
+func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route provider.Route, pins windowPins) (int, bool) {
 	if strings.TrimSpace(route.Model) == "" {
-		log.Info().Msgf("A context window was requested without a model, so %s tokens, the default window, was used", strs.Thousands(DefaultContext))
-		return DefaultContext
+		logged := log.Info()
+		if IsOffline(ctx) {
+			logged = log.Debug()
+		}
+		logged.Msgf("A context window was requested without a model, so %s tokens, the default window, was used", strs.Thousands(DefaultContext))
+		return DefaultContext, true
 	}
 	if n := m.Facts(ctx, cfg, route).Window; n > 0 {
-		return n
+		if pin := cmp.Or(pins.own, pins.every); pin == n && !IsOffline(ctx) {
+			m.warnPin(cfg, route, pin, m.Advertised(ctx, cfg, route))
+		}
+		return n, false
 	}
-	m.defaulted(cfg, route)
-	return DefaultContext
+	if !IsOffline(ctx) {
+		m.defaulted(cfg, route)
+	}
+	return DefaultContext, true
 }
 
 // Largest returns the window the route's provider accepts for the model when a request asks for a window above ContextLength. It is 0
@@ -107,9 +155,12 @@ func (m *Models) defaulted(cfg *config.Config, route provider.Route) {
 	}
 }
 
-// forgetWindows forgets the windows found for routes, so they are found again.
+// forgetWindows forgets the windows found for routes, so they are found again. Each stays for Assumed until it is found again.
 func (s *state) forgetWindows() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	clear(s.windows)
+	for key, hit := range s.windows {
+		hit.at = time.Time{}
+		s.windows[key] = hit
+	}
 }

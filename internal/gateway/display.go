@@ -37,9 +37,10 @@ var stillPhrases = []string{"still on it", "still working through it", "this is 
 
 // How an answer to a message sent while the agent works begins and ends, by what became of the message
 var ackWords = map[string][2]string{
-	TakenQueued:   {"⏳ Queued for after this reply", ". Your message is answered after the current reply."},
-	TakenSteered:  {"⏩ Steered into the current reply", ". The agent reads your message at its next step."},
-	TakenStopping: {"⚡ Stopping the current reply", ". Your message is answered next."},
+	TakenQueued:     {"⏳ Queued for after this reply", ". Your message is answered after the current reply."},
+	TakenSteered:    {"⏩ Steered into the current reply", ". The agent reads your message at its next step."},
+	TakenRedirected: {"↪ Redirected the current reply", ". The agent takes your correction now."},
+	TakenStopping:   {"⚡ Stopping the current reply", ". Your message is answered next."},
 }
 
 // What the reply under way does, as the notices of a long reply and the answers to messages sent meanwhile tell it
@@ -327,11 +328,22 @@ func (g *Gateway) busied(f *follow, activity string) {
 // Answers a message the user sent while the agent worked on a reply with what became of it, as the profile's settings say: where the
 // profile answers such messages at all, one that steers the reply only where the app's setting answers those, at most once in 30
 // seconds, with how long the reply ran, how far it got against its limit and the tool it runs where the app's setting asks for that
-// detail. The tip the agent gives with it is told the first time an answer goes on the profile, and never again
+// detail. The tip the agent gives with it is told the first time an answer goes on the profile, and never again: it is recorded first, and
+// a record that could not be saved leaves the tip for the next answer. The session tells every chat and window that follows it what became
+// of a message, so only a chat that sent a message since the reply began is answered
 func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	link, w := f.link, f.work
 	words, known := ackWords[taken]
 	if w == nil || !known || !f.replying {
+		return
+	}
+	f.route.mu.Lock()
+	wrote := f.route.Updated
+	f.route.mu.Unlock()
+	w.mu.Lock()
+	began := w.began
+	w.mu.Unlock()
+	if !wrote.After(began) {
 		return
 	}
 	if busy := link.Config.Get(gatewayconfig.BusyAck); busy != nil && !cast.ToBool(busy) {
@@ -366,9 +378,10 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	}
 	text += words[1]
 	if tip != "" && !link.Config.GetBool(gatewayconfig.BusyTipped) {
-		text += "\n\n" + tip
 		if err := link.Config.Change(gatewayconfig.BusyTipped, true); err != nil {
-			link.Log().Debug().Err(err).Msg("The busy tip's shown-once record could not be saved")
+			link.Log().Debug().Err(err).Msg("The busy tip's shown-once record could not be saved, so the tip waits for the next answer")
+		} else {
+			text += "\n\n" + tip
 		}
 	}
 	g.tell(ctx, link, f.route, text)

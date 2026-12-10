@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
@@ -69,7 +70,47 @@ func (registrant) Tools() []tools.Def {
 		Search:  tools.Listed,
 		// The results draw a card of the questions asked and the answers given, so they are never cut
 		Preview: tools.Preview{Whole: true},
+		Summary: answerSummary,
 	}}
+}
+
+// Most characters of the line a pruned result is kept as, under the shortest result a prune cuts down so no later prune cuts the line
+const summaryChars = 199
+
+// Line a pruned result of the questions is kept as: the answers the user gave, or that a question was asked when none was answered
+func answerSummary(_ map[string]any, content string, _, _ int) string {
+	var payload struct {
+		Responses []struct {
+			Status   string `json:"status"`
+			Response any    `json:"user_response"`
+		} `json:"responses"`
+	}
+	var kept []string
+	if json.Unmarshal([]byte(content), &payload) == nil {
+		for _, r := range payload.Responses {
+			if r.Status != "answered" {
+				continue
+			}
+			values, ok := r.Response.([]any)
+			if !ok {
+				values = []any{r.Response}
+			}
+			for _, v := range values {
+				if s, ok := v.(string); ok && s != "" {
+					kept = append(kept, s)
+				}
+			}
+		}
+	}
+	if len(kept) == 0 {
+		return "[clarify] asked user a question"
+	}
+	var subject any = kept
+	if len(kept) == 1 {
+		subject = kept[0]
+	}
+	data, _ := json.Marshal(subject)
+	return contexts.Elide("[clarify] user responded: "+string(data), summaryChars)
 }
 
 // One question as the model asked it, its choices cleaned

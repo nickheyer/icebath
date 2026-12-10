@@ -206,6 +206,7 @@ func revisionOf(t *testing.T, st *store, id string) int64 {
 // the newer row. A model-only row and a row a rewind took back are never shown. The SQL form and the Go form of the rule agree, the tool
 // calls of the display are counted once, and the window around a message runs by place
 func TestEachMessageShowsOneRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -313,6 +314,7 @@ func placedMessages(rows []placedRow) []*sessionsv1.Message {
 // Over the sessions of a conversation rows are joined by uid: the place of a message is its lowest slot, the row shown is the candidate
 // with the greatest active flag and id over every session, and a message whose newest row was taken back shows nothing
 func TestShownJoinsSessionsByUID(t *testing.T) {
+	t.Parallel()
 	row := func(id, slot int64, uid string, state string) placedRow {
 		m := &sessionsv1.Message{Id: id, Uid: uid}
 		switch state {
@@ -354,6 +356,7 @@ func TestShownJoinsSessionsByUID(t *testing.T) {
 // twice-pruned message show their original body, compaction copies and moved rows show where the message was first stored, and a clone,
 // a rewind, a retraction, a marker cleaning, an export and an import keep all of that
 func TestDisplaySlotsSurviveEveryVerb(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -619,6 +622,7 @@ func TestDisplaySlotsSurviveEveryVerb(t *testing.T) {
 // A continuation carries the rows the model reads with their model-only flags, and for a model-only shortened row the body the user was
 // shown, so the continuation alone shows every message it carries, the pruned one with its original body
 func TestContinuationShowsWhatItCarries(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -708,6 +712,7 @@ func displayToolTexts(list []*sessionsv1.Message) []string {
 // test_compacted_tool_display_contract.py test_a_compacted_tool_result_is_displayed_once_as_its_archived_original, once and carried-again,
 // and test_display_dedupe_pruned_tool_payload.py test_pruned_tool_payload_keeps_one_display_identity)
 func TestCompactedToolResultShowsOnceAsItsOriginal(t *testing.T) {
+	t.Parallel()
 	full, short := strings.Repeat("FULL ", 1000), "[read_file] pruned output"
 	arguments := fmt.Sprintf(`{"value": %q}`, strings.Repeat("L", 4000))
 	for _, generations := range []int{1, 2} {
@@ -786,6 +791,7 @@ func TestCompactedToolResultShowsOnceAsItsOriginal(t *testing.T) {
 // compaction that folds the dialogue and carries the last answer forward as a copy the user is shown, at the place of the answer, and none
 // for a session the store does not hold (upstream test_message_verbs_contract.py test_display_count_counts_each_logical_message_once)
 func TestShownCountsEachMessageOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -830,6 +836,7 @@ func TestShownCountsEachMessageOnce(t *testing.T) {
 // test_lineage_display_identity_parity.py test_ancestor_display_identity_folds_tool_call_copies_by_call_id, identical and reordered-keys,
 // and test_display_dedupe_pruned_tool_payload.py test_distinct_idless_assistant_calls_are_not_merged)
 func TestACallCopyFoldsByUIDAcrossAContinuation(t *testing.T) {
+	t.Parallel()
 	original := `{"path": "a", "limit": 1}`
 	for _, arguments := range []string{original, `{"limit": 1, "path": "a"}`, `{"path": "short"}`} {
 		t.Run(arguments, func(t *testing.T) {
@@ -906,6 +913,7 @@ func TestACallCopyFoldsByUIDAcrossAContinuation(t *testing.T) {
 // no steer row shares the place of the prompt (upstream test_steer_sidecar_display_identity.py
 // test_an_overwritten_steer_is_keyed_on_its_steer_text)
 func TestASteerRowIsItsOwnMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)

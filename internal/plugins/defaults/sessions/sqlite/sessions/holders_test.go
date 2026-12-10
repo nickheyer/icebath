@@ -19,6 +19,7 @@ import (
 // The refusal lists each process once with every file it holds, the mark of a removed name dropped, and each thing the scan could not
 // inspect once, and a forced task or a quiet file gets none (upstream held_store_refusal)
 func TestRefusalGroupsTheHolders(t *testing.T) {
+	t.Parallel()
 	own := os.Getpid()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	holders := []holder{
@@ -43,6 +44,7 @@ func TestRefusalGroupsTheHolders(t *testing.T) {
 
 // A file nothing holds passes; a scan that can't prove that refuses with a held error the task's force goes past
 func TestExclusiveFollowsTheScan(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -64,6 +66,7 @@ func TestExclusiveFollowsTheScan(t *testing.T) {
 
 // The evidence about a process whose open files can't be read is weighed in upstream's order, mapped onto settings folders
 func TestHoldScopeWeighsTheEvidence(t *testing.T) {
+	t.Parallel()
 	settings := fsx.Resolved(t.TempDir())
 	database := filepath.Join(settings, "sessions.db")
 	scope := holdScope{settings: settings, database: database, family: []string{database, database + "-wal", database + "-shm",
@@ -98,6 +101,7 @@ func TestHoldScopeWeighsTheEvidence(t *testing.T) {
 // The scope takes the settings folder from a store of this process with the file, or from the database's folder when it keeps process
 // records, and lists the live processes of that folder
 func TestHeldScopeReadsTheRecords(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
 	if err != nil {
@@ -126,6 +130,7 @@ func TestHeldScopeReadsTheRecords(t *testing.T) {
 // Another live store of this process on the file is an in-process holder, and one that closed its file or found it replaced is not
 // (upstream in_process_state_db_holders and its retired generation)
 func TestInProcessHolders(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sessions.db")
 	cfg := config.New(dir)

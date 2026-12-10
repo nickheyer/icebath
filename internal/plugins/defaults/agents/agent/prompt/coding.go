@@ -98,7 +98,7 @@ func posture(ctx context.Context, env *prompt.Env) coding {
 		brief += "\n" + editFormat(env.Facts)
 	}
 	out := coding{guidance: brief}
-	out.workspace = env.Kept("workspace:"+cwd, func() string { return workspace(ctx, cwd) })
+	out.workspace = env.Kept(workspaceKept+cwd, func() string { return workspace(ctx, cwd) })
 	var rules []string
 	for _, rule := range settings.GetStringSlice(agentconfig.CodingInstructions) {
 		if rule = strings.TrimSpace(rule); rule != "" {

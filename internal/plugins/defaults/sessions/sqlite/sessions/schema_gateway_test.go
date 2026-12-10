@@ -9,6 +9,7 @@ import (
 // The routing table keeps the routing contract: an entry that is not JSON fails its write and leaves every route unchanged, any JSON
 // text is kept unchanged, also a text that points at no session, and the routes for one session are found through their own index
 func TestRoutesTakeJSONEntriesOnly(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	route := `INSERT INTO gateway_routing (scope, session_key, entry_json, updated_at) VALUES (?, ?, ?, 1)`
 	ledgerRun(t, db, route, "r", "keep", `{"session_id":"s1"}`)
@@ -50,6 +51,7 @@ func TestRoutesTakeJSONEntriesOnly(t *testing.T) {
 // A final reply owed to a chat takes only the delivery states and belongs to the default profile unless the row gives another, and the
 // replies still owed are found by state and chat app through their own index
 func TestObligationsTakeOnlyTheirStates(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	owe := `INSERT INTO delivery_obligations (obligation_id, session_key, platform, chat_id, content, state, created_at, updated_at)
 		VALUES (?, 'k', 'app', 'c', 'hi', ?, 1, 1)`
@@ -66,6 +68,7 @@ func TestObligationsTakeOnlyTheirStates(t *testing.T) {
 // A chat that runs one topic for each session keeps one row per chat, a topic is bound to one session and a session to one topic, and a
 // deleted session takes its topic with it
 func TestTopicsFollowTheirSession(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ledgerSession(t, db, "s1")
 	ledgerSession(t, db, "s2")

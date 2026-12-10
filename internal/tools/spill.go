@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -52,6 +53,9 @@ const (
 	maxStem = 120
 	// Shortest time a saved result is kept
 	spillAgeFloor = 24 * time.Hour
+	// Least code points of a command's output the preview of its saved result ends with, and the room its line of what was left out takes
+	previewTail  = 400
+	previewSlack = 96
 )
 
 // Size of a result kept in the session whatever its size, as read_file has to avoid saving what it reads back from a saved result
@@ -66,9 +70,6 @@ var spillSafe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 // A pointer at a saved result in a text, with its file name: the folder name, then a slash or a run of backslashes, so a Windows path
 // counts as it is and escaped inside JSON text, then the name
 var spillName = regexp.MustCompile(SpillMarker + `(?:/|\\+)([A-Za-z0-9_.-]+)`)
-
-// Tools whose results are never saved to files
-var pinned = map[string]bool{"read_file": true}
 
 // How much of its tool results a turn keeps in the session before the rest is saved to files: one result, all the results of a reply, the
 // preview a saved one keeps, and one result of an MCP tool
@@ -94,15 +95,14 @@ func BudgetFor(cfg *config.Config, window int) Budget {
 	}
 }
 
-// Largest result of the tool the session keeps: none for the pinned tools, the MCP size for an MCP tool, the tool's own when smaller
+// Largest result of the tool the session keeps: none for a tool that declares no limit, the MCP size for a tool of an MCP server, the
+// tool's own when smaller
 func (b Budget) Threshold(def Def) int {
 	switch {
-	case pinned[def.Name]:
-		return Unlimited
-	case strings.HasPrefix(def.Name, "mcp_"):
-		return min(b.MCP, b.Result)
 	case def.MaxResultChars < 0:
 		return Unlimited
+	case def.MCP != "":
+		return min(b.MCP, b.Result)
 	case def.MaxResultChars > 0:
 		return min(def.MaxResultChars, b.Result)
 	}
@@ -111,11 +111,22 @@ func (b Budget) Threshold(def Def) int {
 
 // Folder the profile's saved results are in
 func spillFolder(cfg *config.Config) string {
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(SpillDir))
+	return archiveFolder(cfg, SpillDir)
+}
+
+// Folder of the profile's files under the dir, SpillDir or PrunedDir
+func archiveFolder(cfg *config.Config, dir string) string {
+	return filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(dir))
 }
 
 // File name of a result by its call id, made safe and short
 func spillFile(id string) string {
+	return resultFile(id, "txt")
+}
+
+// File name with the extension of a stem, such as a result's call id, made safe and short: a stem that had to change or is too long is
+// cut and given the first 12 hex digits of its SHA-256
+func resultFile(id, ext string) string {
 	raw := cmp.Or(id, "tool_result")
 	stem := strings.Trim(unsafeName.ReplaceAllString(raw, "_"), "._-")
 	changed := stem != raw
@@ -127,7 +138,7 @@ func spillFile(id string) string {
 		stem = strings.TrimRight(stem[:min(len(stem), maxStem)], "._-")
 		stem = cmp.Or(stem, "tool_result") + "_" + hex.EncodeToString(sum[:])[:12]
 	}
-	return stem + ".txt"
+	return stem + "." + ext
 }
 
 // Start of a text cut at its last line break within the limit, and whether more follows
@@ -142,34 +153,180 @@ func Excerpt(content string, limit int) (string, bool) {
 	return head, true
 }
 
-// Text an MCP result envelope wraps with its metadata after it, the content as it is for anything else
-func pageable(content string) string {
-	var payload map[string]json.RawMessage
-	if json.Unmarshal([]byte(content), &payload) != nil || len(payload) == 0 {
-		return content
+// A result as its saved file lays it out: the text it wraps, the metadata before and after it, and whether it is a command's output
+type page struct {
+	text, lead, trail string
+	command           bool
+}
+
+// The saved file's whole text
+func (p page) content() string {
+	return p.lead + p.text + p.trail
+}
+
+// A result split into the text it wraps and its metadata, so a read by offset and limit pages through the text, nothing dropped. An MCP
+// result envelope gives its text with the structured content and metadata after it. Any other JSON object gives its longest text value
+// when that holds a line break and no NUL and is at least half the result, its other plain values in a block before it and its objects
+// and lists in a block after it. Anything else is kept whole
+func pageable(content string) page {
+	keys, payload := objectOf(content)
+	if len(keys) == 0 {
+		return page{text: content}
 	}
-	extras := map[string]json.RawMessage{}
-	for key, value := range payload {
-		switch key {
-		case "result":
-		case "structuredContent", "_meta":
-			extras[key] = value
-		default:
-			return content
-		}
+	if _, ok := payload["result"]; !ok || slices.ContainsFunc(keys, func(key string) bool {
+		return key != "result" && key != "structuredContent" && key != "_meta"
+	}) {
+		return toolPage(content, keys, payload)
 	}
 	var text string
 	if json.Unmarshal(payload["result"], &text) != nil || text == "" {
-		return content
+		return page{text: content}
+	}
+	extras := map[string]json.RawMessage{}
+	for key, value := range payload {
+		if key != "result" {
+			extras[key] = value
+		}
 	}
 	if len(extras) == 0 {
-		return text
+		return page{text: text}
 	}
-	metadata, err := json.MarshalIndent(extras, "", " ")
+	metadata, ok := metadataJSON(extras)
+	if !ok {
+		return page{text: text}
+	}
+	return page{text: text, trail: "\n\n<mcp-result-metadata>\n" + metadata + "\n</mcp-result-metadata>\n"}
+}
+
+// The page of a JSON object a tool returned, the content whole when no text value of it is the body
+func toolPage(content string, keys []string, payload map[string]json.RawMessage) page {
+	body, text, found := "", "", false
+	for _, key := range keys {
+		value, ok := textOf(payload[key])
+		if ok && (!found || utf8.RuneCountInString(value) > utf8.RuneCountInString(text)) {
+			body, text, found = key, value, true
+		}
+	}
+	if !found || !strings.Contains(text, "\n") || strings.Contains(text, "\x00") ||
+		float64(utf8.RuneCountInString(text)) < float64(utf8.RuneCountInString(content))/2 {
+		return page{text: content}
+	}
+	field, err := json.Marshal(body)
 	if err != nil {
-		return text
+		return page{text: content}
 	}
-	return fmt.Sprintf("%s\n\n<mcp-result-metadata>\n%s\n</mcp-result-metadata>\n", text, metadata)
+	header, trailer := map[string]json.RawMessage{"text_field": field}, map[string]json.RawMessage{}
+	for _, key := range keys {
+		if key == body {
+			continue
+		}
+		if value := bytes.TrimSpace(payload[key]); len(value) > 0 && (value[0] == '{' || value[0] == '[') {
+			trailer[key] = payload[key]
+		} else {
+			header[key] = payload[key]
+		}
+	}
+	lead, ok := metadataJSON(header)
+	if !ok {
+		return page{text: content}
+	}
+	out := page{text: text, lead: "<tool-result-metadata>\n" + lead + "\n</tool-result-metadata>\n\n"}
+	_, out.command = payload["exit_code"]
+	if len(trailer) > 0 {
+		trail, ok := metadataJSON(trailer)
+		if !ok {
+			return page{text: content}
+		}
+		out.trail = "\n\n<tool-result-metadata>\n" + trail + "\n</tool-result-metadata>\n"
+	}
+	return out
+}
+
+// The text a JSON value is, false for a value of any other kind, null included
+func textOf(value json.RawMessage) (string, bool) {
+	var text string
+	trimmed := bytes.TrimSpace(value)
+	if len(trimmed) == 0 || trimmed[0] != '"' || json.Unmarshal(trimmed, &text) != nil {
+		return "", false
+	}
+	return text, true
+}
+
+// Keys of a JSON object in the order it gives them, each once, and its values by key. None for a text that is no JSON object or one of
+// no key
+func objectOf(content string) ([]string, map[string]json.RawMessage) {
+	var payload map[string]json.RawMessage
+	if json.Unmarshal([]byte(content), &payload) != nil || len(payload) == 0 {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(content))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, nil
+	}
+	var keys []string
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, nil
+		}
+		var skipped json.RawMessage
+		if decoder.Decode(&skipped) != nil {
+			return nil, nil
+		}
+		if key, _ := token.(string); !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, payload
+}
+
+// Values as an indented JSON object, keys sorted, text left unescaped
+func metadataJSON(values map[string]json.RawMessage) (string, bool) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", " ")
+	if encoder.Encode(values) != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(out.String(), "\n"), true
+}
+
+// Preview of a saved result: for a command's output too long to show whole, its metadata, its start cut at a line break, a line of how
+// much was left out and its end, so the error line a failed build ends with is shown. Otherwise the start of the file cut at its last line
+// break within the limit. Whether more follows
+func previewOf(p page, limit int) (string, bool) {
+	whole := func() (string, bool) { return Excerpt(p.content(), limit) }
+	if !p.command {
+		return whole()
+	}
+	output, lead := []rune(p.text), utf8.RuneCountInString(p.lead)
+	if len(output) <= limit-lead {
+		return whole()
+	}
+	tail := output[len(output)-min(len(output), max(previewTail, (limit-lead)/5)):]
+	if len(tail) == 0 {
+		return whole()
+	}
+	if at := slices.Index(tail[:len(tail)-1], '\n'); at >= 0 {
+		tail = tail[at+1:]
+	}
+	budget := limit - lead - len(tail) - previewSlack
+	if budget <= 0 || len(output)-len(tail) <= budget {
+		return whole()
+	}
+	head := output[:budget]
+	last := -1
+	for at, r := range head {
+		if r == '\n' {
+			last = at
+		}
+	}
+	if last > budget/2 {
+		head = head[:last+1]
+	}
+	hidden := len(output) - len(head) - len(tail)
+	return p.lead + string(head) + fmt.Sprintf("\n[... %s chars elided ...]\n", strs.Thousands(hidden)) + string(tail), true
 }
 
 // spillSizeLead, spillPathLead and spillPreviewLead start the lines in a saved result's block that give its size, its file, and the start
@@ -259,10 +416,12 @@ func Save(cfg *config.Config, content, name string) string {
 	return writeSpill(cfg, content, spillFile(name))
 }
 
-// Path of a saved result, of the tools' or of a command's spilled output, or of the folder results were saved to before
-var archive = regexp.MustCompile(`(?:^|[/\\])(?:spillover|icebath-results|terminal-output)[/\\][^/\\]+$`)
+// Path of a saved result, of the tools' or of a command's spilled output, of an archived original of a pruned result, or of the folder
+// results were saved to before
+var archive = regexp.MustCompile(`(?:^|[/\\])(?:spillover|icebath-results|terminal-output|pruned)[/\\][^/\\]+$`)
 
-// Hint for a path that is missing when it is that of a saved result, which the sweep pruned or its session took with it. Empty otherwise
+// Hint for a path that is missing when it is that of a saved result or of an archived original, which the sweep pruned or its session took
+// with it. Empty otherwise
 func Expired(path string) string {
 	if !archive.MatchString(path) {
 		return ""
@@ -280,8 +439,9 @@ func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	if threshold == Unlimited || utf8.RuneCountInString(content) <= threshold {
 		return content
 	}
-	saved := pageable(content)
-	head, more := Excerpt(saved, preview)
+	laid := pageable(content)
+	saved := laid.content()
+	head, more := previewOf(laid, preview)
 	if path := writeSpill(env.Config, saved, spillFile(id)); path != "" {
 		shown := path
 		if env.Visible != nil {
@@ -298,20 +458,35 @@ func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	return fmt.Sprintf("%s\n\n[Truncated: tool response was %s chars. Full output could not be saved to sandbox.]", head, strs.Thousands(utf8.RuneCountInString(content)))
 }
 
-// SpillNames returns the file names of the saved results that the texts point at, each once, in the order they first appear. A pointer
-// at a command's output or at a result saved inside a sandbox's own folder names no saved result, and a name that would step out of the
-// folder is left out (upstream session_rules/media.py retirement_candidates_in_text and spillover_names_in_text)
+// SpillNames returns the names of the saved results and of the archived originals of pruned results that the texts point at, each once,
+// in the order they first appear: the file name of a saved result, and PrunedMarker with the file name of an archived original. A pointer
+// at a command's output or at a result saved inside a sandbox's own folder names none, and a name that would step out of its folder is left
+// out (upstream session_rules/media.py archive_refs_in_text and retirement_candidates_in_text). A row holds such a pointer only when its
+// text holds SpillMarker or PrunedMarker.
 func SpillNames(texts ...string) []string {
+	type pointer struct {
+		at         int
+		file, name string
+	}
 	var names []string
 	seen := map[string]bool{}
 	for _, text := range texts {
-		for _, match := range spillName.FindAllStringSubmatch(text, -1) {
-			name := match[1]
-			if name == "." || name == ".." || seen[name] {
+		var found []pointer
+		for _, match := range spillName.FindAllStringSubmatchIndex(text, -1) {
+			file := text[match[2]:match[3]]
+			found = append(found, pointer{at: match[0], file: file, name: file})
+		}
+		for _, match := range prunedName.FindAllStringSubmatchIndex(text, -1) {
+			file := text[match[2]:match[3]]
+			found = append(found, pointer{at: match[0], file: file, name: PrunedMarker + file})
+		}
+		slices.SortStableFunc(found, func(a, b pointer) int { return a.at - b.at })
+		for _, p := range found {
+			if p.file == "." || p.file == ".." || seen[p.name] {
 				continue
 			}
-			seen[name] = true
-			names = append(names, name)
+			seen[p.name] = true
+			names = append(names, p.name)
 		}
 	}
 	return names
@@ -320,8 +495,8 @@ func SpillNames(texts ...string) []string {
 // Archives is what the collection of saved results reads and writes in the session store: the names that the messages still point at,
 // and the candidates that the deletes of sessions recorded.
 type Archives interface {
-	// SpillReferences returns the names of the saved results that any message of any session points at, in its text or in the text sent
-	// for it, read over every row of every profile with no cap.
+	// SpillReferences returns the names SpillNames reads from every message of any session that points at a saved result or an archived
+	// original, in its text or in the text sent for it, read over every row of every profile with no cap.
 	SpillReferences(ctx context.Context) (map[string]bool, error)
 	// RetiredSpill returns, by the key of each candidate, the name of each saved result that a removed session pointed at, which the
 	// collection has not taken yet.
@@ -333,7 +508,8 @@ type Archives interface {
 // CollectSpill removes the saved results that removed sessions pointed at and that no message of the store points at any more, then
 // forgets their candidates. A candidate whose name a message still points at, in any letter case, is forgotten with its file kept, as a
 // later delete of that message's session records it again. A result is saved under the profile its session was on, and a session moved
-// to another profile still points there, so the file is removed from the folder of saved results of every profile. When the candidates,
+// to another profile still points there, so the file is removed from the folder of saved results of every profile, and a candidate that
+// names an archived original, PrunedMarker and its file name, from the folder of archived originals of every profile. When the candidates,
 // the names the messages point at or the profiles can't be read, every file and candidate stays, and a file that can't be removed keeps
 // its candidate for the next collection (upstream session_retention.py collect_retired_spillover).
 func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
@@ -345,7 +521,7 @@ func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
 	if len(retired) == 0 {
 		return
 	}
-	folders, listed := spillFolders(cfg)
+	profiles, listed := profileFolders(cfg)
 	if !listed {
 		log.Debug().Msg("The saved tool results of removed sessions were kept, because the profile folders could not be listed")
 		return
@@ -356,9 +532,15 @@ func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
 		return
 	}
 	named := anyCase(referenced)
+	spilled, pruned := within(profiles, SpillDir), within(profiles, PrunedDir)
 	var taken []string
 	for _, key := range slices.Sorted(maps.Keys(retired)) {
-		if name := retired[key]; named[strings.ToLower(name)] || removeSpill(folders, name) {
+		name := retired[key]
+		folders, file := spilled, name
+		if rest, ok := strings.CutPrefix(name, PrunedMarker); ok {
+			folders, file = pruned, rest
+		}
+		if named[strings.ToLower(name)] || removeSpill(folders, file) {
 			taken = append(taken, key)
 		}
 	}
@@ -381,10 +563,9 @@ func anyCase(names map[string]bool) map[string]bool {
 	return out
 }
 
-// spillFolders returns the folder of saved results of every profile, and false when the profiles can't be listed. The folders of the
-// profiles sit side by side, so they are listed from the parent of the folder of the profile of cfg, and none is there when that parent is
-// missing
-func spillFolders(cfg *config.Config) ([]string, bool) {
+// profileFolders returns the folder of every profile, and false when the profiles can't be listed. The folders of the profiles sit side by
+// side, so they are listed from the parent of the folder of the profile of cfg, and none is there when that parent is missing
+func profileFolders(cfg *config.Config) ([]string, bool) {
 	profile := cfg.Profile()
 	if profile == "" {
 		return nil, false
@@ -399,10 +580,19 @@ func spillFolders(cfg *config.Config) ([]string, bool) {
 	var folders []string
 	for _, entry := range entries {
 		if entry.IsDir() && config.Named(entry.Name()) {
-			folders = append(folders, filepath.Join(cfg.ProfileDir(entry.Name()), filepath.FromSlash(SpillDir)))
+			folders = append(folders, cfg.ProfileDir(entry.Name()))
 		}
 	}
 	return folders, true
+}
+
+// The folder under the dir of each profile folder
+func within(profiles []string, dir string) []string {
+	folders := make([]string, len(profiles))
+	for i, profile := range profiles {
+		folders[i] = filepath.Join(profile, filepath.FromSlash(dir))
+	}
+	return folders
 }
 
 // removeSpill removes the saved result with the name from each folder and reports whether none is left behind. A missing file, a name no
@@ -493,23 +683,31 @@ func (c *Collector) Close() error {
 	return nil
 }
 
-// Sweep deletes the profile's saved results older than the retention, at least a day, that no message of the store points at any more
-// in any letter case, and returns how many went. The names the messages point at are read once, over every session, profile and row, and
-// only when a file is old enough; when they can't be read every file stays (upstream tools/results.py cleanup_spillover_cache).
+// Sweep deletes the profile's saved results and archived originals of pruned results older than the retention, at least a day, that no
+// message of the store points at any more in any letter case, and returns how many went. The names the messages point at are read once for
+// both folders, over every session, profile and row, and only when a file is old enough; when they can't be read every file stays
+// (upstream tools/results.py cleanup_spillover_cache).
 func Sweep(ctx context.Context, cfg *config.Config, retention time.Duration, store Archives) int {
-	folder := spillFolder(cfg)
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return 0
-	}
+	type file struct{ path, name string }
 	cutoff := time.Now().Add(-max(retention, spillAgeFloor))
-	var expired []string
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+	var expired []file
+	for _, dir := range []string{SpillDir, PrunedDir} {
+		folder := archiveFolder(cfg, dir)
+		entries, err := os.ReadDir(folder)
+		if err != nil {
 			continue
 		}
-		expired = append(expired, entry.Name())
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			name := entry.Name()
+			if dir == PrunedDir {
+				name = PrunedMarker + name
+			}
+			expired = append(expired, file{path: filepath.Join(folder, entry.Name()), name: name})
+		}
 	}
 	if len(expired) == 0 {
 		return 0
@@ -521,8 +719,8 @@ func Sweep(ctx context.Context, cfg *config.Config, retention time.Duration, sto
 	}
 	named := anyCase(referenced)
 	removed := 0
-	for _, name := range expired {
-		if !named[strings.ToLower(name)] && os.Remove(filepath.Join(folder, name)) == nil {
+	for _, f := range expired {
+		if !named[strings.ToLower(f.name)] && os.Remove(f.path) == nil {
 			removed++
 		}
 	}

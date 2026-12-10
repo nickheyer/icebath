@@ -35,10 +35,22 @@ type Backend struct {
 	Name string
 	// Name a user reads
 	Title string
+	// Name a user reads for the profile, Title when nil or empty
+	Label func(cfg *config.Config) string
 	// Whether its program is there for the profile
 	Installed func(cfg *config.Config) bool
+	// Why it is not there for the profile and what to do, the usual words when nil or empty
+	Missing func(cfg *config.Config) string
 	// The manager for the profile
 	Open func(cfg *config.Config) Manager
+}
+
+// Name a user reads for the profile
+func (b Backend) TitleOf(cfg *config.Config) string {
+	if b.Label == nil {
+		return b.Title
+	}
+	return cmp.Or(b.Label(cfg), b.Title)
 }
 
 // What a password manager does for the vault. Every call but Unlock carries the session token its Unlock answered, empty while Ready
@@ -283,7 +295,7 @@ func (v *Vault) local(cfg *config.Config) Login {
 
 // The password manager, opened for the profile, as a source of accounts
 func (v *Vault) opened(cfg *config.Config, b Backend) Login {
-	return Login{Name: b.Name, Title: b.Title, vault: v, cfg: cfg, manager: b.Open(cfg)}
+	return Login{Name: b.Name, Title: b.TitleOf(cfg), vault: v, cfg: cfg, manager: b.Open(cfg)}
 }
 
 // Sources of accounts of the profile: its own store first, then every password manager it reads
@@ -658,29 +670,34 @@ func (v *Vault) Overview(ctx context.Context, cfg *config.Config) ([]Listed, []s
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return rows, locked, sources(standings, logins), nil
+	return rows, locked, sources(cfg, standings, logins), nil
 }
 
 // One password manager and whether the profile reads it: on, off for one turned off, missing for one whose program is not there
 type Source struct {
 	Name, Title, State string
+	// Why a missing one is not there and what to do, empty for the usual words
+	Missing string
 	// Waits to be unlocked, or works with no unlock at all, such as 1Password with a service account token
 	Locked, Ready bool
 }
 
 func (v *Vault) Sources(cfg *config.Config) []Source {
 	standings := v.standings(cfg)
-	return sources(standings, v.logins(cfg, standings))
+	return sources(cfg, standings, v.logins(cfg, standings))
 }
 
 // How every password manager stands, each one the profile reads by the source of accounts it was opened as among the sources
-func sources(standings []standing, logins []Login) []Source {
+func sources(cfg *config.Config, standings []standing, logins []Login) []Source {
 	var out []Source
 	for _, s := range standings {
-		source := Source{Name: s.backend.Name, Title: s.backend.Title, State: "on"}
+		source := Source{Name: s.backend.Name, Title: s.backend.TitleOf(cfg), State: "on"}
 		switch {
 		case !s.installed:
 			source.State = "missing"
+			if s.backend.Missing != nil {
+				source.Missing = s.backend.Missing(cfg)
+			}
 		case !s.on:
 			source.State = "off"
 		default:

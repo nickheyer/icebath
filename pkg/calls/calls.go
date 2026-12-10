@@ -103,7 +103,8 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 	"Capabilities", "State", "Log", "Peers", "Work", "Replica", "Methods", "Accounts", "Devices", "Deliveries", "Attempts", "Targets",
 	"Services", "Taps", "Bundles", "Modified", "Value", "Report", "Dump", "Insights", "Packs", "Widgets", "Skins", "Prefixes", "Complete",
 	"Microphones", "Voice", "Size", "Channels", "Updates", "Env", "Imports", "Trees", "Goals", "Subagents", "Tail", "Chats", "Installed",
-	"Hatches", "Drawn", "Quote", "Changes", "Sources", "Thumbnail", "Player", "Calls", "Transcript", "Signed", "Pending", "Plan"}
+	"Hatches", "Drawn", "Quote", "Changes", "Sources", "Thumbnail", "Player", "Calls", "Transcript", "Signed", "Pending", "Plan",
+	"ContextView", "Worktrees"}
 
 // Whether a call of the procedure may be asked again with no harm: its service says it changes nothing or changes nothing more for being
 // asked twice (the idempotency of its method, given as the level connect carries), otherwise the name of its method begins with a word that
@@ -165,7 +166,7 @@ var long = func() map[string]bool {
 		"extensions.v1.ExtensionService":                {"Inspect", "Update", "Install", "CheckUpdates", "Restart", "InstallPack", "Validate"},
 		"migrate.v1.MigrateService":                     {"Clean"},
 		"peers.v1.PeersService":                         {"Command"},
-		"plugins.agent.v1.AgentService":                 {"Finalize", "Observe"},
+		"plugins.agent.v1.AgentService":                 {"Finalize", "Observe", "OneShot"},
 		"plugins.bots.v1.BotsService":                   {"Send", "Command"},
 		"plugins.checkpoints.v1.CheckpointService":      {"Restore"},
 		"plugins.codexappserver.v1.CodexAppService":     {"Install", "SignIn"},

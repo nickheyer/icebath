@@ -216,18 +216,21 @@ func MeterRows(items []any) []MeterRow {
 	return rows
 }
 
-// perTokens returns the token count in a unit of measure such as 1K or 1M. It returns 0 when the unit is not a token count.
+// perTokens returns the token count in a unit of measure such as 1K or 1M. It returns 0 when the unit is not a token count: a bare count
+// such as 1 or 100 counts images, requests or hours.
 func perTokens(unit string) float64 {
 	unit = strings.ToUpper(strings.TrimSpace(unit))
-	scale := 1.0
+	var scale float64
 	switch {
 	case strings.HasSuffix(unit, "K"):
 		scale, unit = 1e3, strings.TrimSuffix(unit, "K")
 	case strings.HasSuffix(unit, "M"):
 		scale, unit = 1e6, strings.TrimSuffix(unit, "M")
+	default:
+		return 0
 	}
 	count, err := strconv.ParseFloat(strings.TrimSpace(unit), 64)
-	if err != nil || count <= 0 {
+	if err != nil || count <= 0 || math.IsInf(count, 0) || math.IsNaN(count) {
 		return 0
 	}
 	return count * scale
@@ -458,6 +461,9 @@ func pricedAs(rows []MeterRow, name, version string, want Want) (provider.Price,
 		case "cache_read":
 			price.CacheRead = amount
 		case "cache_write":
+			if f.meter.longWrite {
+				price.CacheWriteLong = amount
+			}
 			if !f.meter.longWrite || !writes[tier] {
 				price.CacheWrite = amount
 				writes[tier] = !f.meter.longWrite

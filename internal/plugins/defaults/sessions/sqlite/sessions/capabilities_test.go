@@ -34,6 +34,7 @@ type everyEarner struct {
 // read its settings or open its database here would fail on the missing settings. It answers the same facts on every call: full-text
 // and substring search, cross-process sharing and reopen durability, and never a remote store
 func TestCapabilitiesTouchNoFile(t *testing.T) {
+	t.Parallel()
 	s := &store{}
 	first := s.Capabilities()
 	if !first.FullText || !first.Substring || !first.CrossProcess || !first.Reopen || first.Remote {
@@ -47,6 +48,7 @@ func TestCapabilitiesTouchNoFile(t *testing.T) {
 // A store with no earning method declares only the four facts every SQLite store has, each earning method turns exactly its own fact
 // true, and a store with every earning method declares every fact except Remote
 func TestEachFactIsEarnedByItsOwnMethod(t *testing.T) {
+	t.Parallel()
 	base := sessions.Capabilities{FullText: true, Substring: true, CrossProcess: true, Reopen: true}
 	if got := declared(struct{}{}); got != base {
 		t.Fatalf("a store with no earning method declares %+v, and the expected facts are %+v", got, base)

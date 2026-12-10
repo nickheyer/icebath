@@ -38,6 +38,7 @@ func upkeepRetired(t *testing.T, st *store, epoch authority.Epoch) string {
 // is released) and compacts the result that settled past the horizon, while the epoch of the process that ticks and the result settled
 // inside the horizon stay as they were. The next tick finds nothing left
 func TestHousekeepingTickTakesOverEndedProcessesAndCompactsSettledResults(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	first, firstSelf := openTestStore(t, dir)
@@ -78,6 +79,7 @@ func TestHousekeepingTickTakesOverEndedProcessesAndCompactsSettledResults(t *tes
 // A tick on a store that stopped saving takes nothing over, since the takeover is a write, and leaves the epoch of the process that ended
 // live for the first tick after the store saves again, which takes it over
 func TestHousekeepingTickLeavesTheTakeoverOfAStoppedStoreForLater(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, firstSelf := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -104,6 +106,7 @@ func TestHousekeepingTickLeavesTheTakeoverOfAStoppedStoreForLater(t *testing.T) 
 // The housekeeping tick of a running server makes again the search indexes that a process set aside after damage once the backoff allows,
 // as upstream's gateway housekeeping retries the deferred rebuild on every live store (upstream gateway/run.py _housekeeping_deferred_fts_retry)
 func TestTickRemakesSetAsideSearchIndexes(t *testing.T) {
+	t.Parallel()
 	st := staleStore(t)
 	st.tick(t.Context())
 	if holders := foreignHolders(st.path); len(holders) > 0 {
@@ -120,6 +123,7 @@ func TestTickRemakesSetAsideSearchIndexes(t *testing.T) {
 // A failed background step goes to the log, except one cut short by the end of the server and one refused because the store stopped
 // saving, wrapped or not
 func TestNoteworthyLeavesOutTheEndOfTheServerAndAStoppedStore(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	failed := errors.New("the write failed")
 	for _, c := range []struct {
@@ -145,6 +149,7 @@ func TestNoteworthyLeavesOutTheEndOfTheServerAndAStoppedStore(t *testing.T) {
 
 // The housekeeping tick and the cleanup end with the server: each returns once its context has ended
 func TestHousekeepingLoopsEndWithTheServer(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	authoritySession(t, st)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -157,6 +162,7 @@ func TestHousekeepingLoopsEndWithTheServer(t *testing.T) {
 // session: a result that no message names goes with its candidate, and a candidate whose name a message still names is forgotten with its
 // file kept (upstream session_retention.after_sessions_removed, which run_auto_prune_and_vacuum calls whatever the prune removed)
 func TestHousekeepingCollectsTheSavedResultsOfRemovedSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	if st.config.GetBool(sessionsconfig.AutoPrune) {
 		t.Fatal("Automatic cleanup is on in a new settings folder")
@@ -229,6 +235,7 @@ func upkeepRows(t *testing.T, st *store, count int) {
 // progress marker counting as none made, and the deferral record comes back as stored. A store whose search indexes are gone lists none
 // and knows it
 func TestStatsReadEachFactOfTheDatabaseFile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	upkeepRows(t, st, 20)
 	stats := upkeepStats(t, st)
@@ -318,6 +325,7 @@ func TestStatsReadEachFactOfTheDatabaseFile(t *testing.T) {
 // deferral record that is no JSON object, every state_meta read of a file without the store's tables, and every read through a connection
 // of a file that is not there, whose log still reads as no bytes, since its size needs no connection
 func TestStatsLeaveAFactWhoseReadFailsUnset(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	upkeepRows(t, st, 5)
 	markBackfill(t, st, wordBackfill, 30, 12)

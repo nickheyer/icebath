@@ -52,6 +52,16 @@ const (
 	RunBudget = Key + ".run_budget_seconds"
 	// Longest a turn may go without progress before the liveness watchdog stops it and stops renewing its lease, never for zero
 	TurnLiveness = Key + ".turn_liveness.timeout_s"
+	// How often the liveness watchdog checks a running turn for progress
+	TurnLivenessPoll = Key + ".turn_liveness.poll_s"
+	// Each model request is written to a file in the profile's logs folder before it is sent
+	DumpRequests = Key + ".debug.dump_requests"
+	// Repairs of blank messages within ten minutes after which the session is warned once, never for zero
+	HealEscalation = Key + ".sanitizer_heal_escalation_threshold"
+	// The notes a model writes between steps show in the transcript, otherwise they stay in its reasoning
+	ShowCommentary = Key + ".show_commentary"
+	// Background warnings stay out of the session windows, and so does the reply the agent gives to one
+	QuietWarnings = Key + ".suppress_warning_notifications"
 	// Share of the step limit at which the agent is told to checkpoint its progress
 	BudgetWarning = Key + ".budget_warning_ratio"
 	// Longest a batch of tool calls run together, and one call run alone, may take, in seconds

@@ -13,6 +13,7 @@ import (
 // and a time inside it reads as stored. Locate reads the session and the row of a message together, and a message the store does not
 // have is not found
 func TestMessagesReadTrustedInstantsOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)
@@ -62,6 +63,7 @@ func TestMessagesReadTrustedInstantsOnly(t *testing.T) {
 // The tool calls of the insights report are those of the assistant messages a user sees, read through the index of the assistant rows
 // with tool calls
 func TestToolCallsCountTheShownAssistantCalls(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsMessages(t, st)
 	calls, read, err := st.ToolCalls(t.Context(), []string{"m-cli", "m-local", "m-tg"})

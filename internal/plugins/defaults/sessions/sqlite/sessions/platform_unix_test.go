@@ -45,6 +45,7 @@ func reapTestFile(t *testing.T, path string) *os.File {
 // The reap reads a process's parent and age from its stat file, and its start time tells it from a later process given the same pid: a
 // child that ended is no longer the process read, and a start time other than the one read never names it
 func TestReapTargetReadsTheStatFile(t *testing.T) {
+	t.Parallel()
 	self, ok := reapTargetOf(os.Getpid())
 	if !ok {
 		t.Fatal("the stat file of this process can't be read")
@@ -79,6 +80,7 @@ func TestReapTargetReadsTheStatFile(t *testing.T) {
 // The socket states of a process name each TCP socket by its state, the way psutil names them, and each UDP socket as NONE, so a process
 // a client uses is never an idle orphan
 func TestSocketStatesNameTheConnections(t *testing.T) {
+	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +124,7 @@ func TestSocketStatesNameTheConnections(t *testing.T) {
 // Only the live record of a server that another icebath started, that serves no window and whose starter has ended makes a process the
 // server the reap may end
 func TestOrphanServerReadsTheRecord(t *testing.T) {
+	t.Parallel()
 	st, _ := quietStore(t)
 	self := st.self()
 	if self == "" {
@@ -153,6 +156,7 @@ func TestOrphanServerReadsTheRecord(t *testing.T) {
 // The candidates of the reap are the processes the scan proves hold the database, also through a folder reached by a link, each once.
 // A holder whose parent runs is never ended, and stays running
 func TestReapKeepsAHolderWithALiveParent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	actual := filepath.Join(dir, "actual")
 	if err := os.Mkdir(actual, 0o700); err != nil {

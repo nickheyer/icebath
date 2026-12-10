@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +73,8 @@ type registrant struct {
 	models *models.Registry
 	// The agent's notes of each profile, whose files the tools write only through the store and its gate
 	notes *notes.Registry
+	// Folders the files of a write or an edit that did not fail landed in, by the identity of the call's arguments, until Worked takes them
+	landed sync.Map
 }
 
 // Register registers the file tools. models reaches the facts that the patch tool's description reads for the session's main model, and
@@ -153,17 +158,57 @@ func (r *registrant) lacks(env *tools.Env) string {
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", Schema: r.readSchema(nil), Dynamic: r.readSchema,
-			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
-			Preview: readPreview},
-		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create a file, or replace everything in one", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk}, Schema: writeSchema,
+			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: -1, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
+			Preview: readPreview, Summary: readSummary},
+		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create a file, or replace everything in one", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: writeSchema,
 			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
-			Preview: changePreview},
-		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk}, Schema: patchSchema(""),
+			Preview: changePreview, Worked: r.worked, Summary: writeSummary},
+		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
-			Search: tools.Listed, Preview: changePreview},
+			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary},
 		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search inside files, or find files by their name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
-			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview},
+			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview,
+			Summary: searchSummary},
 	}
+}
+
+// Line a pruned result of a read is kept as: the file, the line the read started at and the size of what came back
+func readSummary(args map[string]any, content string, length, _ int) string {
+	return fmt.Sprintf("[read_file] read %s from line %s (%s chars)", tools.SummaryText(args, "path", "?"), tools.SummaryText(args, "offset", "1"),
+		strs.Thousands(length)) + tools.SummaryFailure(content)
+}
+
+// Line a pruned result of a write is kept as: the file and how many lines were written to it, or how the write failed, which changed
+// nothing
+func writeSummary(args map[string]any, content string, _, _ int) string {
+	path := tools.SummaryText(args, "path", "?")
+	if failed := tools.SummaryFailure(content); failed != "" {
+		return "[write_file] " + path + failed
+	}
+	written := "?"
+	if config.Truthy(args["content"]) {
+		written = strconv.Itoa(strings.Count(tools.SummaryText(args, "content", ""), "\n") + 1)
+	}
+	return "[write_file] wrote to " + path + " (" + written + " lines)"
+}
+
+// The match count a search's result gives, read in its text so a result cut short still gives it
+var totalCount = regexp.MustCompile(`"total_count"\s*:\s*(\d+)`)
+
+// Line a pruned result of a search is kept as: what was searched for where, and how many matches it found
+func searchSummary(args map[string]any, content string, _, _ int) string {
+	count := "?"
+	if m := totalCount.FindStringSubmatch(content); m != nil {
+		count = m[1]
+	}
+	return "[search_files] " + tools.SummaryText(args, "target", "content") + " search for '" + tools.SummaryText(args, "pattern", "?") + "' in " +
+		tools.SummaryText(args, "path", ".") + " -> " + count + " matches"
+}
+
+// Line a pruned result of an edit is kept as: the mode, the file and the size of what came back
+func patchSummary(args map[string]any, content string, length, _ int) string {
+	return fmt.Sprintf("[patch] %s in %s (%s chars result)", tools.SummaryText(args, "mode", "replace"), tools.SummaryText(args, "path", "?"),
+		strs.Thousands(length)) + tools.SummaryFailure(content)
 }
 
 // paths returns the paths that a call reads or writes, so calls in the same reply that touch them wait: the requested path, a search's
@@ -450,7 +495,14 @@ func (r *registrant) write(ctx context.Context, call *tools.Call) string {
 		return failure("write_file: 'content' must be text, got " + kind(raw) + ".")
 	}
 	crossProfile := truthy(call.Args["cross_profile"])
-	return r.with(ctx, call, func(o *ops) string { return o.write(path, content, crossProfile) })
+	var dirs []string
+	out := r.with(ctx, call, func(o *ops) string {
+		out := o.write(path, content, crossProfile)
+		dirs = o.landedIn(out)
+		return out
+	})
+	r.keepWorked(call, out, dirs)
+	return out
 }
 
 func (r *registrant) patch(ctx context.Context, call *tools.Call) string {
@@ -474,7 +526,52 @@ func (r *registrant) patch(ctx context.Context, call *tools.Call) string {
 			return failure("the path is " + kind(v) + ", expected text")
 		}
 	}
-	return r.with(ctx, call, func(o *ops) string { return o.patch(c) })
+	var dirs []string
+	out := r.with(ctx, call, func(o *ops) string {
+		out := o.patch(c)
+		dirs = o.landedIn(out)
+		return out
+	})
+	r.keepWorked(call, out, dirs)
+	return out
+}
+
+// Folders of the files a write or an edit landed in, as its result names them, in the order it names them. None on a sandbox or another
+// machine, whose paths mean nothing to this one
+func (o *ops) landedIn(out string) []string {
+	if !o.host || o.lease.Backend.Remote || o.lease.Backend.Container {
+		return nil
+	}
+	var dirs []string
+	for _, path := range tools.Landed(tools.Def{Paths: paths(true)}, o.call, out) {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(o.base, path)
+		}
+		dirs = append(dirs, filepath.Dir(filepath.Clean(path)))
+	}
+	return dirs
+}
+
+// Keeps the folders a write or an edit that did not fail landed in for Worked, which takes them as the call ends
+func (r *registrant) keepWorked(call *tools.Call, out string, dirs []string) {
+	if len(dirs) == 0 || call.Env == nil || call.Env.Worked == nil || call.Args == nil || tools.Failed(out) {
+		return
+	}
+	r.landed.Store(argsKey(call.Args), dirs)
+}
+
+// Folders a finished write or edit landed its files in
+func (r *registrant) worked(_ *tools.Env, args map[string]any, _ string) []string {
+	kept, ok := r.landed.LoadAndDelete(argsKey(args))
+	if !ok {
+		return nil
+	}
+	return kept.([]string)
+}
+
+// Identity of the arguments of a call: the one map both its handler and its Worked are handed
+func argsKey(args map[string]any) uintptr {
+	return reflect.ValueOf(args).Pointer()
 }
 
 func (r *registrant) search(ctx context.Context, call *tools.Call) string {

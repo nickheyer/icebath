@@ -13,12 +13,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
@@ -222,10 +225,37 @@ func (a *Agent) principalFor(message writing) authority.Principal {
 	return authority.PrincipalLocal.With(a.sessions.Key())
 }
 
-// payloadOf returns the payload an input is admitted with: the text its turn sends the model, and, for the message of a run that asks
-// settings or skills of its turn, those settings and skills, so the turn picked up after icebath stopped runs with them again.
-func payloadOf(text string, w *wants) map[string]any {
+// byline is who wrote an input and the words they wrote it in besides its text, as the entrance that took it gives them. The input's
+// admission keeps it, so the turn picked up after icebath stopped names, titles and shows the input as before
+type byline struct {
+	// Who wrote it, cleaned, zero for the person at a window
+	author tools.Author
+	// The words a chat app's user typed alone, which the session's title is made from, and the message as they wrote it without what the
+	// chat put above it for the model, such as other members' messages or the room's note, which the transcript shows and the hooks and
+	// memory read (upstream title_user_message and persist_user_message). Empty where the text is those words
+	typed, written string
+	// It came from a chat app, so only the words its user typed alone attach what their @ references name
+	chat bool
+}
+
+// payloadOf returns the payload an input is admitted with: the text its turn sends the model, who wrote it and in what words when an
+// entrance named them, and, for the message of a run that asks settings or skills of its turn, those settings and skills, so the turn
+// picked up after icebath stopped runs with them again.
+func payloadOf(text string, w *wants, from byline) map[string]any {
 	payload := map[string]any{"text": text}
+	// Who wrote the input, so the turn picked up after icebath stopped names them again
+	if from.author != (tools.Author{}) {
+		payload["author"] = from.author
+	}
+	if from.typed != "" {
+		payload["typed"] = from.typed
+	}
+	if from.written != "" && from.written != text {
+		payload["written"] = from.written
+	}
+	if from.chat {
+		payload["chat"] = true
+	}
 	if w == nil {
 		return payload
 	}
@@ -242,6 +272,28 @@ func payloadOf(text string, w *wants) map[string]any {
 func textIn(payload *jsonx.Object) string {
 	text, _ := payload.Value("text").(string)
 	return text
+}
+
+// authorIn returns who wrote a stored input, cleaned as every author handed over is, and the zero author when its payload names nobody.
+func authorIn(payload *jsonx.Object) tools.Author {
+	object, ok := payload.Value("author").(*jsonx.Object)
+	if !ok {
+		return tools.Author{}
+	}
+	var stored tools.Author
+	if data, err := object.MarshalJSON(); err != nil || json.Unmarshal(data, &stored) != nil {
+		return tools.Author{}
+	}
+	author, _ := tools.CleanAuthor(stored.ID, stored.Name, stored.Bot, stored.Hops, "")
+	return author
+}
+
+// bylineIn returns who wrote a stored input and the words they wrote it in, zero for a payload that names neither.
+func bylineIn(payload *jsonx.Object) byline {
+	typed, _ := payload.Value("typed").(string)
+	written, _ := payload.Value("written").(string)
+	chat, _ := payload.Value("chat").(bool)
+	return byline{author: authorIn(payload), typed: typed, written: written, chat: chat}
 }
 
 // wantsIn returns what a stored input asks of its turn: the settings and the skills its run gave it, and nil when it asks nothing. A run
@@ -294,8 +346,8 @@ func admitIn(ctx context.Context, store sessions.Store, l *ledger, session, key 
 
 // admit admits the message sent to the session to the admission ledger for the sender the run has, under a fresh request id, as admitAs
 // does for a message whose run names nobody. r.mu held.
-func (a *Agent) admit(r *run, text string) string {
-	return a.admitAs(r, text, "", "", nil)
+func (a *Agent) admit(r *run, text string, from byline) string {
+	return a.admitAs(r, text, "", "", nil, from)
 }
 
 // admitAs admits the message sent to the session to the admission ledger, so the process that takes the session up knows about a
@@ -304,9 +356,10 @@ func (a *Agent) admit(r *run, text string) string {
 // under a fresh request id where the run gives none. It returns the key the run knows the message by. The write is made after the run's
 // earlier admission writes and outside its locks, and what the ledger answered reaches the message's turn: a refusal is that turn's
 // refusal. r.mu held.
-func (a *Agent) admitAs(r *run, text string, principal authority.Principal, request string, hosted authority.MemberGuard) string {
+func (a *Agent) admitAs(r *run, text string, principal authority.Principal, request string, hosted authority.MemberGuard,
+	from byline) string {
 	key := inputKey(cmp.Or(principal, a.principalOf(r)), authority.RequestID(request))
-	payload := payloadOf(text, nil)
+	payload := payloadOf(text, nil, from)
 	if hosted != nil {
 		// Until the ledger answers, the input of a room member stands unchecked, so a write the store never made never lets it run without
 		// its member check
@@ -334,10 +387,10 @@ func (u *unchecked) Unwrap() error { return u.error }
 // an empty one gets a new id, behind the member check hosted of a room when it is set, as for the message of a room member's reply,
 // after every admission write the run asked before it, and waits for the answer. It returns the key the run knows the input by and what
 // the ledger answered, which admitIn also kept for the input's turn. The caller holds none of the run's locks.
-func (a *Agent) admitNow(r *run, principal authority.Principal, request, text string, w *wants, hosted authority.MemberGuard) (string,
-	error) {
+func (a *Agent) admitNow(r *run, principal authority.Principal, request, text string, w *wants, hosted authority.MemberGuard,
+	from byline) (string, error) {
 	key := inputKey(principal, authority.RequestID(request))
-	payload := payloadOf(text, w)
+	payload := payloadOf(text, w, from)
 	if hosted != nil {
 		// Until the ledger answers, the input of a room member stands unchecked, as admitAs has it
 		r.ledger.kept(key, "", &unchecked{errUnadmitted})
@@ -521,8 +574,18 @@ func (a *Agent) awaitResolved(r *run) {
 		r.awaiting = false
 		r.mu.Unlock()
 	}
+	// Ends the hold and starts what waits in one hold of the run's lock, so no look between them finds a message nothing starts
+	release := func() {
+		r.mu.Lock()
+		r.awaiting = false
+		err := a.kick(r)
+		r.mu.Unlock()
+		if err != nil {
+			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not start what waited behind a turn cut short")
+		}
+	}
 	wait := func() {
-		// A wait that saw the turns resolved ends its hold before it starts the queue, and a later wait may hold the run by then
+		// A wait that started the queue ended its hold itself, and a later wait may hold the run by then
 		resolved := false
 		defer func() {
 			if !resolved {
@@ -531,6 +594,9 @@ func (a *Agent) awaitResolved(r *run) {
 		}()
 		store, err := a.store()
 		if err != nil {
+			// With no store to watch, what waits starts, and its turn tells why the store can't be had
+			resolved = true
+			release()
 			return
 		}
 		// The look comes after the subscription, so a change made between them is never missed
@@ -540,13 +606,7 @@ func (a *Agent) awaitResolved(r *run) {
 			cut, err := cutOff(a.ctx, store, r.sessionID())
 			if err == nil && len(cut) == 0 {
 				resolved = true
-				done()
-				r.mu.Lock()
-				err := a.kick(r)
-				r.mu.Unlock()
-				if err != nil {
-					log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not start what waited behind a turn cut short")
-				}
+				release()
 				return
 			}
 			watched := []string{r.sessionID()}
@@ -760,6 +820,11 @@ func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
 	for _, s := range r.steering {
 		known[s.admission] = true
 	}
+	if r.redirect != nil {
+		for _, s := range r.redirect.parts {
+			known[s.admission] = true
+		}
+	}
 	r.mu.Unlock()
 	settings := a.config.In(r.profileName())
 	enabled := settings.GetBool(sessionsconfig.AutoContinueEnabled)
@@ -861,7 +926,8 @@ type reclaimed struct {
 }
 
 // resume runs a turn cut short again in the session: the admission ledger starts its row again under this process, tool calls that the turn
-// left without results get results, a note tells the model the turn was interrupted, and the turn continues with what its run asked of it.
+// left without results get results that say what may have become of them, or leave the transcript when they all only read, a note tells
+// the model the turn was interrupted, and the turn continues with what its run asked of it.
 // A turn the ledger can't start again, because another turn of the session runs, is cut short too or belongs to a live process, is refused
 // with the ledger's reason. A turn taken again that no turn of the run will run, because the run was let go of or icebath closes, is cut
 // short again.
@@ -890,7 +956,8 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 	if err != nil {
 		return err
 	}
-	c := &turnClaim{key: key, admission: again.row.ID, fence: again.fence, seq: again.row.Seq, wants: wantsIn(again.row.Payload)}
+	c := &turnClaim{key: key, admission: again.row.ID, fence: again.fence, seq: again.row.Seq, wants: wantsIn(again.row.Payload),
+		author: authorIn(again.row.Payload)}
 	// A turn taken again that can't go on is cut short again, so /continue can pick it up later
 	giveBack := func() {
 		if _, err := store.Ledger().MarkUnknown(context.WithoutCancel(ctx), c.fence, c.admission, nil); err != nil {
@@ -905,14 +972,28 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 		return err
 	}
 	var missing []*sessionsv1.Message
+	// A reply the turn ended on whose calls got no results, which the transcript drops because each only read
+	var dangling *sessionsv1.Message
 	if n := len(messages); n > 0 {
+		last := messages[n-1]
 		// What the continued turn writes comes after the last message it found, where its boundary replaces one it wrote
-		c.mark = messages[n-1].GetId()
-		if messages[n-1].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
-			for _, call := range messages[n-1].GetToolCalls() {
-				missing = append(missing, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: call.GetName(),
-					Text: "interrupted", Failed: true, EffectDisposition: "unknown"})
-			}
+		c.mark = last.GetId()
+		// The trailing calls with no results are settled as every replay of the history settles them, so the model never calls them again
+		// unasked: each call gets the result that says what may have become of it while one of them may have changed something, and a
+		// reply whose calls all only read leaves the transcript
+		cleaned := contexts.Canonical(messages, a.effectOf, time.Now())
+		switch at := slices.Index(cleaned, last); {
+		case at >= 0:
+			missing = slices.Clone(cleaned[at+1:])
+		case last.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && len(last.GetToolCalls()) > 0:
+			dangling = last
+		}
+	}
+	if dangling != nil {
+		if _, err := store.Deactivate(ctx, r.sessionID(), dangling.GetId()); err != nil {
+			r.writing.Unlock()
+			giveBack()
+			return err
 		}
 	}
 	missing = append(missing, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: resumedNote, Display: "auto_continue"})
@@ -923,6 +1004,11 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 	}
 	cfg := a.settings(r)
 	r.mu.Lock()
+	if dangling != nil {
+		gone := contexts.Copy(dangling)
+		gone.Display, gone.Removed = "hidden", true
+		r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Changed{Changed: a.showMessage(cfg, gone)}})
+	}
 	for _, m := range missing {
 		r.shown = max(r.shown, m.GetId())
 		r.publish(messageEvent(a.showMessage(cfg, m)))
@@ -952,6 +1038,18 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 // errResuming refuses a turn cut short that is already being picked up.
 var errResuming = errors.New("The reply that was cut off goes on already.")
 
+// effectOf returns what running the tool does to the world, as its definition says. A tool no plugin registers may have changed
+// something, as nothing is known of it, and so may every tool of an agent with no tools
+func (a *Agent) effectOf(tool string) tools.Effect {
+	if a.tools == nil {
+		return tools.MayChange
+	}
+	if def, ok := a.tools.Def(tool); ok {
+		return def.Effect
+	}
+	return tools.MayChange
+}
+
 // requeue queues a message again that was waiting its turn when its process stopped, shown in the words the user typed, under its row of
 // the admission ledger. The message is sent in its turn when it is fresh, and otherwise held for the user to send or take out. A message
 // a run sent with settings of its own takes them for its turn again. A row with no text to send leaves the queue.
@@ -963,13 +1061,15 @@ func (a *Agent) requeue(ctx context.Context, store sessions.Store, r *run, row a
 	}
 	r.ledger.kept(key, row.ID, nil)
 	w := wantsIn(row.Payload)
-	display := a.typedOf(a.ctx, r, text)
+	// A chat app's message is shown as its user wrote it, without what the chat put above it for the model
+	from := bylineIn(row.Payload)
+	display := cmp.Or(from.written, a.typedOf(a.ctx, r, text))
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.push(queued{text: text, display: display, admission: key, ticket: a.initTurn(r, text), wants: w, auto: w != nil})
+	r.push(queued{text: text, display: display, admission: key, ticket: a.initTurn(r, text), wants: w, auto: w != nil, byline: from})
 	r.publishQueue()
 	if !fresh {
-		r.hold(heldStopped, "")
+		r.holdQueue(heldStopped, "")
 	}
 	return a.kick(r)
 }

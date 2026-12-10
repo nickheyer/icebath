@@ -31,14 +31,19 @@ type Task struct {
 	Order int
 	// Seconds a call may go without output when the task's timeout is not set, 30 when none is given
 	Timeout int
-	// Least seconds a call gets whatever the timeout says, unless the caller names its own
-	MinTimeout int
+	// Least time a call gets whatever the timeout setting says, unless the caller names its own, such as a summary of a long session that a
+	// reasoning model takes minutes to write. A task whose time limit follows its base task's keeps the base's floor too
+	Least time.Duration
+	// Sends the caller's output cap on every route, such as an adviser whose answer is held short. Other tasks send it only where the route
+	// needs one, and elsewhere the provider's own cap applies, since a tight cap cuts a reasoning model off
+	Capped bool
 	// Task whose settings this one takes for those it leaves unset. Naming its own provider, model or endpoint drops every route setting of
 	// that task
 	Inherit string
 	// Needs a model that sees images
 	Vision bool
-	// On the critical path: a call that used its whole time falls back at once rather than trying the same provider again
+	// On the critical path: a call that timed out once its reply began, at its ceiling, in the transport, or silent on a server of this
+	// computer falls back at once rather than trying the same provider again. A remote model silent until the time limit is tried again
 	Critical bool
 	// Reasoning effort the task runs at when its setting is unset, such as none for a task that must answer fast. Empty for the model's own
 	Effort string
@@ -306,8 +311,8 @@ func (s sections) settings(values *config.Config, task Task) []config.Setting {
 		follows = Task{Name: task.Inherit}.Key
 	}
 	help := ""
-	if task.MinTimeout > 0 {
-		help = "A call always gets at least " + strs.Span(time.Duration(task.MinTimeout)*time.Second) + "."
+	if task.Least > 0 {
+		help = "A call always gets at least " + strs.Span(task.Least) + "."
 	}
 	// Each Help says in one sentence what an empty route setting does
 	providerHelp, modelHelp, effortHelp := "", "Leave empty to use the session's model on Automatic, or the provider's default for this job.",

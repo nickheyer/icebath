@@ -18,6 +18,7 @@ import (
 	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -33,8 +34,26 @@ var blocked = []string{"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "OPEN
 // forcePrefix marks a variable that a backend sets on purpose, which reaches the command even when the name is a credential
 const forcePrefix = "_ICEBATH_FORCE_"
 
-// supervisorIdentity lists the variables that a supervisor gives the one process it started. Child processes never get them
-var supervisorIdentity = []string{"ICEBATH_LAUNCHD_LABEL", "ICEBATH_GATEWAY_EXTERNAL_SUPERVISOR", "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID"}
+// supervisorIdentity lists the variables that a supervisor or an icebath process gives the one process it started. Child processes never
+// get them
+var supervisorIdentity = []string{"ICEBATH_LAUNCHD_LABEL", "ICEBATH_GATEWAY_EXTERNAL_SUPERVISOR", "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID",
+	SpawnEnv}
+
+// LineageEnv marks every process an icebath turn starts, so a single-question run such a process starts is not taken as a person's own
+const LineageEnv = "ICEBATH_TURN_LINEAGE"
+
+// lineage lists the variables whose presence marks a process an icebath turn started: the turn's own mark, the mark on the commands of a
+// subagent's session and the tag of a background process of the terminal tool
+var lineage = []string{LineageEnv, tools.DelegatedMarker, SpawnEnv}
+
+// Launched reports whether the environment that lookup reads, the process's own, carries a mark of lineage. Only presence counts, so an
+// empty value counts too. The mark only takes trust away
+func Launched(lookup func(string) (string, bool)) bool {
+	return slices.ContainsFunc(lineage, func(name string) bool {
+		_, ok := lookup(name)
+		return ok
+	})
+}
 
 // internalSecret reports whether the name matches a credential pattern that no fixed list can enumerate
 func internalSecret(name string) bool {
@@ -149,9 +168,19 @@ func (t *Terminal) skillValues(cfg *config.Config, values map[string]string) map
 // ChildEnv returns the environment for a command that runs on this machine for the profile. It starts from the profile environment,
 // the profile .env file and the values from the profile secret stores, layered over this process's environment. It drops the
 // credentials that commands must not see, sets HOME by the home mode, points temp files at the profile scratch folder, completes PATH
-// and adds extra on top. A name in extra with the _ICEBATH_FORCE_ prefix is set even when it is a credential
+// and adds extra on top. A name in extra with the _ICEBATH_FORCE_ prefix is set even when it is a credential. It carries LineageEnv
 func (t *Terminal) ChildEnv(cfg *config.Config, extra map[string]string) map[string]string {
 	return t.childEnv(cfg, cfg.Environ(), extra, nil)
+}
+
+// PersonEnv returns ChildEnv for a command a person typed, such as a line run in a window, without any mark of lineage: what it starts
+// is the person's own request
+func (t *Terminal) PersonEnv(cfg *config.Config, extra map[string]string) map[string]string {
+	env := t.childEnv(cfg, cfg.Environ(), extra, nil)
+	for _, name := range lineage {
+		delete(env, name)
+	}
+	return env
 }
 
 // SessionEnv returns ChildEnv for a session's command that runs on this machine outside a backend shell, such as an interpreter that a
@@ -197,6 +226,7 @@ func (t *Terminal) childEnv(cfg *config.Config, base, extra, needed map[string]s
 	for _, name := range supervisorIdentity {
 		delete(out, name)
 	}
+	out[LineageEnv] = "1"
 	if key, ok := PathKey(out); ok {
 		out[key] = completePath(cfg, out[key])
 	}
@@ -245,6 +275,7 @@ func (t *Terminal) forwarded(cfg *config.Config, known secrets, passed map[strin
 			out[name] = value
 		}
 	}
+	out[LineageEnv] = "1"
 	return out
 }
 

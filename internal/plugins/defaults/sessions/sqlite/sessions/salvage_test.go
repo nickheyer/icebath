@@ -123,6 +123,7 @@ func between(first, last int64) []int64 {
 }
 
 func TestSkippedRangesMergeWhenAdjacentWithOneReason(t *testing.T) {
+	t.Parallel()
 	var ranges []skipped
 	ranges = appendSkipped(ranges, 5, 5, "damaged")
 	ranges = appendSkipped(ranges, 6, 9, "damaged")
@@ -150,6 +151,7 @@ func TestSkippedRangesMergeWhenAdjacentWithOneReason(t *testing.T) {
 }
 
 func TestRowidBoundsOfIntactTables(t *testing.T) {
+	t.Parallel()
 	db := openDB(t, "file:"+scratch(t, `CREATE TABLE empty (a TEXT)`, `CREATE TABLE spread (a TEXT)`,
 		`INSERT INTO spread (rowid, a) VALUES (-40, 'x'), (3, 'y'), (90000, 'z')`))
 	empty := rowidBounds(t.Context(), db, "empty")
@@ -184,6 +186,7 @@ func TestRowidBoundsOfIntactTables(t *testing.T) {
 }
 
 func TestSalvageCopiesAroundADamagedLeaf(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 400)
 	pages := leafRanges(t, source, "messages")
 	if len(pages) < 5 {
@@ -214,6 +217,7 @@ func TestSalvageCopiesAroundADamagedLeaf(t *testing.T) {
 }
 
 func TestSalvageBoundsAndCopiesPastADamagedLowEdge(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 300)
 	pages := leafRanges(t, source, "messages")
 	hit := pages[0]
@@ -241,6 +245,7 @@ func TestSalvageBoundsAndCopiesPastADamagedLowEdge(t *testing.T) {
 // the end of the row id range. Every row before the damaged page is kept, the last of them too, because a row that a read gave before it
 // failed is written. Upstream: test_exact_lookup_recovers_tail_row_next_to_damaged_high_edge
 func TestSalvageKeepsTheLastRowBeforeADamagedHighEdge(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 300)
 	pages := leafRanges(t, source, "messages")
 	if len(pages) < 3 {
@@ -263,6 +268,7 @@ func TestSalvageKeepsTheLastRowBeforeADamagedHighEdge(t *testing.T) {
 }
 
 func TestSalvageOfAnUndamagedTableIsComplete(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 50)
 	for _, partial := range []bool{false, true} {
 		report, out := copied(t, source, "messages", partial, copyRule{})
@@ -276,6 +282,7 @@ func TestSalvageOfAnUndamagedTableIsComplete(t *testing.T) {
 }
 
 func TestCopyExactReadsOneRowByItsRowID(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 20)
 	in := openDB(t, "file:"+source+"?mode=ro")
 	out := declaredDB(t, "file:"+filepath.Join(t.TempDir(), "out.db"))
@@ -294,6 +301,7 @@ func TestCopyExactReadsOneRowByItsRowID(t *testing.T) {
 }
 
 func TestRowsTheNewDatabaseRefusesAreSkippedAndCounted(t *testing.T) {
+	t.Parallel()
 	source := scratch(t,
 		`CREATE TABLE session_notes (seq INTEGER PRIMARY KEY, session_id TEXT, after_id INTEGER, text TEXT, created_at REAL)`,
 		`INSERT INTO session_notes VALUES (1, 's1', 0, 'one', 1), (2, 's1', 0, NULL, 2), (3, 's1', 0, 'three', 3)`,
@@ -317,6 +325,7 @@ func TestRowsTheNewDatabaseRefusesAreSkippedAndCounted(t *testing.T) {
 }
 
 func TestRoutingEntriesThatAreNotJSONAreRefusedAndCounted(t *testing.T) {
+	t.Parallel()
 	source := scratch(t,
 		`CREATE TABLE gateway_routing (scope TEXT NOT NULL DEFAULT '', session_key TEXT NOT NULL, entry_json TEXT NOT NULL, updated_at REAL NOT NULL,
 			PRIMARY KEY (scope, session_key))`,
@@ -335,6 +344,7 @@ func TestRoutingEntriesThatAreNotJSONAreRefusedAndCounted(t *testing.T) {
 }
 
 func TestStateMetaLeavesOutTheKeysTheNewDatabaseMakes(t *testing.T) {
+	t.Parallel()
 	source := scratch(t, `CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT)`,
 		`INSERT INTO state_meta VALUES ('fts_stale', '1'), ('fts_rebuild_high_water', '9'), ('db_file_generation', 'g'),
 			('sessions_list_revision', '41'), ('deferred-pick:s1', 'pick'), ('ftsx', 'kept'), ('prompt_refresh.epoch:s1', '3')`)
@@ -372,6 +382,7 @@ func TestStateMetaLeavesOutTheKeysTheNewDatabaseMakes(t *testing.T) {
 }
 
 func TestCanonicalListsEveryTableOfTheSchema(t *testing.T) {
+	t.Parallel()
 	db := declaredDB(t, "file:"+filepath.Join(t.TempDir(), "schema.db"))
 	for _, table := range firstColumn(t, db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
 		AND name NOT LIKE 'messages_fts%' ORDER BY name`) {
@@ -392,6 +403,7 @@ func TestCanonicalListsEveryTableOfTheSchema(t *testing.T) {
 }
 
 func TestRescueRetiresEveryEpochSettlesItsWorkAndKeepsTheNumbers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "source.db")
 	db := declaredDB(t, "file:"+path)
 	run := execer(t, db)

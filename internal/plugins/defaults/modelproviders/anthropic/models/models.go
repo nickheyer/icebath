@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Limit on the Models API pages one listing reads
@@ -60,7 +61,7 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	page := func(cursor string) (any, error) {
 		address := target(route.BaseURL, cursor)
 		data, err := models.GetJSON(ctx, env.Config, address, 8*time.Second, headers)
-		if err == nil || retried || !longContextRefused(err) {
+		if err == nil || retried || !longContextRefused(env, err) {
 			return data, err
 		}
 		kept := slices.DeleteFunc(slices.Clone(betas), func(beta string) bool { return strings.HasPrefix(beta, longContext) })
@@ -119,14 +120,15 @@ func joined(own []string, routed map[string]string) []string {
 	return betas
 }
 
-// longContextRefused reports whether the failure is Anthropic's 400 that says the account has no 1M-token window.
-func longContextRefused(err error) bool {
+// longContextRefused reports whether the failure is the refusal the classifier reads as the sign-in's long context beta forbidden: the
+// account has no 1M-token window.
+func longContextRefused(env *models.Env, err error) bool {
 	failure, ok := errors.AsType[*models.StatusError](err)
-	if !ok || failure.Status != http.StatusBadRequest {
+	if !ok {
 		return false
 	}
-	said := strings.ToLower(string(failure.Body))
-	return strings.Contains(said, "long context beta") && strings.Contains(said, "yet available")
+	refused := transport.Refused{Route: env.Route, Spec: env.Host.Spec(env.Route)}.HTTP(failure.Status, failure.Body, http.Header{})
+	return refused.Reason == provider.ReasonLongContextBeta
 }
 
 // target returns the base URL's address for one Models API page, starting after the given model id when one is given.

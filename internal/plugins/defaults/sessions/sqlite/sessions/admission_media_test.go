@@ -72,6 +72,7 @@ func admMediaUnheld(t *testing.T, l authority.Admissions, refs []*jsonx.Object, 
 // An input holds its attachment and native media while it is not terminal and its API media in every status, and the answer names every
 // held path beside the references nothing holds (upstream test_admission_media_contract.py test_held_paths_follow_status)
 func TestLedgerMediaHeldFollowsTheStatusOfTheInput(t *testing.T) {
+	t.Parallel()
 	_, l, epoch, session := admOpen(t)
 	root := t.TempDir()
 	digest := strings.Repeat("a", 64)
@@ -98,6 +99,7 @@ func TestLedgerMediaHeldFollowsTheStatusOfTheInput(t *testing.T) {
 // another request id holds nothing, and a settled hosted prompt holds nothing (upstream test_admission_media_contract.py
 // test_live_hosted_prompts_hold_their_documents_under_the_media_root)
 func TestLedgerMediaHostedPromptsHoldTheirDocumentsUnderTheRoot(t *testing.T) {
+	t.Parallel()
 	_, l, epoch, session := admOpen(t)
 	root, elsewhere := t.TempDir(), t.TempDir()
 	document := admMediaRef(root, strings.Repeat("b", 64), "report.pdf")
@@ -122,6 +124,7 @@ func TestLedgerMediaHostedPromptsHoldTheirDocumentsUnderTheRoot(t *testing.T) {
 // them: "." and doubled separators drop out, ".." stays a name in the path and in the root, and an API image name, a line without its
 // end, another request id and an empty root name nothing
 func TestLedgerMediaHostedDocumentsStayInTheRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sep := string(filepath.Separator)
 	digest := strings.Repeat("b", 64)
@@ -159,6 +162,7 @@ func TestLedgerMediaHostedDocumentsStayInTheRoot(t *testing.T) {
 // A hosted prompt whose stored text keeps a lone surrogate as an escape still holds the document it names: the prompt is read as bytes
 // (upstream test_runtime_admission.py test_a_stored_surrogate_payload_is_read_and_rewritten_by_every_later_step, the media half)
 func TestLedgerMediaStoredSurrogatePromptHoldsItsDocument(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	root := t.TempDir()
 	document := admMediaRef(root, strings.Repeat("b", 64), "report.pdf")
@@ -177,6 +181,7 @@ func TestLedgerMediaStoredSurrogatePromptHoldsItsDocument(t *testing.T) {
 // unheld check with retain reads only the messages above the mark it is given (upstream test_admission_media_contract.py
 // test_history_mentions_and_the_watermark)
 func TestLedgerMediaHistoryMentionsAndTheWatermark(t *testing.T) {
+	t.Parallel()
 	st, l, _, session := admOpen(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -206,6 +211,7 @@ func TestLedgerMediaHistoryMentionsAndTheWatermark(t *testing.T) {
 // and only the reference a message mentions is held (upstream test_api_image_delete_scale.py
 // test_delete_session_with_many_api_images_succeeds, the store half)
 func TestLedgerMediaScanKeepsOneStatementForAThousandReferences(t *testing.T) {
+	t.Parallel()
 	st, l, _, session := admOpen(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -231,6 +237,7 @@ func TestLedgerMediaScanKeepsOneStatementForAThousandReferences(t *testing.T) {
 // inputs that are not terminal and inputs without media (upstream test_admission_media_contract.py
 // test_settled_media_lists_terminal_rows_with_media)
 func TestLedgerMediaSettledListsTerminalRowsWithMedia(t *testing.T) {
+	t.Parallel()
 	_, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -256,6 +263,7 @@ func TestLedgerMediaSettledListsTerminalRowsWithMedia(t *testing.T) {
 // and SettledMedia hands a reference without a path back as it is stored (upstream test_admission_media_contract.py
 // test_corrupt_media_reference_is_a_permanent_store_error)
 func TestLedgerMediaFalseListsHoldNothingAndDamageIsPermanent(t *testing.T) {
+	t.Parallel()
 	_, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	root := t.TempDir()
@@ -298,6 +306,7 @@ func TestLedgerMediaFalseListsHoldNothingAndDamageIsPermanent(t *testing.T) {
 // test_admission_media_contract.py test_retired_candidates_record_first_write_and_drop, test_runtime_admission.py
 // test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep, the candidate half)
 func TestLedgerMediaRetiredCandidatesKeepTheFirstRecord(t *testing.T) {
+	t.Parallel()
 	st, l, _, _ := admOpen(t)
 	ctx := t.Context()
 	digest := strings.Repeat("a", 64)
@@ -363,6 +372,7 @@ func TestLedgerMediaRetiredCandidatesKeepTheFirstRecord(t *testing.T) {
 // The transcript scan reads text that is not UTF-8 the way Python decodes it with errors="replace": one replacement character for each
 // longest start of a character that no valid character continues
 func TestLedgerMediaReadsBadBytesTheWayPythonDoes(t *testing.T) {
+	t.Parallel()
 	bad := string(utf8.RuneError)
 	for _, c := range []struct{ in, want string }{
 		{"plain", "plain"},

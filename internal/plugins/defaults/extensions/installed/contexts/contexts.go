@@ -162,6 +162,7 @@ func (e engines) Live(profile string) []contexts.Kind {
 		}
 		for _, tool := range o.spec.GetTools() {
 			if def := installedtools.Definition(tool, tool.GetName()); def.Name != "" {
+				def.Extension = o.extension.Name
 				k.Tools = append(k.Tools, def)
 			}
 		}
@@ -206,6 +207,8 @@ type engine struct {
 	stated bool
 	// The compressor made the last compression, which it then hears the end of
 	standing bool
+	// The compressor made the last prune, which it then hears the end of
+	pruning bool
 	// The user was told the extension's engine failed, once a session
 	told bool
 }
@@ -242,7 +245,9 @@ func (g *engine) take(state *protocolv1.EngineState) {
 	g.state = contexts.Status{Prompt: int(state.GetPrompt()), Window: int(state.GetWindow()), Threshold: int(state.GetThreshold()),
 		Percent: state.GetPercent(), Compressions: int(state.GetCompressions()), Savings: state.GetSavings(), Measured: state.GetMeasured(),
 		Blocked: state.GetBlocked(), Awaiting: state.GetAwaiting(),
-		After: int(state.GetAfter()), Target: state.GetTarget(), Lines: state.GetLines()}
+		After: int(state.GetAfter()), Target: state.GetTarget(), Lines: state.GetLines(),
+		LastPrompt: int(state.GetPrompt()), Baseline: int(state.GetAfter()), Floor: int(float64(state.GetThreshold()) * state.GetTarget()),
+		Cooldown: state.GetCooldown()}
 	g.stated = true
 	env := g.env
 	g.mu.Unlock()
@@ -404,9 +409,14 @@ func (g *engine) Observe(usage *provider.Usage) bool {
 }
 
 // Answer of the extension's engine to a question of yes or no, the compressor's when it does not answer
-func (g *engine) verdict(what string, made func(handle string) proto.Message, fallback func() (bool, string)) (bool, string) {
+func (g *engine) verdict(ctx context.Context, what string, made func(handle string) proto.Message, fallback func() (bool, string)) (bool,
+	string) {
 	var verdict protocolv1.EngineVerdict
-	if err := g.ask(context.Background(), what, made, &verdict, quick); err != nil {
+	if err := g.ask(ctx, what, made, &verdict, quick); err != nil {
+		// A stop of the turn is no failure of the extension's engine
+		if ctx.Err() != nil {
+			return false, ""
+		}
 		g.stoodIn(what, err)
 		if fallback == nil {
 			return false, ""
@@ -417,16 +427,16 @@ func (g *engine) verdict(what string, made func(handle string) proto.Message, fa
 	return verdict.GetYes(), verdict.GetWhy()
 }
 
-func (g *engine) Due(tokens int) (bool, string) {
+func (g *engine) Due(ctx context.Context, tokens int) (bool, string) {
 	due := func(handle string) proto.Message { return &protocolv1.EngineDue{Handle: handle, Tokens: int32(tokens)} }
-	return g.verdict("due", due, g.backing(func(f contexts.Engine) (bool, string) { return f.Due(tokens) }))
+	return g.verdict(ctx, "due", due, g.backing(func(f contexts.Engine) (bool, string) { return f.Due(ctx, tokens) }))
 }
 
 func (g *engine) Defer(tokens int) bool {
 	deferred := func(handle string) proto.Message {
 		return &protocolv1.EngineDefer{Handle: handle, Tokens: int32(tokens)}
 	}
-	yes, _ := g.verdict("defer", deferred, g.backing(func(f contexts.Engine) (bool, string) { return f.Defer(tokens), "" }))
+	yes, _ := g.verdict(context.Background(), "defer", deferred, g.backing(func(f contexts.Engine) (bool, string) { return f.Defer(tokens), "" }))
 	return yes
 }
 
@@ -434,14 +444,14 @@ func (g *engine) Maintain(messages []*sessionsv1.Message) bool {
 	if !g.spec.GetMaintains() {
 		return false
 	}
-	yes, _ := g.verdict("maintain", func(handle string) proto.Message {
+	yes, _ := g.verdict(context.Background(), "maintain", func(handle string) proto.Message {
 		return &protocolv1.EngineMaintain{Handle: handle, Messages: messages}
 	}, nil)
 	return yes
 }
 
 func (g *engine) Compressible(messages []*sessionsv1.Message) bool {
-	yes, _ := g.verdict("compressible", func(handle string) proto.Message {
+	yes, _ := g.verdict(context.Background(), "compressible", func(handle string) proto.Message {
 		return &protocolv1.EngineCompressible{Handle: handle, Messages: messages}
 	}, g.backing(func(f contexts.Engine) (bool, string) { return f.Compressible(messages), "" }))
 	return yes
@@ -493,7 +503,15 @@ func result(answered *protocolv1.EngineResult) *contexts.Result {
 		Record: contexts.Record{Attempt: record.GetAttempt(), Trigger: record.GetTrigger(), Method: record.GetMethod(), Failure: record.GetFailure(),
 			Window: int(record.GetWindow()), Threshold: int(record.GetThreshold()), Before: int(record.GetBefore()), After: int(record.GetAfter()),
 			Middle: int(record.GetMiddle()), Head: int(record.GetHead()), Tail: int(record.GetTail()), Messages: int(record.GetMessages()),
-			Left: int(record.GetLeft()), Prepared: record.GetPrepared(), AuxModel: record.GetAuxModel(), AuxProvider: record.GetAuxProvider()}}
+			Left: int(record.GetLeft()), Prepared: record.GetPrepared(), AuxModel: record.GetAuxModel(), AuxProvider: record.GetAuxProvider(),
+			MainProvider: record.GetMainProvider(), MainModel: record.GetMainModel(), Estimated: int(record.GetEstimated()),
+			Overflow: record.GetOverflow(), Skips: int(record.GetSkips()), Dropped: int(record.GetDropped()), Reasoning: int(record.GetReasoning()),
+			Focus: record.GetFocus(), Fallback: record.GetFallback(), AuxPrompt: int(record.GetAuxPrompt()), AuxReserve: int(record.GetAuxReserve()),
+			AuxWindow: int(record.GetAuxWindow()), FitMargin: int(record.GetFitMargin()), AuxCall: record.GetAuxCall().AsDuration(),
+			PromptBuild: record.GetPromptBuild().AsDuration(), FirstProgress: record.GetFirstProgress().AsDuration(),
+			Generation: record.GetGeneration().AsDuration(), QueueWait: record.GetQueueWait().AsDuration(), Commit: record.GetCommit().AsDuration(),
+			Input: int(record.GetInput()), Sampled: int(record.GetSampled()), Omitted: int(record.GetOmitted()), Records: int(record.GetRecords()),
+			SampledRecords: int(record.GetSampledRecords()), Elided: int(record.GetElided())}}
 }
 
 // Messages of a compression the extension answered, the request's own when it answered none, as a compression keeps its own when nothing
@@ -515,6 +533,10 @@ func (g *engine) Compress(ctx context.Context, env *contexts.Env, request *conte
 			Memory: request.Memory, Entry: request.Entry, Deterministic: request.Deterministic}}
 	}, &answered, limit)
 	stop()
+	// A compression whose context ended, such as one the watchdog gave up on, changes nothing of either engine from then on and tells nobody
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err == nil {
 		g.mu.Lock()
 		g.standing = false
@@ -526,7 +548,7 @@ func (g *engine) Compress(ctx context.Context, env *contexts.Env, request *conte
 		}
 		return out, nil
 	}
-	if ctx.Err() != nil || g.fallback == nil {
+	if g.fallback == nil {
 		return nil, err
 	}
 	g.stoodIn("compress", err)
@@ -536,27 +558,59 @@ func (g *engine) Compress(ctx context.Context, env *contexts.Env, request *conte
 	return g.fallback.Compress(ctx, env, request)
 }
 
-func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int,
-	map[string]any) {
+// Old tool results cut down by the extension's engine when it prunes, by the compressor when the extension's engine fails to answer. The
+// running turn is put back whole whatever the extension's engine did with it, and a prune that does not keep one message for each one given
+// while a turn runs is dropped, as nothing then tells where that turn starts
+func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int, how contexts.Pruning) (
+	[]*sessionsv1.Message, int, map[string]any) {
+	g.mu.Lock()
+	g.pruning = false
+	g.mu.Unlock()
 	if !g.spec.GetPrunes() {
 		return messages, 0, nil
 	}
 	var pruned protocolv1.EnginePruned
 	err := g.ask(ctx, "prune", func(handle string) proto.Message {
-		return &protocolv1.EnginePrune{Handle: handle, Env: carried(env), Messages: messages, Tokens: int32(tokens)}
+		return &protocolv1.EnginePrune{Handle: handle, Env: carried(env), Messages: messages, Tokens: int32(tokens), Cold: how.Cold,
+			TurnStart: int32(how.TurnStart)}
 	}, &pruned, quick)
-	if err != nil || pruned.GetPruned() == 0 {
-		if err != nil {
-			g.stoodIn("prune", err)
+	if err != nil {
+		// A stop of the turn is no failure of the extension's engine
+		if ctx.Err() != nil {
+			return messages, 0, nil
 		}
-		return messages, 0, nil
+		g.stoodIn("prune", err)
+		if g.fallback == nil {
+			return messages, 0, nil
+		}
+		out, count, patch := g.fallback.Prune(ctx, env, messages, tokens, how)
+		g.mu.Lock()
+		g.pruning = count > 0
+		g.mu.Unlock()
+		return out, count, patch
 	}
 	g.take(pruned.GetState())
-	return pruned.GetMessages(), int(pruned.GetPruned()), nil
+	if pruned.GetPruned() == 0 {
+		return messages, 0, nil
+	}
+	out, restored, known := how.Running(messages, pruned.GetMessages())
+	if count := int(pruned.GetPruned()) - restored; known && count > 0 {
+		return out, count, nil
+	}
+	return messages, 0, nil
 }
 
-// The extension's engine keeps its own runway in the state it hands back, so no outcome waits
-func (g *engine) Pruned(bool, bool) {}
+// Hands the compressor the end of a prune it made in place of the extension's engine. The extension's engine keeps its own runway in the
+// state it hands back, so no outcome of its own prunes waits
+func (g *engine) Pruned(stored, kept bool) {
+	g.mu.Lock()
+	pruning := g.pruning
+	g.pruning = false
+	g.mu.Unlock()
+	if pruning && g.fallback != nil {
+		g.fallback.Pruned(stored, kept)
+	}
+}
 
 func (g *engine) Select(request, conversation []*sessionsv1.Message, incoming *sessionsv1.Message, budget int) []*sessionsv1.Message {
 	if !g.spec.GetSelects() {
@@ -602,6 +656,10 @@ func (g *engine) Finished(ctx context.Context, env *contexts.Env, messages []*se
 		return &protocolv1.EngineFinished{Handle: handle, Env: carried(env), Messages: messages}
 	}, &answered, compressLimit(g.config()))
 	stop()
+	// A stop of the turn is no failure of the extension's engine
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		g.stoodIn("finished", err)
 		return nil, nil
@@ -630,6 +688,11 @@ func (g *engine) heard(what string, made func(handle string) proto.Message, fall
 		fallback(g.fallback)
 		return
 	}
+	g.tell(what, made)
+}
+
+// Tells the extension's engine what it hears
+func (g *engine) tell(what string, made func(handle string) proto.Message) {
 	var state protocolv1.EngineState
 	if err := g.ask(context.Background(), what, made, &state, quick); err != nil {
 		g.stoodIn(what, err)
@@ -638,11 +701,38 @@ func (g *engine) heard(what string, made func(handle string) proto.Message, fall
 	g.take(&state)
 }
 
+// The end of the work of a turn goes to the extension's engine, which alone does it, and a compression another engine stored to both
+// engines, which follow the session alike. The end of a compression goes to whichever engine made it
 func (g *engine) Settled(outcome contexts.Outcome) {
-	g.heard("settled", func(handle string) proto.Message {
+	made := func(handle string) proto.Message {
 		return &protocolv1.EngineSettled{Handle: handle, Outcome: &protocolv1.EngineOutcome{Stored: outcome.Stored, Refused: outcome.Refused,
-			Unchanged: outcome.Unchanged, Failure: outcome.Failure, Tokens: int32(outcome.Tokens)}}
-	}, func(f contexts.Engine) { f.Settled(outcome) })
+			Unchanged: outcome.Unchanged, Failure: outcome.Failure, Tokens: int32(outcome.Size.Tokens), Stale: outcome.Stale,
+			Finished: outcome.Finished, Elsewhere: outcome.Elsewhere}}
+	}
+	switch {
+	case outcome.Finished:
+		g.tell("settled", made)
+		// A rewrite the extension's engine stored at the end of the turn changed the history under the compressor beside it, which then
+		// builds on the transcript stored, as after a compaction another engine stored
+		if outcome.Stored && g.fallback != nil {
+			g.fallback.Settled(contexts.Outcome{Stored: true, Size: outcome.Size, Elsewhere: true})
+		}
+	case outcome.Elsewhere:
+		if g.fallback != nil {
+			g.fallback.Settled(outcome)
+		}
+		g.tell("settled", made)
+	default:
+		g.mu.Lock()
+		standing := g.standing
+		g.mu.Unlock()
+		g.heard("settled", made, func(f contexts.Engine) { f.Settled(outcome) })
+		// A compaction the extension's engine stored is one another engine made to the compressor beside it, which then builds on the
+		// transcript stored and not on a summary of its own that the compaction replaced
+		if !standing && outcome.Stored && g.fallback != nil {
+			g.fallback.Settled(contexts.Outcome{Stored: true, Size: outcome.Size, Elsewhere: true})
+		}
+	}
 }
 
 func (g *engine) TimedOut(failure, kind string, idle time.Duration) {
@@ -764,14 +854,15 @@ func (g *engine) Handle(ctx context.Context, call *tools.Call) string {
 		cwd = call.Env.Cwd
 	}
 	run := &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}
-	var text protocolv1.Text
+	var answer protocolv1.ToolResult
 	err := g.ask(ctx, "tool", func(handle string) proto.Message {
 		return &protocolv1.EngineToolRun{Handle: handle, Tool: call.Name, Run: run}
-	}, &text, 0)
+	}, &answer, 0)
 	if err != nil {
 		return tools.ErrorResult(err)
 	}
-	return text.GetText()
+	call.Uses(answer.GetDataUse()...)
+	return answer.GetText()
 }
 
 // Commands of the engine the profile of the settings runs, while it is one of an extension

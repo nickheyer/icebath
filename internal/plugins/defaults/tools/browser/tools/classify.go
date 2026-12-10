@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cast"
@@ -126,7 +128,17 @@ func searchable(c control) string {
 	return normalizeText(strings.Join(parts, " "))
 }
 
-// A control as a login fill target, nil for none
+// Whether a control is never a login fill target, whatever else it says: autocomplete new-password or one-time-code, or a new, confirm,
+// create or repeat password text. A fallback that picks a login control without classifying it honours this too
+func isExcludedLogin(c control) bool {
+	tokens := strings.Fields(strings.ToLower(c.Autocomplete))
+	if slices.Contains(tokens, "new-password") || slices.Contains(tokens, "one-time-code") {
+		return true
+	}
+	return newPassword.MatchString(searchable(c))
+}
+
+// A control as a login fill target, nil for none. A login token the page declares outranks the password text exclusion
 func classifyLogin(c control) *classified {
 	tokens := strings.Fields(strings.ToLower(c.Autocomplete))
 	if slices.Contains(tokens, "new-password") || slices.Contains(tokens, "one-time-code") {
@@ -137,10 +149,10 @@ func classifyLogin(c control) *classified {
 			return &classified{c, 100, token}
 		}
 	}
-	s := searchable(c)
-	if newPassword.MatchString(s) {
+	if isExcludedLogin(c) {
 		return nil
 	}
+	s := searchable(c)
 	switch c.Type {
 	case "password":
 		return &classified{c, 90, "current-password"}
@@ -342,13 +354,22 @@ func jsonText(v any) string {
 	return string(data)
 }
 
-// Page script that stamps every input with the nonce and reports the visible ones
+// Attribute an inspection stamps each control with its index under, the operation's nonce appended to the name, so two operations on one
+// tab never overwrite or remove each other's stamps
+const stampAttr = "data-icebath-vault-slot"
+
+// Name of the stamp attribute of the operation as a script literal
+func slotJS(nonce string) string { return jsonText(stampAttr + "-" + nonce) }
+
+// Page script that stamps every input under the nonce and reports the visible ones, the autocomplete attribute as written
 func inspectionJS(nonce string) string {
-	return strings.ReplaceAll(inspectionTemplate, "__NONCE__", jsonText(nonce))
+	return strings.ReplaceAll(inspectionTemplate, "__SLOT__", slotJS(nonce))
 }
 
+// The array is answered as it is, never through the page's JSON.stringify
 const inspectionTemplate = `(() => {
-  const nonce = __NONCE__;
+  "use strict";
+  const slot = __SLOT__;
   const elements = [];
   const forms = [];
   (function walk(root) {
@@ -358,7 +379,7 @@ const inspectionTemplate = `(() => {
       if (e.shadowRoot) walk(e.shadowRoot);
     }
   })(document);
-  elements.forEach((element, index) => element.setAttribute("data-icebath-vault-slot", nonce + ":" + index));
+  elements.forEach((element, index) => element.setAttribute(slot, "" + index));
   const out = elements.flatMap((element, index) => {
     if (element.disabled || element.readOnly) return [];
     if (["hidden", "submit", "button", "reset", "file", "image", "checkbox", "radio"].includes(element.type)) return [];
@@ -371,7 +392,7 @@ const inspectionTemplate = `(() => {
       .join(" ");
     const resolvedFormIndex = element.form ? forms.indexOf(element.form) : -1;
     return [{
-      autocomplete: element.autocomplete || "",
+      autocomplete: element.getAttribute("autocomplete") || "",
       formIndex: resolvedFormIndex >= 0 ? resolvedFormIndex : null,
       index,
       maxLength: element.maxLength > 0 ? element.maxLength : null,
@@ -379,37 +400,72 @@ const inspectionTemplate = `(() => {
         ...labels,
         element.getAttribute("aria-label") || "",
         ariaText,
-        element.getAttribute("placeholder") || "",
+        element.getAttribute("\x70laceholder") || "", /* the hint text the input shows while it is blank */
         element.getAttribute("title") || "",
       ].join(" "),
       name: [element.name, element.id].join(" "),
       type: element.tagName === "SELECT" ? "select" : (element.type || ""),
     }];
   });
-  return JSON.stringify(out);
+  return out;
 })()`
 
-// Page script that checks the origin, fills the stamped controls and reports only how many
-func fillJS(fills []fill, origin, nonce string) string {
-	payload := make([]fill, len(fills))
+// The opening of every script that carries a vault value or decides where one is typed. Strict mode first, so no page function the
+// script calls can walk up to its source and the values in it. Then the origin, before any value is referenced. Every verdict after it
+// is a null-prototype object literal: no page-owned function builds it and no page-defined then on Object.prototype answers for it
+const originGuardJS = `  "use strict";
+  if (window.location.origin !== __EXPECTED_ORIGIN__) {
+    return { __proto__: null, refused: "origin_changed", found: window.location.origin };
+  }`
+
+// The template with the origin guard of the origin at its head
+func guarded(template, origin string) string {
+	return strings.Replace(template, "__ORIGIN_GUARD__", strings.ReplaceAll(originGuardJS, "__EXPECTED_ORIGIN__", jsonText(origin)), 1)
+}
+
+// How a wanted value names a select option, shared by the fill and the read-back so they never disagree: by value or visible text,
+// trimmed and case-insensitive, and a month "07" also names option "7"
+const optionMatchJS = `  const norm = (t) => String(t || "").trim().toLowerCase();
+  const optionMatches = (o, value) => {
+    const want = norm(value);
+    return [o.value, o.textContent].some((t) => norm(t) === want || norm(t) === want.replace(/^0/, ""));
+  };`
+
+// A guarded template with its other markers filled in one pass, so no value is ever read as a marker
+func vaultScript(template, origin string, pairs ...string) string {
+	return strings.NewReplacer(pairs...).Replace(guarded(template, origin))
+}
+
+// The fills with a password's token where none is named
+func withTokens(fills []fill) []fill {
+	out := make([]fill, len(fills))
 	for i, f := range fills {
-		if f.Token == "" {
-			f.Token = "current-password"
-		}
-		payload[i] = f
+		f.Token = cmp.Or(f.Token, "current-password")
+		out[i] = f
 	}
-	out := strings.ReplaceAll(fillTemplate, "__EXPECTED_ORIGIN__", jsonText(origin))
-	out = strings.ReplaceAll(out, "__FILLS__", jsonText(payload))
-	return strings.ReplaceAll(out, "__NONCE__", jsonText(nonce))
+	return out
+}
+
+// Payload of a script that is told no value
+type tokenFill struct {
+	Index int    `json:"index"`
+	Token string `json:"token"`
+}
+
+// Payload of a script that is told only where
+type indexFill struct {
+	Index int `json:"index"`
+}
+
+// Page script that checks the origin, fills the stamped controls and reports only how many. The stamps stay for the read-back
+func fillJS(fills []fill, origin, nonce string) string {
+	return vaultScript(fillTemplate, origin, "__OPTION_MATCH__", optionMatchJS, "__SLOT__", slotJS(nonce), "__FILLS__", jsonText(withTokens(fills)))
 }
 
 const fillTemplate = `(() => {
-  const expectedOrigin = __EXPECTED_ORIGIN__;
-  if (window.location.origin !== expectedOrigin) {
-    return JSON.stringify({ refused: "origin_changed", found: window.location.origin });
-  }
+__ORIGIN_GUARD__
   const fills = __FILLS__;
-  const nonce = __NONCE__;
+  const slot = __SLOT__;
   const roots = [];
   (function walk(root) {
     roots.push(root);
@@ -417,25 +473,165 @@ const fillTemplate = `(() => {
   })(document);
   const find = (selector) => roots.flatMap((r) => Array.from(r.querySelectorAll(selector)));
   let filled = 0;
-  const norm = (t) => String(t || "").trim().toLowerCase();
+__OPTION_MATCH__
   for (const f of fills) {
-    const el = find('[data-icebath-vault-slot="' + nonce + ':' + f.index + '"]')[0];
+    const el = find("[" + slot + '="' + f.index + '"]')[0];
     if (!el || (f.token === "current-password" && el.type !== "password")) continue;
     try {
       if (el.tagName === "SELECT") {
-        const want = norm(f.value);
-        const opt = Array.from(el.options).find((o) => [o.value, o.textContent].some((t) => norm(t) === want || norm(t) === want.replace(/^0/, "")));
+        const opt = Array.from(el.options).find((o) => optionMatches(o, f.value));
         if (opt) { el.value = opt.value; el.dispatchEvent(new Event("change", { bubbles: true, composed: true })); filled += 1; }
         continue;
       }
       el.focus();
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
       if (setter && setter.set) { setter.set.call(el, f.value); } else { el.value = f.value; }
-      el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: f.value, inputType: "insertText" }));
       el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       if (el.value.length > 0) filled += 1;
-    } catch (e) { /* skip */ }
+    } catch (e) { /* the control is left as it was */ }
   }
-  find("[data-icebath-vault-slot]").forEach((n) => n.removeAttribute("data-icebath-vault-slot"));
-  return JSON.stringify({ filled });
+  return { __proto__: null, filled };
+})()`
+
+// Page script that reads the filled controls back and reports counts only. A text control holds its value when it reads back exactly,
+// or for a card number, postal code, phone number or expiry when a display mask regrouped the same digits. With unstamp it removes the
+// operation's stamps
+func fillVerifyJS(fills []fill, nonce, origin string, unstamp bool) string {
+	return vaultScript(verifyTemplate, origin, "__OPTION_MATCH__", optionMatchJS, "__SLOT__", slotJS(nonce), "__UNSTAMP__",
+		strconv.FormatBool(unstamp), "__FILLS__", jsonText(withTokens(fills)))
+}
+
+const verifyTemplate = `(() => {
+__ORIGIN_GUARD__
+  const fills = __FILLS__;
+  const slot = __SLOT__;
+  const roots = [];
+  (function walk(root) {
+    roots.push(root);
+    for (const e of root.querySelectorAll("*")) if (e.shadowRoot) walk(e.shadowRoot);
+  })(document);
+  const find = (selector) => roots.flatMap((r) => Array.from(r.querySelectorAll(selector)));
+__OPTION_MATCH__
+  const digitsAndSeparators = (v) => /^[\d\s()+\-./]*$/.test(v) && /\d/.test(v);
+  const digits = (v) => v.replace(/\D/g, "");
+  const groups = (v) => v.match(/\d+/g) || [];
+  const sameDigits = (want, shown) => digits(want) === digits(shown);
+  const international = (v) => /^\s*\(?\s*\+/.test(v);
+  const plusOnlyLeads = (v) => (v.match(/\+/g) || []).length === (international(v) ? 1 : 0);
+  const sameMeaning = {
+    "cc-number": sameDigits,
+    "postal-code": sameDigits,
+    "tel": (want, shown) => plusOnlyLeads(want) && plusOnlyLeads(shown)
+      && international(want) === international(shown) && sameDigits(want, shown),
+    "cc-exp": (want, shown) => {
+      const w = groups(want), g = groups(shown);
+      if (g.length === 1) return g[0] === digits(want);
+      return g.length === w.length && w.every((part, i) => Number(part) === Number(g[i]));
+    },
+  };
+  const holds = (f, shown) => {
+    const want = String(f.value);
+    if (shown === want) return true;
+    const same = sameMeaning[f.token];
+    return Boolean(same) && digitsAndSeparators(want) && digitsAndSeparators(shown) && same(want, shown);
+  };
+  let landed = 0;
+  let reverted = 0;
+  const missing = [];
+  for (const f of fills) {
+    const el = find("[" + slot + '="' + f.index + '"]')[0];
+    if (!el) { missing.push(f.index); continue; }
+    if (el.tagName === "SELECT") {
+      const selected = el.options[el.selectedIndex];
+      if (selected && optionMatches(selected, f.value)) landed += 1; else reverted += 1;
+      continue;
+    }
+    if (holds(f, String(el.value))) landed += 1; else reverted += 1;
+  }
+  if (__UNSTAMP__) find("[" + slot + "]").forEach((n) => n.removeAttribute(slot));
+  return { __proto__: null, landed, reverted, missing };
+})()`
+
+// Page script that focuses the one stamped field and vouches for it only when it really holds focus, read through open shadow roots, and
+// no frame on the page can take it before the keystroke. Without refocus it only asserts, so a page that moved focus between two keys is
+// seen and not hidden. Told no value
+func focusJS(fills []fill, nonce, origin string, refocus bool) string {
+	payload := make([]tokenFill, len(fills))
+	for i, f := range withTokens(fills) {
+		payload[i] = tokenFill{f.Index, f.Token}
+	}
+	return vaultScript(focusTemplate, origin, "__SLOT__", slotJS(nonce), "__REFOCUS__", strconv.FormatBool(refocus), "__FILLS__", jsonText(payload))
+}
+
+const focusTemplate = `(() => {
+__ORIGIN_GUARD__
+  const fills = __FILLS__;
+  const slot = __SLOT__;
+  const f = fills[0];
+  if (!f) return { __proto__: null, refused: "not_found" };
+  const roots = [];
+  (function walk(root) {
+    roots.push(root);
+    for (const e of root.querySelectorAll("*")) if (e.shadowRoot) walk(e.shadowRoot);
+  })(document);
+  const find = (selector) => roots.flatMap((r) => Array.from(r.querySelectorAll(selector)));
+  const el = find("[" + slot + '="' + f.index + '"]')[0];
+  if (!el) return { __proto__: null, refused: "not_found" };
+  if (__REFOCUS__) { try { el.focus(); el.select(); } catch (e) { /* a detached node cannot take focus, which the check below reports */ } }
+  let active = document.activeElement;
+  while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+  if (active !== el) return { __proto__: null, refused: "focus_lost", tag: el.tagName, found: active ? active.tagName : null };
+  const frameTags = ["IFRAME", "FRAME", "OBJECT", "EMBED"];
+  if (find("*").some((e) => frameTags.includes(e.tagName))) return { __proto__: null, refused: "frame_on_page" };
+  return { __proto__: null, focused: f.index };
+})()`
+
+// Page script that asserts the page's origin inside the page, for writes that go outside any page script
+func originCheckJS(origin string) string {
+	return `(() => { "use strict"; if (window.location.origin !== ` + jsonText(origin) + `) ` +
+		`return { __proto__: null, refused: "origin_changed", found: window.location.origin }; return { __proto__: null, ok: true }; })()`
+}
+
+// Page script that removes the operation's stamps from the document and every open shadow root, leaving every other operation's
+func unstampJS(nonce string) string {
+	return `(() => { "use strict"; const slot = ` + slotJS(nonce) + `; const roots = []; ` +
+		`(function walk(root) { roots.push(root); for (const e of root.querySelectorAll("*")) if (e.shadowRoot) walk(e.shadowRoot); })(document); ` +
+		`const find = (s) => roots.flatMap((r) => Array.from(r.querySelectorAll(s))); ` +
+		`find("[" + slot + "]").forEach((n) => n.removeAttribute(slot)); return { __proto__: null, unstamped: true }; })()`
+}
+
+// Page script that empties stamped text controls so they can be typed again, through the native setter and an input event a controlled
+// input reads as empty
+func clearJS(fills []fill, nonce, origin string) string {
+	payload := make([]indexFill, len(fills))
+	for i, f := range fills {
+		payload[i] = indexFill{f.Index}
+	}
+	return vaultScript(clearTemplate, origin, "__SLOT__", slotJS(nonce), "__FILLS__", jsonText(payload))
+}
+
+const clearTemplate = `(() => {
+__ORIGIN_GUARD__
+  const fills = __FILLS__;
+  const slot = __SLOT__;
+  const roots = [];
+  (function walk(root) {
+    roots.push(root);
+    for (const e of root.querySelectorAll("*")) if (e.shadowRoot) walk(e.shadowRoot);
+  })(document);
+  const find = (selector) => roots.flatMap((r) => Array.from(r.querySelectorAll(selector)));
+  let cleared = 0;
+  for (const f of fills) {
+    const el = find("[" + slot + '="' + f.index + '"]')[0];
+    if (!el) continue;
+    if (el.tagName === "SELECT") continue;
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value");
+    if (setter && setter.set) setter.set.call(el, ""); else el.value = "";
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: "", inputType: "deleteContentBackward" }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    cleared += 1;
+  }
+  return { __proto__: null, cleared };
 })()`

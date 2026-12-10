@@ -161,7 +161,7 @@ func devCacheFiles(cfg *config.Config, target string) (cachePath, tagPath string
 	return filepath.Join(dir, "models_dev_"+sum+".json"), filepath.Join(dir, "models_dev_"+sum+".etag")
 }
 
-// holdDisk reads the disk copy of the registry into memory while none is held, checking the shared cache path first then the profile's legacy cache.
+// holdDisk reads the shared disk copy of the registry into memory while none is held.
 func (m *Models) holdDisk(cfg *config.Config, r *devRegistry, target string) {
 	r.load.Lock()
 	defer r.load.Unlock()
@@ -172,12 +172,7 @@ func (m *Models) holdDisk(cfg *config.Config, r *devRegistry, target string) {
 		return
 	}
 	cachePath, tagPath := devCacheFiles(cfg, target)
-	legacyCache, legacyTag := "", ""
-	if target == "" || target == modelsconfig.DefaultDevURL {
-		s := m.of(cfg)
-		legacyCache, legacyTag = s.file(devCache), s.file(devTag)
-	}
-	disk, info, loaded := loadDev(cachePath, tagPath, legacyCache, legacyTag)
+	disk, info, loaded := loadDev(cachePath, tagPath)
 	if disk == nil {
 		return
 	}
@@ -272,11 +267,7 @@ func (m *Models) fetchRegistry(cfg *config.Config, r *devRegistry, target, where
 	held := r.data
 	r.mu.Unlock()
 	cachePath, tagPath := devCacheFiles(cfg, target)
-	legacyTag := ""
-	if target == "" || target == modelsconfig.DefaultDevURL {
-		legacyTag = m.of(cfg).file(devTag)
-	}
-	data, raw, etag, err := fetchDev(cfg, target, tagPath, legacyTag, held != nil)
+	data, raw, etag, err := fetchDev(cfg, target, tagPath, held != nil)
 	// The registry is kept on disk before the lock is taken, so nothing waits on the lock while a copy of it is written.
 	if err == nil {
 		if err := fsx.Write(cachePath, raw, 0o600); err != nil {
@@ -305,9 +296,6 @@ func (m *Models) fetchRegistry(cfg *config.Config, r *devRegistry, target, where
 		log.Debug().Msgf("models.dev registry unchanged (304 Not Modified, %s), cache re-confirmed fresh", where)
 	case errors.Is(err, errNotModified):
 		os.Remove(tagPath)
-		if legacyTag != "" {
-			os.Remove(legacyTag)
-		}
 		r.retry = time.Now().Add(devRetry)
 		log.Warn().Msgf("models.dev returned 304 but there is no cached registry (%s). Cleared ETag sidecar, will refetch unconditionally",
 			where)
@@ -329,17 +317,11 @@ const (
 var errNotModified = errors.New("models.dev registry not modified")
 
 // fetchDev downloads and parses the registry, conditional on the ETag kept when asked.
-func fetchDev(cfg *config.Config, target, tagPath, legacyTagPath string, conditional bool) (*devCatalog, []byte, string, error) {
+func fetchDev(cfg *config.Config, target, tagPath string, conditional bool) (*devCatalog, []byte, string, error) {
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	if conditional {
-		for _, path := range []string{tagPath, legacyTagPath} {
-			if path == "" {
-				continue
-			}
-			if tag, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(tag)) != "" {
-				headers["If-None-Match"] = strings.TrimSpace(strings.TrimPrefix(string(tag), "\xef\xbb\xbf"))
-				break
-			}
+		if tag, err := os.ReadFile(tagPath); err == nil && strings.TrimSpace(string(tag)) != "" {
+			headers["If-None-Match"] = strings.TrimSpace(strings.TrimPrefix(string(tag), "\xef\xbb\xbf"))
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), devDeadline)
@@ -365,14 +347,9 @@ func fetchDev(cfg *config.Config, target, tagPath, legacyTagPath string, conditi
 	return data, raw, reply.header.Get("ETag"), nil
 }
 
-// loadDev reads the shared or legacy disk copy of the registry, setting aside a corrupt or empty file so it is fetched again.
-func loadDev(cachePath, tagPath, legacyCache, legacyTag string) (*devCatalog, os.FileInfo, bool) {
-	path, tag := cachePath, tagPath
+// loadDev reads the shared disk copy of the registry, setting aside a corrupt or empty file so it is fetched again.
+func loadDev(path, tag string) (*devCatalog, os.FileInfo, bool) {
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) && legacyCache != "" {
-		path, tag = legacyCache, legacyTag
-		raw, err = os.ReadFile(path)
-	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, false
 	}
@@ -570,7 +547,7 @@ type devCostRatesJSON struct {
 
 func (r devCostRatesJSON) price(intern func(string) string) provider.Price {
 	amount := func(v devOptFloat) string {
-		if v.set {
+		if v.set && v.val >= 0 {
 			return intern(strconv.FormatFloat(v.val, 'f', -1, 64))
 		}
 		return ""

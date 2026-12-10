@@ -141,6 +141,7 @@ func NewClient(opts HTTPOptions) (*Client, error) {
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          8,
 		IdleConnTimeout:       90 * time.Second,
+		HTTP2:                 httpx.Lively(),
 	}
 	c := &Client{opts: opts, rejected: &rejections{}}
 	c.Client = &http.Client{Transport: capped{inner: transport}, CheckRedirect: httpx.Redirecting(c.keeps)}

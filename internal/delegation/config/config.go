@@ -22,11 +22,16 @@ const (
 	MaxSpawnDepth      = Key + ".max_spawn_depth"
 	MaxIterations      = Key + ".max_iterations"
 	OneshotMaxChildren = Key + ".oneshot_max_children"
+	// Longest the other subagents of a call wait for the first one's reply to begin, so that they read the prompt cache it wrote
+	PrefixStagger = Key + ".prefix_stagger_seconds"
 	// Seconds a subagent may sit without any progress before it is stopped
 	ChildTimeout = Key + ".child_timeout_seconds"
 	// How long a stopped subagent can be continued with its worktree kept, and how many such subagents of a profile keep their worktree
 	ResumableTTL = Key + ".resumable_ttl_hours"
 	MaxResumable = Key + ".max_resumable"
+	// Stopped subagents are continued without a person once their limit lifts or icebath restarts, until the deadline after the first stop
+	AutoResume         = Key + ".auto_resume"
+	AutoResumeDeadline = Key + ".auto_resume_deadline_minutes"
 	// Tokens at which a subagent compresses its session, below the share of the window its main model would compress at
 	CompressionThreshold = Key + ".compression_threshold_tokens"
 	// Longest report of a subagent handed back whole, the rest saved to a file
@@ -65,6 +70,13 @@ const Concurrency = 10
 const (
 	ResumeWindow  = 48 * time.Hour
 	KeptResumable = 32
+)
+
+// MaxPrefixStagger is the longest PrefixStagger may be, and DefaultResumeDeadline how long after the first stop a subagent is resumed
+// automatically by default
+const (
+	MaxPrefixStagger      = 60 * time.Second
+	DefaultResumeDeadline = 360 * time.Minute
 )
 
 // Kind of thing Method names, a way subagents are run, by the name the Subagents page registers its picker under: the methods that can run,

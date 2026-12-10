@@ -3,7 +3,6 @@ package prompt
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -28,9 +27,7 @@ func Hint(ctx context.Context, cfg *config.Config, folder string, admit func(pat
 			candidates = append(candidates, filepath.Join(folder, name))
 		}
 		if kind == cursorKind {
-			matches, _ := filepath.Glob(filepath.Join(folder, CursorRules))
-			slices.Sort(matches)
-			candidates = append(candidates, matches...)
+			candidates = append(candidates, CursorRuleFiles(folder)...)
 		}
 	}
 	most := hintChars
@@ -38,10 +35,11 @@ func Hint(ctx context.Context, cfg *config.Config, folder string, admit func(pat
 		most = min(most, set)
 	}
 	for _, path := range candidates {
-		if !fsx.IsFile(path) || !admit(fsx.Resolved(path)) {
+		target := fsx.Resolved(path)
+		if !fsx.IsFile(path) || !admit(target) {
 			continue
 		}
-		text, _ := read(ctx, env, path)
+		text, _ := read(ctx, env, target)
 		if text = strings.TrimSpace(text); text == "" {
 			continue
 		}

@@ -67,6 +67,7 @@ var rtPriorLines = []string{"user:hello:", "assistant:hi there:"}
 // test_the_refused_turn_leaves_the_model_and_stays_on_screen_tagged, test_refused_turn_leaves_the_model_but_stays_in_the_display,
 // test_refused_turn_survives_a_simulated_reopen, test_retention_applies_both_halves_in_one_write)
 func TestRetainRefusedTakesTheTurnOutOfTheModelAndKeepsItShown(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -122,6 +123,7 @@ func TestRetainRefusedTakesTheTurnOutOfTheModelAndKeepsItShown(t *testing.T) {
 // (upstream test_the_boundary_row_is_the_target_not_the_newest_user_row, test_without_a_boundary_the_newest_user_turn_is_the_target,
 // test_retention_targets_the_boundary_not_the_newest_turn, test_without_the_boundary_the_newest_turn_guess_leaves_the_run_live)
 func TestRetainRefusedStartsAtTheBoundary(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	list := func() []*sessionsv1.Message {
@@ -157,6 +159,7 @@ func TestRetainRefusedStartsAtTheBoundary(t *testing.T) {
 // fail the retention: the newest user turn is the start (upstream test_a_boundary_that_is_not_an_active_user_row_falls_back_to_the_newest_turn,
 // test_a_bad_boundary_falls_back_to_the_newest_turn)
 func TestRetainRefusedFallsBackFromABoundaryThatIsNoActiveUserRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, kind := range []string{"missing", "assistant", "rewound"} {
@@ -197,6 +200,7 @@ func TestRetainRefusedFallsBackFromABoundaryThatIsNoActiveUserRow(t *testing.T) 
 // A start icebath wrote, such as a hidden prompt, leaves what the model reads with the run it started and is not shown as a message of the
 // user's. The notices told during the turn go after the last message kept (upstream test_an_internal_boundary_row_leaves_the_model_with_its_run)
 func TestRetainRefusedHidesAStartIcebathWrote(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	internal := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "[internal] background work finished", Display: "hidden"}
@@ -229,6 +233,7 @@ func TestRetainRefusedHidesAStartIcebathWrote(t *testing.T) {
 // have. A blank notice refuses with invalid_params before anything is read (upstream test_nothing_to_retain_without_a_user_turn,
 // test_retain_reports_false_without_a_user_turn)
 func TestRetainRefusedWithoutAUserTurnWritesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := rtSession(t, st, plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "a greeting"))
@@ -254,6 +259,7 @@ func TestRetainRefusedWithoutAUserTurnWritesNothing(t *testing.T) {
 // The retention refuses and changes nothing under a live turn lease, when the active rows changed after the read, and in a session a summary
 // ended (upstream test_a_live_turn_lease_refuses_and_changes_nothing)
 func TestRetainRefusedRefusesUnderTheGuards(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	list := append(rtPrior(), plainMessage(sessionsv1.Role_ROLE_USER, "the blocked ask"))
@@ -296,6 +302,7 @@ func TestRetainRefusedRefusesUnderTheGuards(t *testing.T) {
 // test_a_carrier_head_keeps_its_handoff_and_shows_once_as_refused, test_a_refused_carrier_unwrapped_for_display_keeps_its_refused_tag,
 // test_retention_of_a_carrier_keeps_the_refused_label_on_reload)
 func TestRetainRefusedKeepsTheHandoffOfACarrier(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -337,6 +344,7 @@ func TestRetainRefusedKeepsTheHandoffOfACarrier(t *testing.T) {
 // When the model reads a copy of the start that only the model sees, such as a message a prune rewrote, the folded row that showed the
 // message to the user is the one shown again as refused, and the start itself stays rewound
 func TestRetainRefusedShowsTheFoldedRowOfAPrunedMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	list := append(rtPrior(), plainMessage(sessionsv1.Role_ROLE_USER, "the blocked ask"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "partial"))

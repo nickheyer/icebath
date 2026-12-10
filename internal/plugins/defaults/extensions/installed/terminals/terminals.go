@@ -253,7 +253,7 @@ func (p *places) doctor(cfg *config.Config, at site, title string, needs []strin
 		out = append(out, check)
 	}
 	if problem := strings.TrimSpace(checked.GetProblem()); problem != "" {
-		return out, errors.New(strs.Full(problem))
+		return out, errors.New("The extension " + at.from + " found the place can't run: " + strs.Full(problem))
 	}
 	return out, nil
 }

@@ -3,13 +3,17 @@ package dispatch
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +22,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
@@ -27,6 +32,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -186,7 +192,12 @@ func (a *attempt) opening() (message, error) {
 	if err != nil {
 		return message{}, err
 	}
-	return message{text: workText(brief, a.task.ID), display: workDisplay(a.task), media: a.pictures()}, nil
+	media, named := a.pictures()
+	text := workText(brief, a.task.ID)
+	if len(named) > 0 {
+		text += "\n\n" + strings.Join(named, "\n")
+	}
+	return message{text: text, display: workDisplay(a.task), media: media}, nil
 }
 
 // Most goal verdicts of a task read to carry its goal loop on in the session an interrupted attempt left
@@ -249,26 +260,34 @@ func (a *attempt) kept(session string) bool {
 	return err == nil && found.GetProfile() == a.task.Assignee
 }
 
-// Kinds of picture a model reads
-var pictureKinds = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
-
-// Ends of the names of the pictures a model reads, by which words name one
-var pictureEnds = []string{"png", "jpg", "jpeg", "gif", "webp"}
-
-// Most pictures the first turn hands the model, and most bytes of one
+// Most pictures the first turn hands the model, most bytes of one, and longest an address may take to serve one
 const (
 	maxPictures = 4
 	maxPicture  = 5 << 20
+	pictureWait = 30 * time.Second
 )
 
-// The pictures the first turn of a fresh session hands the model, each file once and at most four: the images attached to the task,
-// oldest first, then the image files of this computer the task's body names outside its code, in the order named, those the guards of
-// the worker's profile keep from being read left out
-func (a *attempt) pictures() []*sessionsv1.Media {
+// The pictures the first turn of a fresh session hands the model, each once and at most four, and a line for each naming the file or the
+// address it came from, which the worker's tools take: the images attached to the task, oldest first, then the image files of this
+// computer the task's body names outside its code, then the image addresses it names there, in the order named. Files the guards of the
+// worker's profile keep from being read and addresses its web settings refuse are left out
+func (a *attempt) pictures() ([]*sessionsv1.Media, []string) {
 	var out []*sessionsv1.Media
+	var named []string
 	taken := map[string]bool{}
-	// The file as a picture of the kind, the kind read from its bytes when none is given
-	take := func(path, kind string) {
+	// The bytes as a picture named by the line, an error when they are none a model can be handed
+	keep := func(source, line string, data []byte) error {
+		media, err := picture(data)
+		if err != nil {
+			return err
+		}
+		taken[source] = true
+		out = append(out, media)
+		named = append(named, line)
+		return nil
+	}
+	// The file as a picture
+	file := func(path string) {
 		if len(out) == maxPictures || taken[path] {
 			return
 		}
@@ -280,31 +299,126 @@ func (a *attempt) pictures() []*sessionsv1.Media {
 		if err != nil || len(data) > maxPicture {
 			return
 		}
-		if kind = cmp.Or(kind, http.DetectContentType(data)); !slices.Contains(pictureKinds, kind) {
-			return
+		if err := keep(path, "[Image attached at: "+path+"]", data); err != nil {
+			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Str("path", path).Err(err).
+				Msg("An image of a task could not be handed to its worker")
 		}
-		taken[path] = true
-		out = append(out, &sessionsv1.Media{MimeType: kind, Data: data})
 	}
 	attachments, err := a.store.Attachments(a.quiet, a.task.ID)
 	if err != nil {
 		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
 			Msg("A task's attachments could not be read for its first turn")
 	}
+	// An attachment the board holds as an image goes as the type its bytes are
 	for _, attachment := range attachments {
-		if kind, _, err := mime.ParseMediaType(attachment.Type); err == nil && slices.Contains(pictureKinds, kind) {
-			take(filepath.Clean(attachment.Path), kind)
+		if kind, _, err := mime.ParseMediaType(attachment.Type); err == nil && strings.HasPrefix(kind, "image/") {
+			file(filepath.Clean(attachment.Path))
 		}
 	}
-	for _, path := range fsx.Mentioned(a.task.Body, pictureEnds...) {
+	for _, path := range fsx.Mentioned(a.task.Body, images.Endings...) {
+		if len(out) == maxPictures {
+			return out, named
+		}
 		if refusal := a.dispatcher.host.Unreadable(a.config, path); refusal != "" {
 			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Str("path", path).Str("refusal", refusal).
 				Msg("An image in a task's body is blocked for its worker by its profile's guards")
 			continue
 		}
-		take(path, "")
+		file(path)
 	}
-	return out
+	for _, address := range images.URLs(a.task.Body) {
+		if len(out) == maxPictures {
+			break
+		}
+		data, err := a.fetched(address)
+		if err == nil {
+			err = keep(address, "[Image attached: "+address+"]", data)
+		}
+		if err != nil {
+			// The host alone is logged, as the rest of an address may carry a key
+			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Str("host", hostOf(address)).Err(err).
+				Msg("An image address in a task's body could not be handed to its worker")
+		}
+	}
+	return out, named
+}
+
+// The bytes as a picture of the type they are, converted to PNG when a model would not read that type as it is. An error for bytes that
+// are no image, for an SVG, and for an image that can't be converted
+func picture(data []byte) (*sessionsv1.Media, error) {
+	kind := images.Sniff(data)
+	switch {
+	case kind == "":
+		return nil, errors.New("the bytes are not an image")
+	case kind == "image/svg+xml":
+		return nil, errors.New("the image is an SVG, which a model is not handed")
+	case slices.Contains(images.Universal, kind):
+		return &sessionsv1.Media{MimeType: kind, Data: data}, nil
+	}
+	converted, err := images.PNG(data, kind)
+	if err != nil {
+		return nil, fmt.Errorf("the %s image could not be converted to PNG: %w", kind, err)
+	}
+	return &sessionsv1.Media{MimeType: "image/png", Data: converted}, nil
+}
+
+// The bytes an image address serves, at most maxPicture of them within pictureWait, redirects followed and every connection checked as it
+// is made. An address that carries what looks like a key, that the website blocklist of the worker's profile refuses, or that leads to a
+// private network is not asked
+func (a *attempt) fetched(address string) ([]byte, error) {
+	if web.CarriesSecret(a.config, address) {
+		return nil, errors.New("the address carries what looks like a key")
+	}
+	if block := web.Blocked(a.config, address); block != nil {
+		return nil, errors.New(block.Message)
+	}
+	if !web.SafeURL(a.config, address) {
+		return nil, errors.New(web.BlockedPrivate)
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, pictureWait)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, unaddressed(err)
+	}
+	request.Header.Set("Accept", "image/*")
+	client := web.Client(a.config, 0, true)
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, unaddressed(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("the server answered %s", cmp.Or(response.Status, strconv.Itoa(response.StatusCode)))
+	}
+	if response.ContentLength > maxPicture {
+		return nil, fmt.Errorf("the image is larger than %d MiB", maxPicture>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxPicture+1))
+	if err != nil {
+		return nil, unaddressed(err)
+	}
+	if len(data) > maxPicture {
+		return nil, fmt.Errorf("the image is larger than %d MiB", maxPicture>>20)
+	}
+	return data, nil
+}
+
+// The error without the address it names, which may carry a key
+func unaddressed(err error) error {
+	if failed, ok := errors.AsType[*url.Error](err); ok {
+		return failed.Err
+	}
+	return err
+}
+
+// Host of an address, empty for one that can't be read
+func hostOf(address string) string {
+	if parsed, err := url.Parse(address); err == nil {
+		return parsed.Host
+	}
+	return ""
 }
 
 // How the attempt settles before its next turn once it was stopped here or icebath stops. false while it goes on

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -42,7 +43,7 @@ const summaryPrompt = "You summarize a Google Meet call from its transcript, whi
 // The helper tasks the calls run on
 func Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: Task, Title: "Meeting summaries", About: "Summaries of the Google Meet calls the bot sat in", Timeout: 120,
-		MinTimeout: 60}}
+		Least: time.Minute}}
 }
 
 // The transcript as the summary reads it: whole while it is short, otherwise its start and end with what was left out between them said

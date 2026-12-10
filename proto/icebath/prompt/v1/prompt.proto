@@ -43,4 +43,19 @@ message SizeResponse {
   int64 tool_bytes = 8;
   // Largest first
   repeated Toolset toolsets = 9;
+  // Context files the prompt looks for, in the order it looks, each with what became of it
+  repeated ContextFile context_files = 10;
+}
+
+// One context file the prompt looks for, such as AGENTS.md of the folder or SOUL.md of the profile
+message ContextFile {
+  string label = 1;
+  string path = 2;
+  // Characters and tokens of its text
+  int64 chars = 3;
+  int64 tokens = 4;
+  // Its text went into the prompt, as it does for loaded, truncated and flagged
+  bool loaded = 5;
+  // loaded, truncated, flagged, shadowed, blocked, empty, unreadable or skipped
+  string status = 6;
 }

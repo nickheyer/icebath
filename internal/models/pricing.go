@@ -140,7 +140,16 @@ func (m *Models) ShownPrice(cfg *config.Config, route provider.Route) (provider.
 		return provider.Price{}, false
 	}
 	found, ok := m.pricing(context.Background(), cfg, route, false)
-	return found.price.At(time.Now()), ok
+	price := found.price.At(time.Now())
+	// The long write price is the one Cost bills, so a keep-alive is weighed against the miss as it would be billed
+	listed := (found.source == FromProvider || found.source == FromEndpoint) && price.Version != FromDev
+	price.CacheWriteLong = longWrite(price, listed)
+	if price.Above != nil {
+		above := *price.Above
+		above.CacheWriteLong = longWrite(above, listed)
+		price.Above = &above
+	}
+	return price, ok
 }
 
 // scaledPrice returns the price scaled by a share, the way a vendor prices a tier. It scales every rate, including the rates above the
@@ -164,8 +173,8 @@ func scaledPrice(price provider.Price, share string) (provider.Price, bool) {
 		return strings.TrimSuffix(text, ".")
 	}
 	out := price
-	out.Input, out.Output, out.CacheRead, out.CacheWrite, out.Request = scale(price.Input), scale(price.Output), scale(price.CacheRead),
-		scale(price.CacheWrite), scale(price.Request)
+	out.Input, out.Output, out.CacheRead, out.CacheWrite, out.CacheWriteLong, out.Request = scale(price.Input), scale(price.Output),
+		scale(price.CacheRead), scale(price.CacheWrite), scale(price.CacheWriteLong), scale(price.Request)
 	out.Until, out.Then = time.Time{}, nil
 	if price.Above != nil {
 		above, fine := scaledPrice(*price.Above, share)
@@ -223,7 +232,8 @@ func (m *Models) TierPrice(cfg *config.Config, route provider.Route, tier string
 }
 
 // Cost returns the cost of one request on the route: its tokens at the model's prices, at the serving tier's prices when the tier has its
-// own, and at the higher prices past the price's threshold. A part without a stated price makes the cost unknown.
+// own, and at the higher prices past the price's threshold. Cache writes kept an hour or longer take the long write price. A part without
+// a stated price makes the cost unknown.
 func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Route, usage provider.Usage) Cost {
 	spec := m.Spec(route)
 	if spec.Included {
@@ -239,6 +249,9 @@ func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Ro
 	}
 	price := found.price.At(time.Now())
 	above := price.Above != nil && price.Threshold > 0 && usage.Prompt() > int64(price.Threshold)
+	// A listing's price, and not a models.dev price of a speed or service tier that a listed model takes
+	listed := (found.source == FromProvider || found.source == FromEndpoint) && price.Version != FromDev
+	long := min(longWrites(usage.Writes), max(usage.CacheWrite, 0))
 	amount := new(big.Rat)
 	parts := map[string]*big.Rat{}
 	for _, bucket := range []struct {
@@ -251,7 +264,9 @@ func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Ro
 		{"output", usage.Output, price.Output, aboveOf(price, func(p *provider.Price) string { return p.Output }), ""},
 		{"cache_read", usage.CacheRead, price.CacheRead, aboveOf(price, func(p *provider.Price) string { return p.CacheRead }),
 			"cache-read pricing unavailable for route"},
-		{"cache_write", usage.CacheWrite, price.CacheWrite, aboveOf(price, func(p *provider.Price) string { return p.CacheWrite }),
+		{"cache_write", usage.CacheWrite - long, price.CacheWrite, aboveOf(price, func(p *provider.Price) string { return p.CacheWrite }),
+			"cache-write pricing unavailable for route"},
+		{"cache_write", long, longWrite(price, listed), aboveOf(price, func(p *provider.Price) string { return longWrite(*p, listed) }),
 			"cache-write pricing unavailable for route"},
 	} {
 		rate, note := bucket.rate, bucket.note
@@ -271,7 +286,11 @@ func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Ro
 		part := new(big.Rat).Mul(big.NewRat(bucket.tokens, 1), value)
 		part.Quo(part, big.NewRat(1_000_000, 1))
 		amount.Add(amount, part)
-		parts[bucket.part] = part
+		if prior, priced := parts[bucket.part]; priced {
+			prior.Add(prior, part)
+		} else {
+			parts[bucket.part] = part
+		}
 	}
 	if request, known := new(big.Rat).SetString(strings.TrimSpace(price.Request)); price.Request != "" && known {
 		amount.Add(amount, request)
@@ -286,6 +305,35 @@ func aboveOf(price provider.Price, field func(*provider.Price) string) string {
 		return ""
 	}
 	return field(price.Above)
+}
+
+// longTier is the shortest prompt cache lifetime whose writes take the long write price
+const longTier = "1h"
+
+// longWrites returns the cache write tokens of one response that the reply or the request's declared lifetime puts at an hour or longer
+func longWrites(writes provider.Writes) int64 {
+	var long int64
+	for _, tokens := range writes[slices.Index(provider.WriteTiers[:], longTier):] {
+		long += max(tokens, 0)
+	}
+	return long
+}
+
+// longWrite returns the price of cache writes kept an hour or longer: the price the source states for them, otherwise the one write price
+// of a provider's own listing, which bills a write the same whatever it is kept for, otherwise twice the input price, which the vendors'
+// list prices bill a write kept an hour at. Empty when the price it needs is not known.
+func longWrite(price provider.Price, listed bool) string {
+	switch {
+	case strings.TrimSpace(price.CacheWriteLong) != "":
+		return price.CacheWriteLong
+	case listed:
+		return price.CacheWrite
+	}
+	input, ok := new(big.Rat).SetString(strings.TrimSpace(price.Input))
+	if !ok {
+		return ""
+	}
+	return input.Mul(input, big.NewRat(2, 1)).RatString()
 }
 
 // Amount as $0.00 for nothing, at four places below a cent and two above

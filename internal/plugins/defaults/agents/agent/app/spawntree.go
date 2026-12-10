@@ -48,7 +48,8 @@ var (
 	spawnSorts   = []string{"the order they started", "status", "time, slowest first", "tool calls, most first"}
 	spawnFilters = []string{"all subagents", "only working subagents", "only failed subagents", "subagents without children"}
 	// Status ranks for the status sort, which puts the subagents that need a look first
-	spawnRank = map[string]int{"running": 0, "queued": 1, "failed": 2, "error": 2, "timeout": 3, "interrupted": 3, "completed": 4}
+	spawnRank = map[string]int{"running": 0, "queued": 1, "failed": 2, "error": 2, subagentWaiting: 2, "timeout": 3, "interrupted": 3,
+		"completed": 4}
 )
 
 // A window's spawn tree screen: the live fan-out in its session or a finished tree, with its controls
@@ -274,6 +275,9 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 					hints = append(hints, wm.Hint{Action: "agent.spawntree.older"})
 				}
 				return append(hints, more)
+			case !fixed && s.nodes[i].agent.GetStatus() == subagentWaiting:
+				return []wm.Hint{{Action: "agent.spawntree.kill"}, {Action: "agent.spawntree.tail", Label: "read"}, {Action: "agent.spawntree.detail"},
+					{Action: "agent.spawntree.filter"}, more}
 			case fixed || !inFlight(s.nodes[i].agent.GetStatus()):
 				return []wm.Hint{{Action: "agent.spawntree.tail", Label: "read"}, {Action: "agent.spawntree.open"},
 					{Action: "agent.spawntree.detail"}, {Action: "agent.spawntree.filter"}, more}
@@ -405,6 +409,11 @@ func (s *spawnScreen) more(n *spawnNode) tea.Cmd {
 				deed{"Send guidance", own, "agent.spawntree.steer", "steer", func() tea.Cmd { return s.steer(a) }},
 				deed{"Stop subagent", own, "agent.spawntree.kill", "stop", func() tea.Cmd { return s.kill([]*agentv1.Subagent{a}) }})
 		}
+		if !fixed && a.GetStatus() == subagentWaiting {
+			deeds = append(deeds, deed{"Stop waiting to resume", own, "agent.spawntree.kill", "stop", func() tea.Cmd {
+				return s.kill([]*agentv1.Subagent{a})
+			}})
+		}
 		if !fixed && len(n.children) > 0 {
 			deeds = append(deeds, deed{"Stop subagent and children", own, "agent.spawntree.subtree", "stop all", func() tea.Cmd { return s.kill(subtree(n)) }})
 		}
@@ -479,7 +488,8 @@ func subtree(node *spawnNode) []*agentv1.Subagent {
 	return out
 }
 
-// Stops the subagents after a question, because their runs cannot be started again
+// Stops the subagents after a question, because their runs cannot be started again. A subagent that waits to resume by itself never
+// resumes after its stop, and its worktree is no longer kept. The listing of the session's subagents is read again after the stop
 func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 	if len(agents) == 0 {
 		return s.hub.Fail("Nothing is running there to stop.")
@@ -493,14 +503,19 @@ func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 		}
 		kit, id, on := s.chat.kit, s.chat.id, s.chat.on()
 		return tui.Async(func() func() tea.Cmd {
-			// How many stopped, how many had finished before the stop came, and why one did not stop
+			// How many stopped, how many waited to resume and never will, how many have their continue starting, how many had finished
+			// before the stop came, and why one did not stop
 			var failed error
-			stopped, finished := 0, 0
+			stopped, dismissed, recorded, finished := 0, 0, 0, 0
 			for _, a := range agents {
 				response, err := s.chat.desk.agents.Interrupt(kit.Env.Ctx, &agentv1.InterruptRequest{SessionId: id, SubagentId: a.GetId(), Profile: on})
 				switch {
 				case err != nil:
 					failed = err
+				case response.GetOutcome() == "dismissed":
+					dismissed++
+				case response.GetOutcome() == "stop_recorded":
+					recorded++
 				case response.GetFound():
 					stopped++
 				default:
@@ -509,27 +524,39 @@ func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 			}
 			return func() tea.Cmd {
 				many := len(agents) > 1
+				done := stopped + dismissed + recorded
+				var told tea.Cmd
 				switch {
 				case failed != nil && !many:
-					return s.hub.Fail("The subagent did not stop. " + lang.Reason(failed))
+					told = s.hub.Fail("The subagent did not stop. " + lang.Reason(failed))
 				case failed != nil:
-					return s.hub.Fail(fmt.Sprintf("Stopped %d of %s. The others did not stop. %s", stopped, strs.Count(len(agents), "subagent"),
+					told = s.hub.Fail(fmt.Sprintf("Stopped %d of %s. The others did not stop. %s", done, strs.Count(len(agents), "subagent"),
 						lang.Reason(failed)))
+				case !many && dismissed > 0:
+					told = s.hub.Done(name + " will not resume by itself, and its worktree is no longer kept.")
+				case !many && recorded > 0:
+					told = s.hub.Done("Your continue of " + name + " is starting. If it is refused, it ends stopped and never resumes by itself. " +
+						"If it starts, stop it again.")
 				case !many && finished > 0:
-					return s.hub.Fail(name + " had already finished.")
-				case many && stopped == 0:
-					return s.hub.Fail("Every one of the " + strs.Count(len(agents), "subagent") + " had already finished.")
+					told = s.hub.Fail(name + " had already finished.")
+				case many && done == 0:
+					told = s.hub.Fail("Every one of the " + strs.Count(len(agents), "subagent") + " had already finished.")
 				case many && finished > 0:
-					return s.hub.Done(fmt.Sprintf("Stopped %d of %s. The others had already finished.", stopped, strs.Count(len(agents), "subagent")))
+					told = s.hub.Done(fmt.Sprintf("Stopped %d of %s. The others had already finished.", done, strs.Count(len(agents), "subagent")))
 				case many:
-					return s.hub.Done("Stopped " + strs.Count(len(agents), "subagent") + ".")
+					told = s.hub.Done("Stopped " + strs.Count(len(agents), "subagent") + ".")
+				default:
+					told = s.hub.Done("Stopped " + name + ".")
 				}
-				return s.hub.Done("Stopped " + name + ".")
+				return tea.Batch(told, s.limits())
 			}
 		})
 	}
 	q := cards.Question{Text: "Stop " + strs.Count(len(agents), "subagent") + "? Their work so far still returns to the agent.", Verb: "Stop"}
-	if len(agents) == 1 {
+	switch {
+	case len(agents) == 1 && agents[0].GetStatus() == subagentWaiting:
+		q.Text = "Stop " + name + " from resuming by itself? Its worktree is no longer kept."
+	case len(agents) == 1:
 		q.Text = "Stop " + name + "? Its work so far still returns to the agent."
 	}
 	s.list.Confirm(q, stop)
@@ -613,7 +640,7 @@ func (s *spawnScreen) head() string {
 	snap := s.snapshot()
 	if snap == nil {
 		head := "Active turn"
-		if !s.chat.log.busy && len(s.chat.subagents()) == 0 {
+		if !s.chat.log.busy && !slices.ContainsFunc(s.chat.subagents(), func(a *agentv1.Subagent) bool { return a.GetStatus() != subagentWaiting }) {
 			head = "Idle"
 		}
 		if n := s.status.GetMaxConcurrentChildren(); n > 0 {
@@ -680,6 +707,9 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	}
 	if len(meta) > 0 {
 		lines = append(lines, render.Dim(strings.Join(meta, " · "), t))
+	}
+	if w := s.chat.waitsToResume(a.GetId()); w != nil && !s.replay() {
+		lines = append(lines, render.Warm(strs.Full(cmp.Or(safeLine(w.GetNote()), waitingLine(w, time.Now()))), t))
 	}
 	tokens := fmt.Sprintf("Tokens: %s read, %s written", render.Tokens(int(a.GetInputTokens())), render.Tokens(int(a.GetOutputTokens())))
 	if a.GetReasoningTokens() > 0 {

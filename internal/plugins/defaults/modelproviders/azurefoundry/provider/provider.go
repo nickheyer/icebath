@@ -4,6 +4,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // modes lists the Azure Foundry sign-in methods.
@@ -50,6 +51,15 @@ func (specs) Specs() []provider.Spec {
 		// meters agree
 		TierShares:  map[string]string{"flex": "0.5"},
 		PriceSource: Prices,
+		// Azure's Responses API refuses encrypted reasoning from more than one earlier reply ("Conflicting authenticated continuation
+		// identities") and refuses it after tool results, at the resource and the project addresses alike, in every Azure cloud
+		Hostnames: []string{"openai.azure.com", "services.ai.azure.com", "openai.azure.us", "services.ai.azure.us", "openai.azure.cn",
+			"services.ai.azure.cn"},
+		ResponsesNewestReasoning:  true,
+		ResponsesToolReasoningOff: true,
+		// Azure's Anthropic API takes the api-version query and gates the 1M window behind its beta
+		MessagesAPIVersion:      "2025-04-15",
+		MessagesLongContextBeta: true,
 		Settings: []config.Setting{
 			{Key: azurefoundryconfig.AuthMode, Title: "Sign-in method", About: "How icebath signs in to Azure Foundry.", Default: azurefoundryconfig.APIKey,
 				Options: config.Options(modes...)},
@@ -84,6 +94,10 @@ func (specs) Specs() []provider.Spec {
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if spec.Mode == provider.ModeAnthropicMessages || provider.ModeForURL(spec.BaseURL) == provider.ModeAnthropicMessages {
 		spec.Mode = provider.ModeAnthropicMessages
+	}
+	// Azure OpenAI's chat completions API reads the output cap from max_completion_tokens for every model
+	if httpx.BaseHostMatches(spec.BaseURL, "openai.azure.com") {
+		spec.CapField = "max_completion_tokens"
 	}
 	return spec
 }

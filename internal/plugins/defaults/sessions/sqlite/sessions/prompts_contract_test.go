@@ -12,6 +12,7 @@ import (
 // an empty prompt clears it; the tool pin stays while the prompt changes and goes; and a prompt for an id the store does not have is not
 // found and creates nothing (upstream test_system_prompt_is_byte_stable_and_none_clears, test_prompt_and_tool_pin_are_independent)
 func TestSessionsContractPromptsKeepTheirBytes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := madeSession(t, st)

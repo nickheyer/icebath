@@ -282,20 +282,21 @@ func holdsTurn(ctx context.Context, tx *sql.Tx, id, holder string, ttl float64) 
 // insert stores one message in the session. It sets the message id, time and uid, gives each tool call without a uid its uid and a tool
 // result without a call uid the uid of the call it answers (pairCall), and sets the version of the stored row. The row's display slot is
 // the id of the first row the session stored with the uid, written by this statement once and NULL when the row is that first row, so every
-// copy of a message shows at the place where the session first stored the message. The refusal notice and the data use go into the display
-// metadata, so a copy and an import of the message keep them. A message given a time outside the trust window of sessions.Trusted is stored
-// at the time of the write, as a message given no time is, so no row holds a time that was never real. Reasoning is kept on an assistant
-// message alone, the one role a provider reasons in: a message of any other role loses the reasoning it carries before it is stored, so a
-// batch, a replacement, a compaction, a copy and an import never store reasoning a message picked up on its way (upstream
-// _insert_message_rows). Only the store's own Append keeps the reasoning of every role, through insertKept. Every text the message holds is
-// stored as UTF-8, each byte that is no UTF-8 made the replacement character, and the message takes those texts. A message no write stores
-// (storable) is refused before anything is stored or changed on it, and the caller's write then rolls back
+// copy of a message shows at the place where the session first stored the message. The refusal notice and the fields of drawn go into the
+// display metadata, so a copy and an import of the message keep them. A message given a time outside the trust window of sessions.Trusted is
+// stored at the time of the write, as a message given no time is, so no row holds a time that was never real. Reasoning is kept on an
+// assistant message alone, the one role a provider reasons in: a message of any other role loses the reasoning it carries before it is
+// stored, with the commentary and the reasoning tokens that go with it, so a batch, a replacement, a compaction, a copy and an import never
+// store reasoning a message picked up on its way (upstream _insert_message_rows). Only the store's own Append keeps the reasoning of every
+// role, through insertKept. Every text the message holds is stored as UTF-8, each byte that is no UTF-8 made the replacement character, and
+// the message takes those texts. A message no write stores (storable) is refused before anything is stored or changed on it, and the
+// caller's write then rolls back
 func insert(ctx context.Context, q querier, id string, m *sessionsv1.Message) error {
 	if err := storable(m); err != nil {
 		return err
 	}
 	if m.GetRole() != sessionsv1.Role_ROLE_ASSISTANT {
-		m.Reasoning = ""
+		m.Reasoning, m.Commentary, m.ReasoningTokens = "", nil, 0
 	}
 	return insertKept(ctx, q, id, m)
 }
@@ -326,6 +327,7 @@ func insertKept(ctx context.Context, q querier, id string, m *sessionsv1.Message
 	m.Admission, m.Once, m.Refused, m.Shown = storedText(m.GetAdmission()), storedText(m.GetOnce()), storedText(m.GetRefused()),
 		storedText(m.GetShown())
 	m.Uid, m.EffectDisposition = storedText(m.GetUid()), storedText(m.GetEffectDisposition())
+	storeDrawn(m)
 	// A carrier key that was UTF-8 keeps its entry, and a key that was not takes its UTF-8 form while no other entry holds that form, the
 	// keys taken in the order of their bytes so the stored payload is the same on every try
 	var unsent []string
@@ -378,19 +380,13 @@ func insertKept(ctx context.Context, q querier, id string, m *sessionsv1.Message
 		return err
 	}
 	var metadata any
-	drawn := map[string]any{}
+	// Each field of drawn goes into the display metadata, and one the message does not give adds nothing (upstream _message_row_params)
+	held := drawn(m)
 	if notice := m.GetRefused(); notice != "" {
-		drawn["content_refused"] = map[string]string{"notice": notice}
+		held["content_refused"] = map[string]string{"notice": notice}
 	}
-	// The data use goes into the display metadata, and an empty one adds nothing (upstream _message_row_params)
-	if len(m.GetDataUse()) > 0 {
-		for i, use := range m.GetDataUse() {
-			m.DataUse[i] = storedText(use)
-		}
-		drawn["data_use"] = m.GetDataUse()
-	}
-	if len(drawn) > 0 {
-		data, err := json.Marshal(drawn)
+	if len(held) > 0 {
+		data, err := json.Marshal(held)
 		if err != nil {
 			return err
 		}

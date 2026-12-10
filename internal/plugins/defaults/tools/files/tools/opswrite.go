@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	notes "github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
@@ -305,6 +306,10 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 	}
 	extension := ext(path)
 	if refused := refuseUnparsed(path, content); refused != "" {
+		return &writeResult{Error: refused}
+	}
+	// A file a shell, git or cron runs by itself later is read as the code it will hold, as the terminal reads a command that writes it
+	if refused := approvals.ActsLater(o.cfg, o.hostPath(path), content); refused != "" {
 		return &writeResult{Error: refused}
 	}
 	bom, before, ending := o.probeTarget(path, before, contentChecked(extension) || o.serverHandles(extension))

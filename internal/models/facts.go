@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"os"
 	"slices"
@@ -103,6 +104,9 @@ func Fetch(ctx context.Context, cfg *config.Config, route provider.Route, models
 // minted returns the key the route sends: its key, or the key its key command prints. A command that fails leaves the request without a
 // key, which the provider then refuses in words of its own.
 func minted(ctx context.Context, route provider.Route) string {
+	if IsOffline(ctx) {
+		return ""
+	}
 	key, err := route.Key(ctx)
 	if err != nil {
 		log.Debug().Err(err).Str("provider", route.Provider).Msg("A provider's key could not be had for reading its models")
@@ -424,7 +428,7 @@ func Dev(id string, entry map[string]any) provider.Facts {
 func devPrice(cost map[string]any) *provider.Price {
 	read := func(source map[string]any) provider.Price {
 		amount := func(key string) string {
-			if n, ok := source[key].(float64); ok {
+			if n, ok := source[key].(float64); ok && n >= 0 {
 				return strconv.FormatFloat(n, 'f', -1, 64)
 			}
 			return ""
@@ -571,6 +575,13 @@ func (m *Models) listing(ctx context.Context, cfg *config.Config, route provider
 		return read
 	}
 	kept, held := m.keptRow(cfg, route)
+	// Inside the offline scope the kept listing answers at any age, and nothing is read or kept
+	if IsOffline(ctx) {
+		if !held {
+			return listingRead{}
+		}
+		return kept.read(time.Since(kept.At) >= m.keptFor(cfg, route))
+	}
 	if held && !refresh {
 		age := time.Since(kept.At)
 		if age < m.keptFor(cfg, route) {
@@ -633,6 +644,9 @@ func (m *Models) keptRow(cfg *config.Config, route provider.Route) (keptListing,
 // revalidate reads the route's listing in the background, unless a read of it under the route's identity runs. fresh asks every source to
 // read again now, rather than give what it holds or a failed read that still stands.
 func (m *Models) revalidate(ctx context.Context, cfg *config.Config, route provider.Route, fresh bool) {
+	if IsOffline(ctx) {
+		return
+	}
 	m.of(cfg).background("listing:"+listingKey(route)+"\x00"+m.identity(cfg, route), func() {
 		m.readListing(context.WithoutCancel(ctx), cfg, route, fresh, false)
 	})
@@ -674,6 +688,7 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 		if !ok || len(rows) == 0 && !empty {
 			return listingRead{unlisted: m.unlistedOf(route, unlisted)}, listingRetry
 		}
+		rows = m.catalogMarkers(route, rows)
 		kept := keptListing{At: time.Now(), Rows: rows, Endpoint: endpoint, Account: route.Account, Identity: identity, Program: program,
 			Empty: empty}
 		err := fsx.Update(s.file(listingCache), 0o600, func(old []byte) ([]byte, error) {
@@ -700,6 +715,25 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 		}
 		return read, 0
 	})
+}
+
+// catalogMarkers returns the rows of the route's listing, each stating whether its model takes cache markers when the route's kind, or the
+// kind that claims the route's address, lists cache write prices to tell that: a model the listing prices a cache write for takes markers,
+// and one it prices none for, or a write at zero, caches on its own. A row that states it already, or that has no price, keeps what it has.
+func (m *Models) catalogMarkers(route provider.Route, rows []provider.Facts) []provider.Facts {
+	if !m.Spec(route).CatalogMarkers {
+		if claimed, ok := m.providers.ByHost(route.BaseURL); !ok || !claimed.CatalogMarkers {
+			return rows
+		}
+	}
+	rows = slices.Clone(rows)
+	for i, row := range rows {
+		if row.Markers == provider.Unknown && row.Price != nil {
+			rate, ok := new(big.Rat).SetString(strings.TrimSpace(row.Price.At(time.Now()).CacheWrite))
+			rows[i].Markers = provider.TriOf(ok && rate.Sign() > 0)
+		}
+	}
+	return rows
 }
 
 // unlistedOf returns why a read of the route's listing gave no rows, with the address asked as the settings write it. A refusal from a
@@ -934,9 +968,8 @@ func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.
 		route.Model = row.ID
 	}
 	explicit, every := m.explicit(cfg, route), m.every(cfg, route)
-	facts := m.overrideFacts(cfg, explicit)
-	facts.Fill(m.overrideFacts(cfg, every))
-	set, setOutput := facts.Window, facts.MaxOutput
+	facts := m.overrideFacts(cfg, explicit, every)
+	set, setOutput, caching := facts.Window, facts.MaxOutput, facts.Caching
 	known := false
 	if row != nil {
 		facts.Fill(*row)
@@ -967,6 +1000,14 @@ func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.
 	if !known && explicit == nil && every == nil {
 		facts.Fill(m.overrideFacts(cfg, m.fallback(cfg)))
 	}
+	// Whether the model takes cache markers is what the overrides set for caching, then what the cache was seen to read back, and only then
+	// what the listing's cache write price tells
+	switch {
+	case caching != provider.Unknown:
+		facts.Markers = caching
+	case learned.Markers != provider.Unknown:
+		facts.Markers = learned.Markers
+	}
 	if adjust := m.Spec(route).Adjust; adjust != nil {
 		adjust(route, cfg.View(providerconfig.Key).View(route.Provider), &facts)
 		if set > 0 {
@@ -980,29 +1021,43 @@ func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.
 	if setOutput == 0 && learned.MaxOutput > 0 && (facts.MaxOutput == 0 || learned.MaxOutput < facts.MaxOutput) {
 		facts.MaxOutput = learned.MaxOutput
 	}
+	// A least output cap that the provider's refusal stated stands over a smaller one another source states
+	facts.MinOutput = max(facts.MinOutput, learned.MinOutput)
 	facts.ID = route.Model
 	return facts.Clone()
 }
 
-// overrideFacts returns the facts an entry of the profile's model overrides sets. A value that is not valid is warned of once and left
-// out.
-func (m *Models) overrideFacts(cfg *config.Config, override map[string]any) provider.Facts {
+// overrideFacts returns the facts entries of the profile's model overrides set, the entry nearest the model first: each fact from the
+// first entry that sets it validly. A value that is not valid is warned of once and left out.
+func (m *Models) overrideFacts(cfg *config.Config, overrides ...map[string]any) provider.Facts {
 	var facts provider.Facts
-	if override == nil {
-		return facts
+	var shaped shape
+	for _, override := range overrides {
+		if override == nil {
+			continue
+		}
+		facts.Fill(m.entryFacts(cfg, override))
+		shaped = shaped.under(m.shapeOf(cfg, override))
 	}
+	shaped.state(&facts)
+	return facts
+}
+
+// entryFacts returns the facts one entry of the overrides sets beside the shape of its model's requests.
+func (m *Models) entryFacts(cfg *config.Config, override map[string]any) provider.Facts {
+	var facts provider.Facts
 	facts.Window, _ = m.overrideInt(cfg, override, modelsconfig.OverrideContext)
-	if v, ok := override[modelsconfig.OverrideTools]; ok && v != nil {
-		facts.Tools = provider.TriOf(config.Truthy(v))
+	if on, ok := m.overrideFlag(cfg, override, modelsconfig.OverrideTools); ok {
+		facts.Tools = provider.TriOf(on)
 	}
-	if v, ok := override[modelsconfig.OverrideVision]; ok && v != nil {
+	if on, ok := m.overrideFlag(cfg, override, modelsconfig.OverrideVision); ok {
 		facts.Inputs = []string{"text"}
-		if config.Truthy(v) {
+		if on {
 			facts.Inputs = append(facts.Inputs, "image")
 		}
 	}
-	if v, ok := override[modelsconfig.OverrideReasoning]; ok && v != nil {
-		facts.Reasoning.Known, facts.Reasoning.Takes = true, config.Truthy(v)
+	if on, ok := m.overrideFlag(cfg, override, modelsconfig.OverrideReasoning); ok {
+		facts.Reasoning.Known, facts.Reasoning.Takes = true, on
 	}
 	m.switches(cfg, override, &facts)
 	return facts

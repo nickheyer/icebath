@@ -331,6 +331,7 @@ func (r *Registry) bridged(call *Call, run func(def Def, inner *Call) string) st
 			Env: call.Env, Progress: call.Progress}
 		results[i] = run(entry.Def, inner)
 		call.Media = append(call.Media, inner.Media...)
+		call.Uses(inner.DataUse...)
 		if inner.Display != "" {
 			shown = append(shown, inner.Display)
 		}

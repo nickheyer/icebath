@@ -119,7 +119,10 @@ func (s *store) Retract(ctx context.Context, id, platform, text string, reworded
 			if err != nil {
 				return err
 			}
-			if err := apply(tx, `content = ?, api_content = NULL, payload = NULL`, []any{strings.ToValidUTF8(text, "�")}, ids, uids); err != nil {
+			// What the user typed of a message a hook withheld and the typed ask go with the rest of what the message said
+			if err := apply(tx, `content = ?, api_content = NULL, payload = NULL, display_metadata = CASE WHEN json_valid(display_metadata)
+				THEN NULLIF(json_remove(display_metadata, '$.withheld_prompt', '$.typed_ask'), '{}') ELSE display_metadata END`,
+				[]any{strings.ToValidUTF8(text, "�")}, ids, uids); err != nil {
 				return err
 			}
 			changed = append(changed, ids...)
@@ -129,12 +132,22 @@ func (s *store) Retract(ctx context.Context, id, platform, text string, reworded
 				continue
 			}
 			ids, uids, err := found(tx, `SELECT id, message_uid FROM messages WHERE session_id = ? AND role = 'user'
-				AND (instr(COALESCE(content, ''), ?) > 0 OR instr(COALESCE(api_content, ''), ?) > 0)`, id, old, old)
+				AND (instr(COALESCE(content, ''), ?) > 0 OR instr(COALESCE(api_content, ''), ?) > 0 OR instr(`+withheldText+`, ?) > 0)`, id, old,
+				old, old)
 			if err != nil {
 				return err
 			}
+			// A typed ask names the text it was taken from, so a text the reword changes loses it, as a repair's new text does
+			if err := apply(tx, `display_metadata = CASE WHEN instr(COALESCE(content, ''), ?) > 0 THEN CASE WHEN json_valid(display_metadata)
+				THEN NULLIF(json_remove(display_metadata, '$.typed_ask'), '{}') ELSE display_metadata END ELSE display_metadata END`, []any{old}, ids,
+				uids); err != nil {
+				return err
+			}
 			to := strings.ToValidUTF8(reworded[old], "�")
-			if err := apply(tx, `content = replace(content, ?, ?), api_content = replace(api_content, ?, ?)`, []any{old, to, old, to}, ids, uids); err != nil {
+			if err := apply(tx, `content = replace(content, ?, ?), api_content = replace(api_content, ?, ?), display_metadata = CASE WHEN
+				json_valid(display_metadata) THEN CASE json_type(display_metadata, '$.withheld_prompt') WHEN 'text' THEN json_set(display_metadata,
+				'$.withheld_prompt', replace(json_extract(display_metadata, '$.withheld_prompt'), ?, ?)) ELSE display_metadata END
+				ELSE display_metadata END`, []any{old, to, old, to, old, to}, ids, uids); err != nil {
 				return err
 			}
 			changed = append(changed, ids...)
@@ -412,8 +425,10 @@ func (s *store) rewindIn(ctx context.Context, tx *sql.Tx, id string, plan sessio
 // The handoff of a carrier is a hidden, model-only summary row with the carrier's time that holds the handoff alone, through its end
 // marker, and the carrier's data use, which the summary it holds carries. The turn of a carrier is what it says besides the handoff, unless
 // a display kind other than hidden marks the carrier as a row icebath wrote. Any other user row is a turn when it has no display kind or
-// the steer kind. A turn is a copy as the user sent it: without a display kind, a text sent in place of its own, a provider record or a
-// data use, and without a row id when it came out of a carrier. It must carry something to act on that icebath did not write itself
+// the steer kind. A turn is a copy as the user sent it: without a display kind, a text sent in place of its own, a provider record, a data
+// use or a category, and without a row id when it came out of a carrier. The text of a message a pre_llm_call hook withheld is what the
+// user typed in place of the stand-in text the row keeps, so a retry sends the ask again for the hook to decide and an undo gives it back,
+// never the stand-in (upstream typed_prompt_content). It must carry something to act on that icebath did not write itself
 func turnOf(m *sessionsv1.Message) (handoff, turn *sessionsv1.Message) {
 	if m == nil || m.GetRole() != sessionsv1.Role_ROLE_USER {
 		return nil, nil
@@ -436,6 +451,10 @@ func turnOf(m *sessionsv1.Message) (handoff, turn *sessionsv1.Message) {
 		turn = contexts.Copy(m)
 	}
 	turn.Sent, turn.Carriers, turn.Display, turn.Summary, turn.Absorbed, turn.DataUse = "", nil, "", false, nil, nil
+	if typed := turn.GetWithheld(); typed != "" {
+		turn.Text = typed
+	}
+	turn.Withheld, turn.Category = "", ""
 	if !contexts.RealUser(turn) {
 		return handoff, nil
 	}

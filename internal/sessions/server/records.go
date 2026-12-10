@@ -297,7 +297,7 @@ func (s *service) Get(ctx context.Context, request *sessionsv1.GetRequest) (*ses
 		return nil, failure(err)
 	}
 	MarkRunning(ctx, store, session.GetProfile(), session)
-	return &sessionsv1.GetResponse{Session: session, Messages: s.showMessages(s.config.In(session.GetProfile()), messages)}, nil
+	return &sessionsv1.GetResponse{Session: session, Messages: s.displayed(s.config.In(session.GetProfile()), messages)}, nil
 }
 
 // Resolve returns the session the ref picks out, and with tip set the tip of its compression chain, the session a resume picks up.

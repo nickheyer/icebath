@@ -198,6 +198,7 @@ func lineageWalk(t *testing.T, q querier, segments []string, v tailView, limit i
 // lineage comes from its newest session without the whole read. An oldest-first read, a read without a limit, a negative limit or offset,
 // a page that reaches the root and a lineage of one session are left to the whole read (upstream read_lineage_tail_page)
 func TestTailPageIsTheWholeReadsPage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, segments, _ := tailLineage(t, 6, 12)
 	db, done, err := st.read(ctx)
@@ -243,6 +244,7 @@ func TestTailPageIsTheWholeReadsPage(t *testing.T) {
 // A walk back from the newest end with the cursor of each page reads the whole lineage, each message once and in its place, whether a
 // page fits the newest session or reaches back over several (upstream test_cursor_walk_from_the_tip_is_the_whole_lineage_display)
 func TestTailCursorWalkIsTheWholeLineage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, segments, _ := tailLineage(t, 6, 12)
 	db, done, err := st.read(ctx)
@@ -273,6 +275,7 @@ func TestTailCursorWalkIsTheWholeLineage(t *testing.T) {
 // and two copies of one early message whose newer copy was taken back hide it altogether. Every walk still reads the whole lineage
 // (upstream test_a_latest_page_walk_is_the_whole_lineage_reads_walk)
 func TestTailReachCoversCopiesOfEarlierMessages(t *testing.T) {
+	t.Parallel()
 	own := func(prefix string, count int) []*sessionsv1.Message {
 		out := make([]*sessionsv1.Message, count)
 		for i := range out {
@@ -333,6 +336,7 @@ func TestTailReachCoversCopiesOfEarlierMessages(t *testing.T) {
 // and the earlier sessions together, in one read, for the uids of the newest session they hold; none of them is read and folded (upstream
 // test_latest_page_does_not_run_the_whole_lineage_read)
 func TestTailPageReadsTheNewestSessionAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, segments, _ := tailLineage(t, 6, 40)
 	db, done, err := st.read(ctx)
@@ -373,6 +377,7 @@ func TestTailPageReadsTheNewestSessionAlone(t *testing.T) {
 // lookup, the replay reads of a resume and the history reads of a worker. The rows of several sessions come in id order from the ids
 // selected first (upstream test_lineage_reads_need_no_temp_btree)
 func TestLineageReadsSortNothing(t *testing.T) {
+	t.Parallel()
 	for _, analyzed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("analyzed %v", analyzed), func(t *testing.T) {
 			ctx := t.Context()

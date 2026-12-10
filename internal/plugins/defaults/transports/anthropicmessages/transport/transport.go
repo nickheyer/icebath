@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,12 @@ type registrant struct {
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
 	registry.Register(&registrant{config: cfg, providers: providers, models: m, registry: registry,
 		rejected: &rejections{dir: filepath.Join(cfg.Dir(), "cache"), sessions: map[string]map[string]bool{}}})
+}
+
+// Closes the connections the wire pools after a transient transport failure on a route of its API, so the route's next request dials anew.
+// false when it held none
+func (r *registrant) Rebuild(route provider.Route) bool {
+	return route.Mode == provider.ModeAnthropicMessages && r.pool.Reset()
 }
 
 func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
@@ -112,9 +119,10 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		return response
 	}
 	known := transport.Know(ctx, c.r.models, cmp.Or(request.Config, c.r.config), c.route, cmp.Or(strings.TrimSpace(request.Model), c.route.Model))
-	answered := func(response *provider.Response) *provider.Response {
+	answered := func(p *prepared, response *provider.Response) *provider.Response {
 		if response != nil {
 			known.Answered(response.Usage)
+			shortened(known, p.body, response.Usage)
 		}
 		return refused(response)
 	}
@@ -138,7 +146,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			response, delivered, err = c.stream(ctx, p, fn)
 		}
 		if err == nil {
-			return answered(response), nil
+			return answered(p, response), nil
 		}
 		if delivered || ctx.Err() != nil {
 			return refused(response), err
@@ -163,7 +171,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			if err != nil {
 				return nil, err
 			}
-			return answered(response), nil
+			return answered(p, response), nil
 		}
 		return nil, err
 	}
@@ -237,6 +245,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	if err != nil {
 		return nil, false, err
 	}
+	call = transport.Pin(call, p.call, p.spec, p.hosted)
 	stop := watch.Headers(cancel)
 	response, err := transport.Send(c.r.pool.Client(p.settings, timeouts.Connect, false), call, payload, true)
 	stop()
@@ -248,6 +257,12 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	opened(fn, response)
 	if attempt.Err() != nil {
 		return nil, false, p.refused.Transport(ctx, sent(watch.Failed(ctx, attempt.Err())))
+	}
+	if err := inflate(response); err != nil {
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			return nil, false, c.refusal(p, response, nil)
+		}
+		return nil, false, p.refused.Transport(ctx, sent(err))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
@@ -327,16 +342,15 @@ func (c *client) refusal(p *prepared, response *http.Response, data []byte) erro
 
 // One request that isn't streamed, waited on for its answer under the silent request limit
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
-	fn = serial(fn)
 	address, payload, err := p.target(false)
 	if err != nil {
 		return nil, err
 	}
 	timeouts := p.limits.Stream(ctx)
-	watch := &transport.Watch{Timeouts: transport.Timeouts{Stale: p.limits.Call(ctx, p.call.Ask.Requested(), 1)}, Model: p.model, Tokens: p.tokens,
-		Emit: fn, Known: p.knowledge}
+	watch := &transport.Watch{Timeouts: p.limits.Quiet(ctx, p.call.Ask.Requested(), p.hops), Model: p.model, Tokens: p.tokens, Emit: fn,
+		Known: p.knowledge}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
-		return c.once(ctx, p, address, payload, timeouts, fn)
+		return c.once(ctx, p, address, payload, timeouts, watch.Tell)
 	})
 	if err != nil {
 		return nil, err
@@ -352,28 +366,40 @@ func opened(fn provider.StreamFunc, response *http.Response) {
 	}
 }
 
-// serial passes the events on one at a time, for a request whose answer opens on another goroutine than the one telling its wait
-func serial(fn provider.StreamFunc) provider.StreamFunc {
-	if fn == nil {
+// inflate undoes the gzip a server put on its answer, which the HTTP client leaves in place when a header of the request asked for it, such
+// as the Accept-Encoding the headers of a kind send. The body the caller closes stays the one the answer came with
+func inflate(response *http.Response) error {
+	if response.Uncompressed || !strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
 		return nil
 	}
-	var mu sync.Mutex
-	return func(event provider.StreamEvent) error {
-		mu.Lock()
-		defer mu.Unlock()
-		return fn(event)
+	reader, err := gzip.NewReader(response.Body)
+	if err != nil {
+		return fmt.Errorf("The provider's answer says it is compressed, but it could not be read: %w", err)
 	}
+	response.Body = io.NopCloser(reader)
+	return nil
 }
 
 // The request sent once and its whole answer read, within its time limit, its answer told to fn as it opens
 func (c *client) once(ctx context.Context, p *prepared, address string, payload []byte, timeouts transport.Timeouts,
 	fn provider.StreamFunc) (*provider.Response, error) {
+	message, response, err := c.whole(ctx, p, address, payload, timeouts, fn)
+	if err != nil {
+		return nil, err
+	}
+	return c.normalize(p, message, response.Header, response.StatusCode)
+}
+
+// whole sends the request once and reads its whole answer within its time limit, telling fn of the answer as it opens: the message the
+// answer holds, and the answer, its body read and closed. A refusal, or an answer that is no message, is the error
+func (c *client) whole(ctx context.Context, p *prepared, address string, payload []byte, timeouts transport.Timeouts,
+	fn provider.StreamFunc) (map[string]any, *http.Response, error) {
 	limit := timeouts.Request
 	bounded, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	call, err := c.request(bounded, p, address, payload, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	timedOut := func(err error) error {
 		if ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
@@ -381,33 +407,43 @@ func (c *client) once(ctx context.Context, p *prepared, address string, payload 
 		}
 		return err
 	}
+	call = transport.Pin(call, p.call, p.spec, p.hosted)
 	response, err := transport.Send(c.r.pool.Client(p.settings, timeouts.Connect, false), call, payload, false)
 	if err != nil {
-		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseConnect))
+		return nil, nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseConnect))
 	}
 	defer response.Body.Close()
 	opened(fn, response)
+	if err := inflate(response); err != nil {
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			return nil, nil, c.refusal(p, response, nil)
+		}
+		return nil, nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
+	}
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
-		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))
+		return nil, nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, c.refusal(p, response, data)
+		return nil, nil, c.refusal(p, response, data)
 	}
 	var message map[string]any
 	if err := json.Unmarshal(data, &message); err != nil {
 		failure := p.refused.HTTP(response.StatusCode, data, response.Header)
 		failure.Message = "Provider returned a non-JSON message body: " + transport.FrameError(string(data), nil).Text
 		failure.Err = err
-		return nil, failure
+		return nil, nil, failure
 	}
+	transport.ExactFields(message, data, "input")
 	if object, ok := message["error"]; ok && object != nil && message["type"] == "error" {
-		return nil, p.refused.HTTP(response.StatusCode, data, response.Header)
+		return nil, nil, p.refused.HTTP(response.StatusCode, data, response.Header)
 	}
-	return c.normalize(p, message, response.Header, response.StatusCode)
+	return message, response, nil
 }
 
-// HTTP request of the body at the address with the prepared headers, signed when the route signs its requests
+// HTTP request of the body at the address with the prepared headers, signed when the route signs its requests. A route whose prompt cache
+// keeps one server slot for each conversation is pinned to the slot of the request's own key. A request asked fresh carries the headers
+// that keep it out of a response cache over every other header, so no added header puts it back in
 func (c *client) request(ctx context.Context, p *prepared, address string, payload []byte, stream bool) (*http.Request, error) {
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(payload))
 	if err != nil {
@@ -420,10 +456,39 @@ func (c *client) request(ctx context.Context, p *prepared, address string, paylo
 	if p.where == onBedrock && stream {
 		call.Header.Set("Accept", "application/vnd.amazon.eventstream")
 	}
+	if slot := c.r.registry.SlotKeyed(c.route, p.call.Facts); slot != "" {
+		if key := slotKey(p.call); key != "" {
+			call.Header.Set(slot, key)
+		}
+	}
+	if p.call.Fresh {
+		uncached(call.Header, p.spec, p.hosted)
+	}
 	if c.route.Sign != nil {
 		if err := c.route.Sign(call, payload); err != nil {
 			return nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
 		}
 	}
 	return call, nil
+}
+
+// uncached sets the headers that each kind given declares to keep a request out of its response cache
+func uncached(h http.Header, kinds ...provider.Spec) {
+	for _, kind := range kinds {
+		for name, value := range kind.ResponseCacheOff {
+			h.Set(name, value)
+		}
+	}
+}
+
+// Joins a fork's tag to the cache scope it came from, as transport.Forked writes the scope of a fork
+const forkJoin = "::"
+
+// slotKey returns the key a request pins a route's cache slot by: its affinity, which is the key of the work the context carries, else its
+// cache scope. A fork's own scope goes over both, so a fork never takes the slot of the session it came from
+func slotKey(call *provider.Call) string {
+	if strings.Contains(call.Scope, forkJoin) {
+		return call.Scope
+	}
+	return call.Affinity
 }

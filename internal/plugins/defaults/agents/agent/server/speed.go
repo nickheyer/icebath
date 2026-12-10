@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/fast"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -247,16 +248,16 @@ func (a *Agent) served(r *run, route provider.Route, request *provider.Request, 
 func (a *Agent) speedOf(r *run) (string, string) {
 	settings := a.settings(r)
 	_, route, err := a.currentBy(r, a.viewing(r))
-	return a.speedOn(settings, route, err)
+	return a.speedOn(a.ctx, settings, route, err)
 }
 
 // The speed the settings ask the model for in words: normal, fast, ultrafast, auto or cold. And the service tier requests on the route
 // carry for it, the fast one for auto and cold, empty at normal speed, over an API without tiers, where the provider refused the tier for
 // the route's model, or for a route that could not be worked out
-func (a *Agent) speedOn(settings *config.Config, route provider.Route, err error) (string, string) {
+func (a *Agent) speedOn(ctx context.Context, settings *config.Config, route provider.Route, err error) (string, string) {
 	tier := speedTier(settings)
 	asked := windowed(tier)
-	if err != nil || len(speedFields(asked, a.facts(a.ctx, settings, route), route.Mode)) == 0 {
+	if err != nil || len(speedFields(asked, a.facts(ctx, settings, route), route.Mode)) == 0 {
 		return provider.TierWord(tier), ""
 	}
 	return provider.TierWord(tier), asked
@@ -285,10 +286,11 @@ func (a *Agent) speedFrom(r *run) string {
 // What the status line of the session says of its speed: the speed its requests ask for, nothing at normal speed, where the model has
 // no faster tier or its provider refused it for the account. And when the window of automatic and first reply speed closes, zero while it
 // is closed. First reply speed says nothing once its window closed for good
+// The state reads it from what this computer keeps, so showing it asks no server
 func (a *Agent) speedShown(r *run) (string, time.Time) {
 	settings := a.settings(r)
 	_, route, err := a.currentBy(r, a.viewing(r))
-	word, tier := a.speedOn(settings, route, err)
+	word, tier := a.speedOn(models.Offline(a.ctx), settings, route, err)
 	now, at := time.Now(), r.speeder()
 	if tier == "" {
 		return "", time.Time{}
@@ -375,7 +377,7 @@ func (a *Agent) SpeedNow(id string) (string, error) {
 	settings := a.settings(r)
 	_, route, routeErr := a.currentBy(r, a.viewing(r))
 	facts := a.facts(a.ctx, settings, route)
-	speed, tier := a.speedOn(settings, route, routeErr)
+	speed, tier := a.speedOn(a.ctx, settings, route, routeErr)
 	window := settings.GetDuration(agentconfig.FastWindow)
 	length := strs.Span(window)
 	now, at := time.Now(), r.speeder()

@@ -18,6 +18,7 @@ import (
 // On a file another process holds, the scan lists that process, the count has it, every refusal names it whether forced or not, because
 // force waives only what the scan could not inspect, and the store has a live writer
 func TestAdminProbesAHeldFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	file := reapTestFile(t, path)
@@ -57,6 +58,7 @@ func TestAdminProbesAHeldFile(t *testing.T) {
 // A process that keeps the write-ahead log and the shared memory open after their names were removed holds a retired generation: it is
 // listed, and the diagnosis stops before anything opens the file
 func TestDeletedSidecarsOfAHeldFile(t *testing.T) {
+	t.Parallel()
 	st, path := quietStore(t)
 	logs := []*os.File{reapTestFile(t, path+"-wal"), reapTestFile(t, path+"-shm")}
 	child := reapTestChild(t, logs...)
@@ -91,6 +93,7 @@ func TestDeletedSidecarsOfAHeldFile(t *testing.T) {
 // was. Over sessions.WriteProbeLimit it skips the copy with sessions.WriteProbeSkipped, unless the caller fixes the store, which probes
 // the copy all the same
 func TestWriteHealthProbesACopyOfAHeldFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path, _ := repairFixture(t)
 	doctorStaleSegment(t, path)

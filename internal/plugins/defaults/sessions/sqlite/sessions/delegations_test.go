@@ -108,6 +108,7 @@ func delegJSON(t *testing.T, got any, want, what string) {
 // row and starts over with a moved updated time; a zero dispatch time is the clock of the store; a delete takes the row whatever its
 // state; and every refusal comes before the write
 func TestDelegationDispatchRecordsARunningRowAndReplacesAReusedID(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	self := st.self()
@@ -173,6 +174,7 @@ func TestDelegationDispatchRecordsARunningRowAndReplacesAReusedID(t *testing.T) 
 // written, and every verb of a profile sees only its own rows, as if each profile had a store of its own. A rename moves the rows of the
 // profile, and the clear of a removed profile deletes them and no other
 func TestDelegationIDsAreOneRowAcrossProfiles(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-shared", st.self()))
@@ -227,6 +229,7 @@ func TestDelegationIDsAreOneRowAcrossProfiles(t *testing.T) {
 // A completion stores the state, the completion time, the event, the result and the delivery; a missing row writes nothing; a delivered
 // completion is never offered; and the refusals of the completion come before the write
 func TestDelegationCompletionStoresTheOutcome(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-2", st.self()))
@@ -271,6 +274,7 @@ func TestDelegationCompletionStoresTheOutcome(t *testing.T) {
 // The entry for a finished child replaces the stored entries with its task_index and keeps the rest, only while the unit runs; a stored
 // result that is not an object starts a fresh partial; a missing row writes nothing; and a nil entry is refused for field entry
 func TestDelegationUnitChildMergesByTaskIndexWhileRunning(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-unit", st.self()))
@@ -311,6 +315,7 @@ func TestDelegationUnitChildMergesByTaskIndexWhileRunning(t *testing.T) {
 // and the updated time the caller read: the row becomes unknown with its event, result, completion time and delivery. A row that moved
 // since the read, or that left the expected state, is skipped, and a refusal comes before the write
 func TestDelegationRecoveryWritesOnlyUnchangedRows(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	for _, id := range []string{"d-kept", "d-moved", "d-promised"} {
@@ -369,6 +374,7 @@ func TestDelegationRecoveryWritesOnlyUnchangedRows(t *testing.T) {
 // The replay after a start takes the finished rows with a pending delivery and an event, by completion time and then id, leaves them
 // pending, and drops a completion older than the replay limit with its claim cleared; HasReplayable answers whether it has a row to take
 func TestDelegationReplayTakesFinishedPendingRowsAndDropsOldOnes(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	if has, err := coord.HasReplayable(ctx, delegProfile); err != nil || has {
@@ -416,6 +422,7 @@ func TestDelegationReplayTakesFinishedPendingRowsAndDropsOldOnes(t *testing.T) {
 // claim. It takes a lost unit whatever its owner, and otherwise a unit outside the exclusions whose owner is gone, an empty owner
 // included. It drops a unit that spent its attempts and one past the replay limit, and the offers read the same answer without the drops
 func TestDelegationOrphanSweepTakesIdleRowsOfGoneOwners(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	const gone = "gone-owner"
@@ -490,6 +497,7 @@ func TestDelegationOrphanSweepTakesIdleRowsOfGoneOwners(t *testing.T) {
 // every settlement needs the claim: defer refunds the attempt, release clears the claim or drops a delivery that spent its attempts,
 // drop and complete end it. A row the profile does not have is claimed once with no write, and of several claims at once one wins
 func TestDelegationDeliveryClaimsSettleUnderTheirClaim(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	for _, id := range []string{"d-claim", "d-stale", "d-drop", "d-cap", "d-race", "d-mark"} {
@@ -611,6 +619,7 @@ func TestDelegationDeliveryClaimsSettleUnderTheirClaim(t *testing.T) {
 // its attempts and one past the replay limit, and answers nil for every other row; AdmittedCompletion reads the same answer without the
 // write
 func TestDelegationReopenReturnsAnAdmittedCompletion(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	deliver := func(id string, completed time.Time, attempts int) {
@@ -688,6 +697,7 @@ func TestDelegationReopenReturnsAnAdmittedCompletion(t *testing.T) {
 // The prune deletes the delivered rows past the retention, then the finished rows past the terminal cap, delivered ones first and then the
 // oldest, and keeps every running row
 func TestDelegationPruneBoundsFinishedHistory(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-stale", st.self()))
@@ -745,6 +755,7 @@ func delegOwed(t *testing.T, st *store, id, unit, state string, promised bool, g
 // A unit that a child still owed its report names stays out of the retention and out of the terminal cap, while the pending cap counts and
 // deletes it like any row
 func TestDelegationPruneKeepsUnitsOwedAResume(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delivered := func(id string, updated float64) {
@@ -814,6 +825,7 @@ func TestDelegationPruneKeepsUnitsOwedAResume(t *testing.T) {
 // The finished read takes the rows that match either selector and completed within the failure window before its time, the newest first,
 // at most the limit, with the task and the result as objects; a query with no selector reads nothing
 func TestDelegationFinishedReadsRecentRowsBySelector(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	unit := func(id, ui, parent string) {
@@ -861,6 +873,7 @@ func TestDelegationFinishedReadsRecentRowsBySelector(t *testing.T) {
 // A revision stores the record while the row keeps the updated time the caller read and moves that time, also past a stored time the
 // clock has not reached; a forget deletes the row under the same compare; both answer false for a row that moved or is gone
 func TestDelegationReviseAndForgetCompareTheUpdatedTime(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-rev", st.self()))
@@ -933,6 +946,7 @@ func handoffIs(t *testing.T, st *store, session string, want *authority.HandoffS
 // once and records this process, a fail scoped to the waiting state leaves a running one to its claimer while no scope always lands, the
 // error is cut to its limit, a return puts a claimed handoff back to wait, and a session that does not exist answers false or nil
 func TestHandoffVerbsMoveTheStateAndFailOnlyFromTheGivenStates(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	made := handoffSession(t, st, "Handoff chat")
@@ -1039,6 +1053,7 @@ func TestHandoffVerbsMoveTheStateAndFailOnlyFromTheGivenStates(t *testing.T) {
 
 // The waiting handoffs are listed by start, oldest first, and of several claims of one handoff at once exactly one wins, round after round
 func TestHandoffClaimsHaveOneWinnerAndTheQueueRunsOldestFirst(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	first, second := handoffSession(t, st, "").GetId(), handoffSession(t, st, "").GetId()
@@ -1081,6 +1096,7 @@ func TestHandoffClaimsHaveOneWinnerAndTheQueueRunsOldestFirst(t *testing.T) {
 // The batch claim takes, oldest first, every waiting handoff of the profile to the chat app, records this process as the claimer of each,
 // and leaves a session that another live process owns, a handoff to another chat app and a handoff of another profile waiting
 func TestHandoffBatchClaimTakesTheProfileQueue(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -1121,6 +1137,7 @@ func TestHandoffBatchClaimTakesTheProfileQueue(t *testing.T) {
 // peer waits again without a claimer, one whose session has either fails with the cut error, and a handoff of a live claimer or of another
 // chat app stays running. A second reclaim finds nothing
 func TestHandoffReclaimRequeuesUnsentMovesAndFailsSentOnes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	stopped, stoppedSelf := openTestStore(t, dir)
@@ -1231,6 +1248,7 @@ func handoffUnsettled(t *testing.T, err error, reason, what string) {
 // Each kind of durable work refuses a settled request with its reason and arms nothing, a request without the check arms whatever owns the
 // session, and the check of a claimed handoff refuses with the same reason and writes nothing
 func TestHandoffSettledCheckRefusesEveryOwner(t *testing.T) {
+	t.Parallel()
 	for _, owner := range handoffOwners() {
 		t.Run(owner.name, func(t *testing.T) {
 			st, _ := openTestStore(t, t.TempDir())
@@ -1258,6 +1276,7 @@ func TestHandoffSettledCheckRefusesEveryOwner(t *testing.T) {
 // covers the whole runtime lineage: the compression relatives, the session a local conversation routes to and the conversation that owns
 // the session
 func TestHandoffSettledCheckCoversTheRuntimeLineage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	_, stoppedSelf := openTestStore(t, dir)
@@ -1350,6 +1369,7 @@ func TestHandoffSettledCheckCoversTheRuntimeLineage(t *testing.T) {
 
 // A request for a session that another live process runs is refused the way every write to it is, and nothing is armed
 func TestHandoffRequestRefusesASessionAnotherProcessRuns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -1370,6 +1390,7 @@ func TestHandoffRequestRefusesASessionAnotherProcessRuns(t *testing.T) {
 // deletions back with the rest of its write, and a lock on a session that a summary ended stays as it is (upstream _require_settled
 // through require_idle, whose transcript guard deletes a stale lock or lease in the write)
 func TestHandoffSettledCheckDeletesHoldsNoLongerLive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	gone := endedKey(t, dir)
@@ -1428,6 +1449,7 @@ func TestHandoffSettledCheckDeletesHoldsNoLongerLive(t *testing.T) {
 // test_handoff_reads_never_raise_on_a_torn_down_store, test_reclaim_stale_running_handoffs_never_raises_on_a_torn_down_store and
 // test_pending_handoff_existence_tracks_lifecycle_in_its_scope)
 func TestHandoffReadsAndReclaimNeverFailTheCaller(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	stopped, stoppedSelf := openTestStore(t, dir)
@@ -1486,6 +1508,7 @@ func TestHandoffReadsAndReclaimNeverFailTheCaller(t *testing.T) {
 // Two reclaims at once, through two stores on one file, settle each running handoff of a stopped claimer exactly once between them
 // (upstream test_reclaim_stale_running_handoffs_two_reclaimers_one_gets_each_row)
 func TestHandoffReclaimersSettleEachRowOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -1529,6 +1552,7 @@ func TestHandoffReclaimersSettleEachRowOnce(t *testing.T) {
 // exactly one of each wins, and the delivery keeps the winner's claim with one attempt spent (upstream
 // test_handoff_contested_claim_across_processes and test_delivery_contested_claim_across_processes)
 func TestHandoffAndDeliveryClaimsAcrossTwoStoresHaveOneWinner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -1559,6 +1583,7 @@ func TestHandoffAndDeliveryClaimsAcrossTwoStoresHaveOneWinner(t *testing.T) {
 // false for a row the profile does not have (upstream test_delivery_claims, test_mark_delegation_delivered_stamps_once and
 // test_mark_delegation_delivered_ignores_a_held_claim)
 func TestDelegationSettlementsOutsideTheirState(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	settlements := func(id, claim string) map[string]func() (bool, error) {
@@ -1623,6 +1648,7 @@ func TestDelegationSettlementsOutsideTheirState(t *testing.T) {
 // A finished row without a completion time counts its age from its dispatch time: it comes first in the replay, and past the replay limit
 // it is dropped like any other (upstream REPLAY_ROWS no-completion and the completed_at or dispatched_at of _replay_pending)
 func TestDelegationReplayCountsAgeFromDispatchWithoutACompletion(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	old := delegUnit("d-nocomp-old", st.self())
@@ -1653,6 +1679,7 @@ func TestDelegationReplayCountsAgeFromDispatchWithoutACompletion(t *testing.T) {
 // skipped, and a running row is never a candidate, an event stored on it included (upstream
 // test_orphan_sweep_takes_owners_as_data_and_skips_rows_changed_since_the_read and ORPHAN_ROWS dead-running)
 func TestDelegationOrphanSweepRereadsItsRowsInsideTheWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	const gone = "gone-owner"
@@ -1693,6 +1720,7 @@ func TestDelegationOrphanSweepRereadsItsRowsInsideTheWrite(t *testing.T) {
 // object for a task or a result that is not JSON and keeps the event (upstream _json_object answers {} for text it cannot decode, and
 // get_delegation's json.loads raises)
 func TestDelegationReadsOfStoredTextThatIsNotJSON(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-bad", st.self()))
@@ -1714,6 +1742,7 @@ func TestDelegationReadsOfStoredTextThatIsNotJSON(t *testing.T) {
 // authority.LedgerPatience, before the store's usual write patience, and the same write lands once that writer let go (upstream
 // test_ledger_writes_reach_the_writer_with_ten_second_patience)
 func TestDelegationLedgerWriteGivesUpAfterTheLedgerPatience(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegRow(t, st, delegProfile, "warm")
@@ -1753,6 +1782,7 @@ func TestDelegationLedgerWriteGivesUpAfterTheLedgerPatience(t *testing.T) {
 // has no end, and then fails with the end of that wait; the same read answers once the readers are given back (upstream
 // test_ledger_reads_wait_ten_seconds_for_the_lock)
 func TestDelegationLedgerReadWaitsAtMostTheLedgerPatience(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, coord := t.Context(), coordination{st}
 	delegDispatch(t, st, delegProfile, delegUnit("d-read", st.self()))

@@ -284,6 +284,8 @@ type Info struct {
 	Name, Title, Summary string
 	Available            bool
 	Reason               string
+	// Full keys of the settings of its own that its section registers, which a settings editor may write
+	Keys []string
 }
 
 // Every backend of the profile of the settings, those its extensions bring among them, the default first and the rest by name
@@ -298,7 +300,14 @@ func (r *Registry) List(cfg *config.Config) []Info {
 	out := make([]Info, 0, len(names))
 	for _, name := range names {
 		backend, reason := r.Status(cfg, name)
-		out = append(out, Info{Name: name, Title: cmp.Or(backend.Title, name), Summary: backend.Summary, Available: reason == "", Reason: reason})
+		info := Info{Name: name, Title: cmp.Or(backend.Title, name), Summary: backend.Summary, Available: reason == "", Reason: reason}
+		// Only a backend fixed once it is registered has a section of its own settings
+		if fixed, ok := r.Backend(name); ok {
+			for _, field := range fixed.own() {
+				info.Keys = append(info.Keys, field.Key)
+			}
+		}
+		out = append(out, info)
 	}
 	return out
 }
@@ -356,16 +365,30 @@ func (owned) Prefixes() []string {
 func (o owned) Sections(*config.Config) []config.Section {
 	var out []config.Section
 	for _, backend := range o.d.Backends() {
-		if len(backend.Fields) == 0 {
+		fields := backend.own()
+		if len(fields) == 0 {
 			continue
 		}
-		key := SettingsKey(backend.Name)
-		fields := slices.Clone(backend.Fields)
-		for i := range fields {
-			fields[i].Key = key + "." + fields[i].Key
+		out = append(out, config.Section{Key: SettingsKey(backend.Name), Parent: delegationconfig.Key, Title: cmp.Or(backend.Title, backend.Name),
+			About: backend.Summary, Settings: fields})
+	}
+	return out
+}
+
+// Settings the backend declares of its own as its section registers them, each keyed in full below SettingsKey, in its order: one with a
+// blank key, or with the key of one before it, is left out
+func (b Backend) own() []config.Setting {
+	key := SettingsKey(b.Name)
+	taken := map[string]bool{}
+	var out []config.Setting
+	for _, field := range b.Fields {
+		name := strings.TrimSpace(field.Key)
+		if name == "" || taken[name] {
+			continue
 		}
-		out = append(out, config.Section{Key: key, Parent: delegationconfig.Key, Title: cmp.Or(backend.Title, backend.Name), About: backend.Summary,
-			Settings: fields})
+		taken[name] = true
+		field.Key = key + "." + name
+		out = append(out, field)
 	}
 	return out
 }

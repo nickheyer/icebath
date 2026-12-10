@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -22,8 +23,6 @@ const (
 	prepareBand = 0.12
 	// Wait after a background summary failed before another starts
 	failedPassBackoff = 60 * time.Second
-	// How often a compaction waiting on a background summary looks at it
-	waitPoll = 500 * time.Millisecond
 )
 
 // Message as a background summary saw it: its shape, its durable id and a digest of its text where no id vouches for it
@@ -85,12 +84,16 @@ func (w window) mismatch(messages []*sessionsv1.Message, session string, start i
 	return ""
 }
 
-// Summary a background pass made, with the window it covers and what its calls left
+// Summary a background pass made, with the window it covers and what its calls left: the model that answered, a summarising model that
+// failed before the main model stood in and how, and the figures of its calls
 type preparedSummary struct {
 	window
-	summary string
-	body    string
-	model   string
+	summary        string
+	body           string
+	model          string
+	auxFailedModel string
+	auxFailure     string
+	record         contexts.Record
 }
 
 // Background pass running, cancelled when what it covers is no longer wanted
@@ -100,8 +103,9 @@ type pass struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	reason string
-	// Progress of the compaction waiting on the pass, which its streaming feeds
+	// Progress and prompt reading of the compaction waiting on the pass, which its summary call feeds
 	progress func()
+	reading  func(spent time.Duration)
 }
 
 func (p *pass) stop(reason string) {
@@ -119,6 +123,15 @@ func (p *pass) touch() {
 	p.mu.Unlock()
 	if progress != nil {
 		progress()
+	}
+}
+
+func (p *pass) read(spent time.Duration) {
+	p.mu.Lock()
+	reading := p.reading
+	p.mu.Unlock()
+	if reading != nil {
+		reading(spent)
 	}
 }
 
@@ -214,7 +227,8 @@ func (c *compressor) Prepare(ctx context.Context, env *contexts.Env, messages []
 	default:
 		return
 	}
-	passCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The pass outlives the turn on the agent's context it is handed, and ends when the agent closes
+	passCtx, cancel := context.WithCancel(ctx)
 	token := &pass{window: window{session: c.session, start: start, end: end, identities: identities(working, end)}, cancel: cancel, done: make(chan struct{})}
 	st.mu.Lock()
 	if st.pending != nil || st.entry != nil {
@@ -227,8 +241,9 @@ func (c *compressor) Prepare(ctx context.Context, env *contexts.Env, messages []
 	st.mu.Unlock()
 	focus := deriveFocus(profileOf(env), working)
 	turns := scan.turns
+	// The pass tells nobody of itself: its headway and prompt reading reach only a compaction that waits on it
 	passEnv := *env
-	passEnv.Progress, passEnv.Notify = token.touch, nil
+	passEnv.Progress, passEnv.Reading, passEnv.Notify = token.touch, token.read, nil
 	go c.run(passCtx, &passEnv, worker, turns, focus, token, origin)
 }
 
@@ -243,11 +258,16 @@ func identities(messages []*sessionsv1.Message, end int) []identity {
 // Copy of the summarising state that keeps nothing with the session, for a pass in the background
 func (c *compressor) worker(env *contexts.Env) *compressor {
 	worker := &compressor{s: c.s, session: c.session, route: c.route, window: c.window, reserve: c.reserve, threshold: c.threshold, tailBudget: c.tailBudget,
-		maxSummary: c.maxSummary, previous: c.previous, hasUser: c.hasUser, fallenBack: c.fallenBack, lastAuxModel: c.lastAuxModel, env: env, slots: c.slots}
-	worker.counting.Store(counterHolder{counter: c.counter()})
+		maxSummary: c.maxSummary, previous: c.previous, hasUser: c.hasUser, fallenBack: c.fallenBack, lastAuxModel: c.lastAuxModel, env: env, slots: c.slots,
+		limits: c.limits}
+	held := counterHolder{counter: c.counter(), image: c.imageCost()}
 	if env != nil && env.Tokens != nil {
-		worker.counting.Store(counterHolder{counter: env.Tokens})
+		held.counter = env.Tokens
 	}
+	if env != nil && env.Image != nil {
+		held.image = env.Image
+	}
+	worker.counting.Store(held)
 	return worker
 }
 
@@ -263,7 +283,7 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 			if entry != nil {
 				st.entry = entry
 			} else {
-				st.retryAfter = time.Now().Add(failedPassBackoff)
+				st.retryAfter = time.Now().Add(c.bounds().backoff)
 				if worker.cooldownUntil.After(st.retryAfter) {
 					st.retryAfter = worker.cooldownUntil
 				}
@@ -275,7 +295,10 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 	}()
 	log.Info().Msgf("prepared compaction: pass started session=%s origin=%s window=%d-%d turns=%d",
 		token.session, origin, token.start, token.end, len(turns))
-	summary, err := worker.summarize(ctx, env, turns, focus, "", false, pinned{})
+	// The copy is the pass's own, whose lock summarize lets go for each call of the summariser
+	worker.mu.Lock()
+	summary, err := worker.summarize(ctx, env, worker.attempt, turns, focus, "", false, pinned{}, false)
+	worker.mu.Unlock()
 	cancelled := func() {
 		token.mu.Lock()
 		reason := token.reason
@@ -289,7 +312,8 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 	case err != nil:
 		log.Warn().Err(err).Msgf("prepared compaction: pass crashed session=%s", token.session)
 	case summary != "":
-		entry = &preparedSummary{window: token.window, summary: summary, body: worker.previous, model: worker.lastAuxModel}
+		entry = &preparedSummary{window: token.window, summary: summary, body: worker.previous, model: worker.lastAuxModel,
+			auxFailedModel: worker.auxFailedModel, auxFailure: worker.auxFailure, record: worker.record}
 		log.Info().Msgf("prepared compaction: pass completed session=%s window=%d-%d in %.1fs", token.session, token.start, token.end,
 			time.Since(started).Seconds())
 	default:
@@ -298,9 +322,10 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 	}
 }
 
-// Summary prepared for the window of the messages starting at start, waiting for a pass still running that covers it. nil for a fresh
-// compaction, one a memory provider adds context to, or none that fits
-func (c *compressor) takePrepared(ctx context.Context, messages []*sessionsv1.Message, start int, fresh, memory bool) *preparedSummary {
+// Summary prepared for the window of the messages starting at start, waiting for a pass still running that covers it, its headway and
+// prompt reading counted as the compaction's of the env. nil for a fresh compaction, one a memory provider adds context to, or none that
+// fits. Called with the lock held, which a wait lets go
+func (c *compressor) takePrepared(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, start int, fresh, memory bool) *preparedSummary {
 	st := c.prepared
 	if st == nil {
 		return nil
@@ -329,7 +354,7 @@ func (c *compressor) takePrepared(ctx context.Context, messages []*sessionsv1.Me
 	if reason == "" || entry == nil {
 		switch {
 		case pending != nil && pending.mismatch(messages, c.session, start) == "" && reason == "" && entry == nil:
-			entry, reason = c.await(ctx, pending)
+			entry, reason = c.await(ctx, env, pending)
 			st.mu.Lock()
 			crossed := st.boundaries != boundaries
 			st.mu.Unlock()
@@ -350,7 +375,12 @@ func (c *compressor) takePrepared(ctx context.Context, messages []*sessionsv1.Me
 	st.entry = nil
 	st.mu.Unlock()
 	if pending != nil {
-		pending.stop("superseded")
+		// Done already, or superseded by this compaction: nothing is paid for it any more
+		why := "superseded"
+		if reason == waitExpired || reason == waitCancelled {
+			why = reason
+		}
+		pending.stop(why)
 	}
 	if reason != "" || entry == nil {
 		if entry != nil || pending != nil {
@@ -362,51 +392,94 @@ func (c *compressor) takePrepared(ctx context.Context, messages []*sessionsv1.Me
 	return entry
 }
 
-// Waits for the running pass, its streaming counted as this compaction's progress, until it ends or the compression is given up
-func (c *compressor) await(ctx context.Context, pending *pass) (*preparedSummary, string) {
-	progress := func() {}
-	if c.env != nil && c.env.Progress != nil {
-		progress = c.env.Progress
+// Why a compaction stopped waiting on a running pass, besides the pass ending
+const (
+	waitExpired   = "running pass did not finish in time"
+	waitCancelled = "host cancelled the wait"
+)
+
+// Waits once for the running pass, its streaming counted as the progress of the compaction of the env and its prompt reading as that
+// compaction's, until it ends, the compaction is given up, or the deadline passes: the host's own when its context has one, otherwise the
+// summary task's time limit pushed back by each stretch the pass spends reading its prompt. Called with the lock held, which it lets go
+// while it waits
+func (c *compressor) await(ctx context.Context, env *contexts.Env, pending *pass) (*preparedSummary, string) {
+	limit := c.bounds().pass
+	if env != nil && env.Aux != nil {
+		limit = cmp.Or(env.Aux.Timeout(Task), limit)
+	}
+	var expired <-chan time.Time
+	var timer *time.Timer
+	var moved sync.Mutex
+	deadline := time.Now().Add(limit)
+	if _, hosted := ctx.Deadline(); !hosted {
+		timer = time.NewTimer(limit)
+		defer timer.Stop()
+		expired = timer.C
 	}
 	pending.mu.Lock()
-	pending.progress = progress
+	pending.progress = func() {
+		if env != nil && env.Progress != nil {
+			env.Progress()
+		}
+	}
+	pending.reading = func(spent time.Duration) {
+		if timer != nil && spent > 0 {
+			moved.Lock()
+			deadline = deadline.Add(spent)
+			timer.Reset(time.Until(deadline))
+			moved.Unlock()
+		}
+		if env != nil && env.Reading != nil {
+			env.Reading(spent)
+		}
+	}
 	pending.mu.Unlock()
 	defer func() {
 		pending.mu.Lock()
-		pending.progress = nil
+		pending.progress, pending.reading = nil, nil
 		pending.mu.Unlock()
 	}()
 	log.Info().Msgf("prepared compaction: waiting for the running pass session=%s window=%d-%d",
 		pending.session, pending.start, pending.end)
 	c.mu.Unlock()
 	defer c.mu.Lock()
-	ticker := time.NewTicker(waitPoll)
-	defer ticker.Stop()
-	deadline := time.After(failureCooldown)
-	for {
-		select {
-		case <-pending.done:
-			st := c.prepared
-			st.mu.Lock()
-			entry := st.entry
-			st.entry = nil
-			st.mu.Unlock()
-			if entry == nil || !slices.Equal(entry.identities, pending.identities) {
-				return nil, "running pass failed"
-			}
-			return entry, ""
-		case <-deadline:
-			return nil, "running pass did not finish in time"
-		case <-ctx.Done():
-			return nil, "host cancelled the wait"
-		case <-ticker.C:
+	select {
+	case <-pending.done:
+	case <-expired:
+		return nil, waitExpired
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, waitExpired
 		}
+		return nil, waitCancelled
 	}
+	st := c.prepared
+	st.mu.Lock()
+	entry := st.entry
+	st.entry = nil
+	st.mu.Unlock()
+	if entry == nil || !slices.Equal(entry.identities, pending.identities) {
+		return nil, "running pass failed"
+	}
+	return entry, ""
 }
 
-// Leaves the compressor as an inline summary would have: the prepared summary the base of the next one
+// Leaves the compressor as an inline summary would have: the prepared summary the base of the next one, the main model that stood in for
+// the summarising model told as the inline summary tells it, and the figures of its calls in the record
 func (c *compressor) adopt(prepared *preparedSummary) {
 	c.succeeded(prepared.body)
 	c.lastAuxModel = cmp.Or(prepared.model, c.lastAuxModel)
+	c.auxFailedModel, c.auxFailure = prepared.auxFailedModel, prepared.auxFailure
+	r := prepared.record
+	c.record.AuxModel, c.record.AuxProvider = cmp.Or(r.AuxModel, c.record.AuxModel), cmp.Or(r.AuxProvider, c.record.AuxProvider)
+	c.record.AuxPrompt, c.record.AuxReserve, c.record.AuxWindow, c.record.FitMargin = r.AuxPrompt, r.AuxReserve, r.AuxWindow, r.FitMargin
+	c.record.AuxCall, c.record.PromptBuild, c.record.FirstProgress, c.record.Generation = r.AuxCall, r.PromptBuild, r.FirstProgress, r.Generation
+	c.record.Input, c.record.Sampled, c.record.Omitted = r.Input, r.Sampled, r.Omitted
+	c.record.Records, c.record.SampledRecords, c.record.Elided = r.Records, r.SampledRecords, r.Elided
+	c.record.Fallback = c.record.Fallback || r.Fallback
+	c.record.Focus = c.record.Focus || r.Focus
+	if r.Failure != "" {
+		c.record.Failure = cmp.Or(c.record.Failure, r.Failure)
+	}
 	c.record.Prepared = true
 }

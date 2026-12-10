@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -142,13 +143,6 @@ func (a *Agent) firstProvider(settings *config.Config) (string, string, string, 
 	return choose(instance, said)
 }
 
-// Target the session's own settings name: its provider and model, effort, speed and fallback models
-func (a *Agent) targetOf(settings *config.Config) providertarget.Target {
-	return providertarget.Target{Provider: strings.TrimSpace(settings.GetString(agentconfig.Provider)), Model: strings.TrimSpace(settings.GetString(agentconfig.Model)),
-		Effort: strings.TrimSpace(settings.GetString(agentconfig.ReasoningEffort)), Speed: strings.TrimSpace(settings.GetString(agentconfig.ServiceTier)),
-		Fallbacks: settings.GetStringSlice(agentconfig.Fallbacks)}
-}
-
 // Fallback state of a session: the entries of its chain it tried, the one it runs on in place of its main model, and when the main one may
 // be tried again
 type failover struct {
@@ -172,6 +166,86 @@ type failover struct {
 	// The provider of the active route shows the usage of a subscription plan, read as the route is taken so the words of a failed turn
 	// are made under the run's lock without asking the provider registry
 	plan bool
+	// Reason of the failure that made the session look for a fallback and what its provider said, masked while the failing route's key was
+	// known, which the switch line names once
+	trigger provider.Reason
+	said    string
+	// Switch line a turn icebath started held back, shown once at the next turn a person sends while the fallback still runs, and whether
+	// it names when the main model is tried again, said with the wait left as it is shown. Empty while none is held
+	held      string
+	heldCools bool
+}
+
+// Keeps the reason of a failure a fallback may follow and what its provider said, each secret given masked, for the switch line. A failure
+// that is no provider's drops what an earlier one kept, so a switch never quotes an older error (upstream record_fallback_trigger)
+func (r *run) noteTrigger(failure *provider.APIError, secrets ...string) {
+	var reason provider.Reason
+	said := ""
+	if failure != nil {
+		reason, said = agentfailure.ReasonOf(failure), agentfailure.Said(failure, secrets...)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failover == nil {
+		if failure == nil {
+			return
+		}
+		r.failover = &failover{}
+	}
+	r.failover.trigger, r.failover.said = reason, said
+}
+
+// What the provider said of the failure a switch is made for, as noteTrigger kept it, read once by every switch: only a switch for a
+// provider's failure of the reason kept quotes it, so a switch for an empty reply, a cut or a stall never quotes an older error (upstream
+// fallback_trigger_text). r.mu held
+func (f *failover) quoted(err error) string {
+	reason, said := f.trigger, f.said
+	f.trigger, f.said = "", ""
+	failure, ok := errors.AsType[*provider.APIError](err)
+	if !ok || failure.Own || said == "" || reason != agentfailure.ReasonOf(failure) {
+		return ""
+	}
+	return said
+}
+
+// Whether the running turn is one icebath started itself, such as a background result or a notice that woke the session, rather than one a
+// person sent. Most of them end silent and nobody watches them. r.mu held
+func (r *run) woken(ctx context.Context) bool {
+	if r.started != "" {
+		return true
+	}
+	th := turningOf(ctx)
+	return th != nil && th.notice
+}
+
+// Sentence of the switch line that says when the main model is tried again, after the wait
+func retriedIn(wait time.Duration) string {
+	return fmt.Sprintf(" Your main model is tried again in about %s, if it works by then.", strs.About(time.Duration(math.Ceil(wait.Seconds()))*
+		time.Second))
+}
+
+// Shows the switch line a turn icebath started held back, once, as a turn a person sent starts while the fallback still runs, with the wait
+// for the main model as it stands then, so a switch nobody saw is never one nobody is told of. A turn icebath started leaves it held, and
+// restore drops it with the fallback once the main model is back (upstream surface_hidden_fallback)
+func (a *Agent) discloseFallback(ctx context.Context, r *run, settings *config.Config, q queued) {
+	if q.notice || q.started != "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f := r.failover
+	if f == nil || f.held == "" {
+		return
+	}
+	line, cools := f.held, f.heldCools
+	f.held, f.heldCools = "", false
+	if f.active.Model == "" {
+		return
+	}
+	if left := time.Until(f.until); cools && left > 0 {
+		line += retriedIn(left)
+	}
+	a.notify(r, line)
 }
 
 // Fallback state a turn that runs on another route starts from: the entries tried and the waits as they stand, no fallback active
@@ -276,38 +350,31 @@ func (r *run) standing() (provider.Instance, provider.Route, bool) {
 	return provider.Instance{}, provider.Route{}, false
 }
 
-// Why a failure moves the session to its next fallback, empty when it doesn't: one retrying cannot fix, or one the retries did not
+// Why a failure moves the session to its next fallback, as the clause of the switch line for its reason, empty when it doesn't: one no
+// retry gets past that the classifier, or a plugin or hook over it, sends to another model, or one the retries did not fix (upstream
+// should_fallback, and the fallback once retries are spent). A plugin's or hook's own call for a fallback is said as one, but for a limit
+// or a want of credit, which name what the main model waits on
 func fallbackReason(err error, exhausted bool) string {
 	failure, ok := errors.AsType[*provider.APIError](err)
-	if !ok {
+	// A relay's rate limit for a reply longer than the model allows repeats on any model, and the turn clamps the output cap for it
+	if !ok || wrapped(failure) {
 		return ""
 	}
-	// A plugin's classification decides whether the session falls back, at once when it says so
+	// A plugin's or hook's decision not to fall back stands over every other
 	if failure.Fallback != nil && !*failure.Fallback {
 		return ""
 	}
-	forced := failure.Fallback != nil
+	reason := agentfailure.ReasonOf(failure)
+	// A failure no classifier read is a want of credit by its status or its words
+	billing := reason == provider.ReasonBilling || failure.Reason == "" && (failure.StatusCode == 402 || billingWords.MatchString(failure.Message))
+	limited := reason == provider.ReasonRateLimit || reason == provider.ReasonUpstreamRateLimit
 	switch {
-	case forced && failure.Kind == provider.ErrRateLimit:
-		return limitedReason
-	case forced && failure.Kind != provider.ErrQuota:
-		return "a plugin called for it"
-	case failure.StatusCode == 402 || failure.Kind == provider.ErrQuota || billingWords.MatchString(failure.Message):
+	case billing:
 		return billingReason
-	case failure.Kind == provider.ErrAuth:
-		return "the provider did not accept the account"
-	case failure.Kind == provider.ErrModelNotFound:
-		return "the provider does not have the model"
-	case !exhausted:
-		return ""
-	case failure.Kind == provider.ErrRateLimit:
-		return limitedReason
-	case failure.Kind == provider.ErrServer:
-		return "the provider had an internal error"
-	case failure.Kind == provider.ErrNetwork:
-		return "the provider did not answer in time"
-	case failure.Kind == provider.ErrEmptyResponse, failure.Kind == provider.ErrUnknown:
-		return "the provider failed"
+	case failure.Fallback != nil && !limited:
+		return "a plugin called for it"
+	case failure.Fallback != nil, exhausted, !failure.Retryable() && failure.FallsBack():
+		return agentfailure.Switched(reason)
 	}
 	return ""
 }
@@ -315,11 +382,31 @@ func fallbackReason(err error, exhausted bool) string {
 // Why a session falls back when its provider limits its requests
 const limitedReason = "the provider is limiting requests"
 
+// Whether the failure leaves the main model resting before it is tried again: a rate limit, its upstream's, or an account out of credit, as
+// the provider or a sign-in tells it. A switch quotes the provider after its reason, so the reason is read by its start (upstream
+// _RATE_LIMIT_FAILOVER_REASONS)
+func resting(err error, reason string) bool {
+	if strings.HasPrefix(reason, limitedReason) || strings.HasPrefix(reason, billingReason) || credentials.Limited(err) {
+		return true
+	}
+	failure, ok := errors.AsType[*provider.APIError](err)
+	if !ok {
+		return false
+	}
+	switch agentfailure.ReasonOf(failure) {
+	case provider.ReasonRateLimit, provider.ReasonUpstreamRateLimit, provider.ReasonBilling:
+		return true
+	}
+	return false
+}
+
 // Moves the session onto the next entry of its fallback chain it has not tried since its main model failed, telling its windows; false
 // when the chain is spent. Each entry is routed only as the session moves to it, so no provider of the chain is asked before it is needed,
 // and one that would repeat the failure along the part of the backend it struck is skipped with the backend it repeats named. A rate
-// limited main model waits out its reset, or a doubling wait, before it is tried again. A move off the main model for a sign-in a new one
-// fixes keeps that failure with the fallback it moved to
+// limited main model, or one out of credit, waits out its reset, or a doubling wait, before it is tried again. A move off the main model for
+// a sign-in a new one fixes keeps that failure with the fallback it moved to. The switch line names the reason, and quotes the provider
+// when what noteTrigger kept is of this failure's reason. A turn icebath started itself holds the line for the next turn a person sends and
+// only logs what it skipped, since most such turns end silent and an outage would post a line for each (upstream announce_fallback_switch)
 func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, failed provider.Route, err error, reason string) bool {
 	chain := a.chain(settings)
 	var signIn *signInFailure
@@ -329,6 +416,7 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 	}
 	scope, named := a.scopeOf(failed, failedOn, listed, err), a.routeWords(settings, failed)
 	backend := backendOf(failed, failedOn, listed)
+	limited := resting(err, reason)
 	r.mu.Lock()
 	f := r.failover
 	if f == nil {
@@ -338,7 +426,11 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 	if f.tried == nil {
 		f.tried = map[string]bool{}
 	}
-	limited := reason == limitedReason || credentials.Limited(err)
+	clause := reason
+	if quoted := f.quoted(err); quoted != "" {
+		clause += ": " + quoted
+	}
+	wake := r.woken(ctx)
 	fromMain := f.active.Model == ""
 	if fromMain {
 		f.primary = failed
@@ -358,10 +450,17 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 		}
 		f.backoff++
 		f.until = time.Now().Add(wait)
-		cooled = fmt.Sprintf(" Your main model is tried again in about %s, if it works by then.", strs.About(time.Duration(math.Ceil(wait.Seconds()))*time.Second))
+		cooled = retriedIn(wait)
 	}
 	f.tried[providertarget.Target{Provider: failed.Provider, Model: failed.Model}.Key()] = true
 	r.mu.Unlock()
+	skipped := func(line string) {
+		if wake {
+			log.Info().Str("session", r.sessionID()).Msgf("Not told on a turn icebath started: %s", line)
+			return
+		}
+		a.tell(r, line)
+	}
 	for _, next := range chain {
 		r.mu.Lock()
 		seen := f.tried[next.Key()]
@@ -380,27 +479,37 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 				log.Warn().Str("session", r.sessionID()).Err(err).Msgf("Fallback entry %s/%s is misconfigured and was skipped", next.Provider,
 					next.Model)
 			}
-			a.tell(r, "⚠ Skipped the fallback model "+next.Model+" on "+a.providerTitle(settings, next.Provider)+": "+strs.Full(err.Error()))
+			skipped("⚠ Skipped the fallback model " + next.Model + " on " + a.providerTitle(settings, next.Provider) + ": " + strs.Full(err.Error()))
 			continue
 		}
 		if provider.Skip(backendOf(route, instance, true), backend, scope) {
-			a.tell(r, "⚠ Skipped the fallback model "+route.Model+" on "+instance.Label()+": "+repeats(scope, named)+".")
+			skipped("⚠ Skipped the fallback model " + route.Model + " on " + instance.Label() + ": " + repeats(scope, named) + ".")
 			continue
 		}
 		said := a.fallbackGuard(r, settings, route, failed)
 		if said.skip {
-			a.tell(r, said.note)
+			skipped(said.note)
 			continue
 		}
 		plan := a.providers.Billing(route).Plan != ""
+		line := fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used: %s%s", route.Model, instance.Label(), named,
+			strs.Sentence(clause), said.note)
 		r.mu.Lock()
 		f.active, f.instance, f.plan = route, instance, plan
+		r.cx.tierCap, r.cx.probed = 0, 0
 		if fromMain {
 			f.signIn = signIn
 		}
-		a.notify(r, fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used: %s.%s%s", route.Model, instance.Label(), named,
-			reason, said.note, cooled))
+		f.held, f.heldCools = "", false
+		if wake {
+			f.held, f.heldCools = line, cooled != ""
+			log.Info().Str("session", r.sessionID()).Msgf("Fallback switch held for the next turn a person sends: %s", line)
+		} else {
+			a.notify(r, line+cooled)
+		}
 		r.mu.Unlock()
+		// The wires forget what they learned of the session on the route it left
+		a.transports.Moved(r.sessionID())
 		a.changed(r)
 		return true
 	}
@@ -521,16 +630,31 @@ func (a *Agent) restore(ctx context.Context, r *run) {
 			r.failover = nil
 		}
 		r.mu.Unlock()
-		if !current || err != nil {
+		if !current || err != nil && reroutes(err) {
 			return
 		}
-	} else if instance, primary, err = a.currentBy(r, a.viewing(r)); err != nil {
-		return
+	} else {
+		instance, primary, err = a.currentBy(r, a.viewing(r))
 	}
 	r.mu.Lock()
-	a.notify(r, fmt.Sprintf("✓ Back on your main model %s on %s, instead of the fallback %s on %s.", primary.Model, instance.Label(),
-		f.active.Model, f.instance.Label()))
+	r.cx.tierCap, r.cx.probed = 0, 0
+	unseen := f.held != ""
+	f.held, f.heldCools = "", false
+	switch {
+	case err != nil:
+		// The main route fails the way the turn tells as it asks it
+	case unseen || r.woken(ctx):
+		// No line for a switch nobody saw, and none on a turn icebath started, which during an outage would come back, fail again and say
+		// so at every wake (upstream announce_primary_restored)
+		log.Info().Str("session", r.sessionID()).Bool("unseen", unseen).Msgf("Back on the main model %s/%s from the fallback %s/%s, not told",
+			primary.Provider, primary.Model, f.active.Provider, f.active.Model)
+	default:
+		a.notify(r, fmt.Sprintf("✓ Back on your main model %s on %s, instead of the fallback %s on %s.", primary.Model, instance.Label(),
+			f.active.Model, f.instance.Label()))
+	}
 	r.mu.Unlock()
+	// The wires forget what they learned of the session on the fallback's route
+	a.transports.Moved(r.sessionID())
 	a.changed(r)
 }
 

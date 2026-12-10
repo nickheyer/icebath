@@ -209,7 +209,7 @@ func readOffer(data []byte, at time.Time) (PriceList, error) {
 		}
 		price := model.Prices[token.tier]
 		field := map[string]*string{"input": &price.Input, "output": &price.Output, "cache_read": &price.CacheRead,
-			"cache_write": &price.CacheWrite}[token.kind]
+			"cache_write": &price.CacheWrite, "cache_write_long": &price.CacheWriteLong}[token.kind]
 		if *field == "" {
 			*field = amount
 		}
@@ -219,8 +219,8 @@ func readOffer(data []byte, at time.Time) (PriceList, error) {
 	return list, nil
 }
 
-// usage is a product's usage type, read: the model part before the token kind, the kind (input, output, cache_read or cache_write), and the
-// tier, with globalScope before it for a global inference profile.
+// usage is a product's usage type, read: the model part before the token kind, the kind (input, output, cache_read, cache_write or
+// cache_write_long), and the tier, with globalScope before it for a global inference profile.
 type usage struct {
 	model, kind, tier string
 }
@@ -230,14 +230,18 @@ var tokenWords = []struct{ word, kind string }{{"-cache-read", "cache_read"}, {"
 	{"-input-token", "input"}, {"-output-token", "output"}}
 
 // skipped lists the usage type words for prices that never apply to a chat request: batch, provisioned throughput, model customization,
-// media tokens, longer cache lives and other features.
-var skipped = []string{"batch", "custom", "provisioned", "latency-optimized", "-image-", "-video-", "-audio-", "-document-", "grounding", "-30m",
-	"-1h"}
+// media tokens, 30 minute cache lives and other features.
+var skipped = []string{"batch", "custom", "provisioned", "latency-optimized", "-image-", "-video-", "-audio-", "-document-", "grounding", "-30m"}
 
 // tokenOf reads a product's usage type, such as USE1-vendor.model-a-mantle-input-tokens-priority. ok is false when the usage type does not
 // price a chat request's tokens.
 func tokenOf(usageType string) (usage, bool) {
 	_, rest, ok := strings.Cut(usageType, "-")
+	// A cache write kept an hour has its own price, read as the long write price wherever its word stands
+	long := false
+	if i := strings.Index(strings.ToLower(rest), "-1h"); ok && i >= 0 {
+		rest, long = rest[:i]+rest[i+len("-1h"):], true
+	}
 	lower := strings.ToLower(rest)
 	if !ok || slices.ContainsFunc(skipped, func(word string) bool { return strings.Contains(lower, word) }) {
 		return usage{}, false
@@ -250,6 +254,12 @@ func tokenOf(usageType string) (usage, bool) {
 	}
 	if at < 0 {
 		return usage{}, false
+	}
+	if long {
+		if kind != "cache_write" {
+			return usage{}, false
+		}
+		kind = "cache_write_long"
 	}
 	model := rest[:at]
 	if trimmed, cut := strings.CutSuffix(strings.ToLower(model), "-mantle"); cut {
@@ -270,15 +280,17 @@ func tokenOf(usageType string) (usage, bool) {
 
 // perMillion returns the USD price for a million tokens in a product's on-demand terms, from a price per thousand or per million tokens.
 func perMillion(terms map[string]term) (string, bool) {
-	for _, term := range terms {
-		for _, dimension := range term.PriceDimensions {
+	for _, code := range slices.Sorted(maps.Keys(terms)) {
+		dimensions := terms[code].PriceDimensions
+		for _, rate := range slices.Sorted(maps.Keys(dimensions)) {
+			dimension := dimensions[rate]
 			scale := map[string]int64{"1k tokens": 1000, "1m tokens": 1}[strings.ToLower(strings.TrimSpace(dimension.Unit))]
-			amount, ok := new(big.Rat).SetString(strings.TrimSpace(dimension.PricePerUnit["USD"]))
+			amount, ok := models.Rate(dimension.PricePerUnit["USD"])
 			if scale == 0 || !ok {
 				continue
 			}
 			text := strings.TrimRight(amount.Mul(amount, big.NewRat(scale, 1)).FloatString(10), "0")
-			return strings.TrimSuffix(text, "."), true
+			return cmp.Or(strings.TrimSuffix(text, "."), "0"), true
 		}
 	}
 	return "", false

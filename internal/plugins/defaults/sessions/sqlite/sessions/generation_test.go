@@ -80,6 +80,7 @@ func forgetLoss(t *testing.T, st *store) {
 // The open records the identity of each log file it finds beside the file, a clean close forgets them because the close ends that
 // generation, and the next open records the generation it finds and writes on (upstream test_clean_open_and_second_open_still_work)
 func TestOpenRecordsTheLogFilesItWritesInto(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-first', '1')`)
 	first := walOf(st)
@@ -113,6 +114,7 @@ func TestOpenRecordsTheLogFilesItWritesInto(t *testing.T) {
 // A file that keeps a rollback journal has no log generation to lose, so its open records none and nothing counts as lost (upstream
 // test_delete_journal_two_writers_still_work)
 func TestARollbackJournalHasNoLogToLose(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	if recorded := walOf(st); len(recorded.sidecars) != 0 {
 		t.Fatalf("the open of a rollback journal recorded the log files %v", recorded.sidecars)
@@ -132,6 +134,7 @@ func TestARollbackJournalHasNoLogToLose(t *testing.T) {
 // test_halt_captures_the_exact_retired_generation). A system where the process can't list its descriptors keeps no capture, and its
 // close refuses
 func TestALostLogStopsWritesAndKeepsTheWriterOpen(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-seed', '1')`)
 	loseLog(st, "-shm")
@@ -180,6 +183,7 @@ func TestALostLogStopsWritesAndKeepsTheWriterOpen(t *testing.T) {
 // A loss that no write saw is found by the close, which keeps the lost log with the close as its trigger before it lets the handle go
 // (upstream test_close_captures_when_the_loss_is_first_seen_at_close)
 func TestCloseKeepsALogItFirstFindsLost(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-seed', '1')`)
 	loseLog(st, "-shm")
@@ -207,6 +211,7 @@ func TestCloseKeepsALogItFirstFindsLost(t *testing.T) {
 // checkpoint the lost frames. The next close, once the log can be found, keeps it and lets the handle go (upstream
 // test_close_refuses_to_settle_without_a_capture and test_capture_refuses_to_guess_by_pathname)
 func TestCloseRefusesToSettleALostLogWithoutACopy(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-seed', '1')`)
 	held := walOf(st).sidecars["-wal"]

@@ -880,9 +880,21 @@ func (r *registrant) Tools() []tools.Def {
 	}
 	def := func(name, title, about, icon, subject string, effect tools.Effect, spec map[string]any, check func(*tools.Env) bool,
 		run tools.Handler) tools.Def {
+		// Each drives a live page, so a call repeated with the same result is no sign of being stuck
 		return tools.Def{Name: name, Toolset: camofoxconfig.Toolset, Title: title, About: about, Group: "Browser", Icon: icon, Subject: subject,
-			Schema: spec, Handler: run, Check: check, Lacks: lacks, Effect: effect, Fallible: true, Untrusted: true}
+			Schema: spec, Handler: run, Check: check, Lacks: lacks, Effect: effect, Untrusted: true, Live: true}
 	}
+	navigate := def(Navigate, "Open page", "Open a web page in the Camofox browser", tools.IconFetch, "url", tools.Mutates, schema("Navigate to a URL in the browser. Initializes the session "+
+		"and loads the page. Must be called before other browser tools. For simple information retrieval, prefer a lightweight retrieval tool "+
+		"when one is available (faster, cheaper). For plain-text endpoints (URLs ending in .md, .txt, .json, .yaml, .yml, .csv, .xml, "+
+		"raw.githubusercontent.com, or any documented API endpoint), prefer an available text-extraction or terminal-fetch tool, as the browser "+
+		"stack is overkill and much slower for these. Use browser tools when you need to interact with a page (click, fill forms, dynamic "+
+		"content). Returns a compact page snapshot with interactive elements and ref IDs, so there is no need to call browser_snapshot separately after "+
+		"navigating.", map[string]any{"url": stringParam("The URL to navigate to (e.g., 'https://example.com')")}, "url"), configured,
+		r.handler(func(s *scope, a map[string]any, task string) string { return s.navigate(arg(a, "url", ""), task) }))
+	// A page that won't load is ordinary output
+	navigate.Fallible = true
+	navigate.Summary = browse(Navigate)
 	snapshot := def(Snapshot, "Read page", "Read the open page's text and buttons", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
 		"accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. Snapshots over 15000 "+
 		"chars are truncated, and then the complete snapshot is saved to a file and the output includes its path so you can page "+
@@ -891,6 +903,7 @@ func (r *registrant) Tools() []tools.Def {
 		r.handler(func(s *scope, _ map[string]any, task string) string { return s.snapshotTool(task) }))
 	// A page's text is long: a cut keeps the result's JSON object with the snapshot cut short and the page's address, title and counts
 	snapshot.Preview = tools.Preview{Long: true, Bodies: []string{"snapshot"}, Scalars: []string{"url", "title", "truncated", "count", "total_count"}}
+	snapshot.Summary = browse(Snapshot)
 	typed := def(Type, "Type", "Type text into a field on the page", tools.IconWrite, "ref", tools.Mutates, schema("Type text into an input field identified by its ref ID. Clears "+
 		"the field first, then types the new text. Requires browser_navigate and browser_snapshot to be called first.", map[string]any{
 		"ref":  stringParam("The element reference from the snapshot (e.g., '@e3')"),
@@ -901,28 +914,35 @@ func (r *registrant) Tools() []tools.Def {
 		}))
 	// The text a call types shows masked wherever the call is displayed, so a password it types never shows there
 	typed.Shown = shownType
+	typed.Summary = browse(Type)
+	click := def(Click, "Click", "Click a button or a link on the page", tools.IconWrite, "ref", tools.Mutates, schema("Click on an element identified by its ref ID from the snapshot "+
+		"(e.g., '@e5'). The ref IDs are shown in square brackets in the snapshot output. Requires browser_navigate and browser_snapshot to be "+
+		"called first.", map[string]any{"ref": stringParam("The element reference from the snapshot (e.g., '@e5', '@e12')")}, "ref"), configured,
+		r.handler(func(s *scope, a map[string]any, task string) string { return s.click(arg(a, "ref", ""), task) }))
+	click.Summary = browse(Click)
+	scroll := def(Scroll, "Scroll", "Scroll the page up or down", tools.IconRead, "direction", tools.MayChange, schema("Scroll the page in a direction. Use this to reveal "+
+		"more content that may be below or above the current viewport. Requires browser_navigate to be called first.", map[string]any{
+		"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "Direction to scroll"},
+	}, "direction"), configured,
+		r.handler(func(s *scope, a map[string]any, task string) string {
+			return s.scroll(arg(a, "direction", "down"), task)
+		}))
+	scroll.Summary = browse(Scroll)
+	vision := def(Vision, "Look at page", "Take a screenshot of the page and look at it", tools.IconRead, "question", tools.ReadOnly, schema("Take a screenshot of the current page so you can "+
+		"inspect it visually. Use this when you need to understand what the page looks like, especially for CAPTCHAs, visual verification "+
+		"challenges, complex layouts, or cases where the text snapshot misses important visual information. An auxiliary vision model analyzes "+
+		"the screenshot and returns a text answer to your question. Includes a screenshot_path that you can share with the user by including "+
+		"MEDIA:<screenshot_path> in your response. Requires browser_navigate to be called first.", map[string]any{
+		"question": stringParam("What you want to know about the page visually. Be specific about what you're looking for."),
+	}, "question"), configured,
+		r.handler(func(s *scope, a map[string]any, task string) string { return s.vision(arg(a, "question", ""), task) }))
+	vision.Summary = browse(Vision)
 	return []tools.Def{
-		def(Navigate, "Open page", "Open a web page in the Camofox browser", tools.IconFetch, "url", tools.MayChange, schema("Navigate to a URL in the browser. Initializes the session "+
-			"and loads the page. Must be called before other browser tools. For simple information retrieval, prefer a lightweight retrieval tool "+
-			"when one is available (faster, cheaper). For plain-text endpoints (URLs ending in .md, .txt, .json, .yaml, .yml, .csv, .xml, "+
-			"raw.githubusercontent.com, or any documented API endpoint), prefer an available text-extraction or terminal-fetch tool, as the browser "+
-			"stack is overkill and much slower for these. Use browser tools when you need to interact with a page (click, fill forms, dynamic "+
-			"content). Returns a compact page snapshot with interactive elements and ref IDs, so there is no need to call browser_snapshot separately after "+
-			"navigating.", map[string]any{"url": stringParam("The URL to navigate to (e.g., 'https://example.com')")}, "url"), configured,
-			r.handler(func(s *scope, a map[string]any, task string) string { return s.navigate(arg(a, "url", ""), task) })),
+		navigate,
 		snapshot,
-		def(Click, "Click", "Click a button or a link on the page", tools.IconWrite, "ref", tools.Mutates, schema("Click on an element identified by its ref ID from the snapshot "+
-			"(e.g., '@e5'). The ref IDs are shown in square brackets in the snapshot output. Requires browser_navigate and browser_snapshot to be "+
-			"called first.", map[string]any{"ref": stringParam("The element reference from the snapshot (e.g., '@e5', '@e12')")}, "ref"), configured,
-			r.handler(func(s *scope, a map[string]any, task string) string { return s.click(arg(a, "ref", ""), task) })),
+		click,
 		typed,
-		def(Scroll, "Scroll", "Scroll the page up or down", tools.IconRead, "direction", tools.MayChange, schema("Scroll the page in a direction. Use this to reveal "+
-			"more content that may be below or above the current viewport. Requires browser_navigate to be called first.", map[string]any{
-			"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "Direction to scroll"},
-		}, "direction"), configured,
-			r.handler(func(s *scope, a map[string]any, task string) string {
-				return s.scroll(arg(a, "direction", "down"), task)
-			})),
+		scroll,
 		def(Back, "Go back", "Go back to the page before", tools.IconFetch, "", tools.MayChange, schema("Navigate back to the previous page in browser history. Requires "+
 			"browser_navigate to be called first.", map[string]any{}), configured,
 			r.handler(func(s *scope, _ map[string]any, task string) string { return s.back(task) })),
@@ -934,14 +954,7 @@ func (r *registrant) Tools() []tools.Def {
 			"URLs and alt text. Useful for finding images to analyze with the vision tool. Requires browser_navigate to be called first.",
 			map[string]any{}), configured,
 			r.handler(func(s *scope, _ map[string]any, task string) string { return s.images(task) })),
-		def(Vision, "Look at page", "Take a screenshot of the page and look at it", tools.IconRead, "question", tools.ReadOnly, schema("Take a screenshot of the current page so you can "+
-			"inspect it visually. Use this when you need to understand what the page looks like, especially for CAPTCHAs, visual verification "+
-			"challenges, complex layouts, or cases where the text snapshot misses important visual information. An auxiliary vision model analyzes "+
-			"the screenshot and returns a text answer to your question. Includes a screenshot_path that you can share with the user by including "+
-			"MEDIA:<screenshot_path> in your response. Requires browser_navigate to be called first.", map[string]any{
-			"question": stringParam("What you want to know about the page visually. Be specific about what you're looking for."),
-		}, "question"), configured,
-			r.handler(func(s *scope, a map[string]any, task string) string { return s.vision(arg(a, "question", ""), task) })),
+		vision,
 		def(Console, "Run page script", "Run JavaScript on the page", tools.IconShell, "expression", tools.MayChange, schema("Evaluate JavaScript in the page context and "+
 			"return the result when 'expression' is provided. Use this for DOM inspection, reading page state, or extracting data "+
 			"programmatically. Console log and JavaScript error capture are not available with the Camofox backend, so a call without 'expression' "+
@@ -964,6 +977,20 @@ func (r *registrant) Tools() []tools.Def {
 			r.handler(func(s *scope, a map[string]any, task string) string {
 				return s.importCookies(arg(a, "cookies_path", ""), optional(a, "domain_suffix"), task)
 			})),
+	}
+}
+
+// Line a pruned result of the page tool named is kept as: the page or the element the call named, the size of what came back and whether it
+// failed
+func browse(name string) func(args map[string]any, content string, length, lines int) string {
+	return func(args map[string]any, content string, length, _ int) string {
+		detail := ""
+		if address := tools.SummaryText(args, "url", ""); address != "" {
+			detail = " " + address
+		} else if ref := tools.SummaryText(args, "ref", ""); ref != "" {
+			detail = " ref=" + ref
+		}
+		return "[" + name + "]" + detail + " (" + strs.Thousands(length) + " chars)" + tools.SummaryFailure(content)
 	}
 }
 

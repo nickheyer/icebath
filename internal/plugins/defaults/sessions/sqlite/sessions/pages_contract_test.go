@@ -14,6 +14,7 @@ import (
 // test_read_transcript_after_id_pages_active_rows_forward and test_read_transcript_unknown_session_and_request_validation, whose record
 // checks TestReadCheck pins)
 func TestPageAfterAMessageReadsTheLaterActiveRows(t *testing.T) {
+	t.Parallel()
 	st, id, list := messagesContractDialogue(t)
 	after := func(anchor int64, limit *int) []string {
 		t.Helper()
@@ -43,6 +44,7 @@ func TestPageAfterAMessageReadsTheLaterActiveRows(t *testing.T) {
 // A cursor of a session whose id runs to hundreds of characters stays a short token, pages that session on, and is refused by another
 // session with a long id (upstream test_long_session_id_cursor_round_trips_within_token_limit)
 func TestPageCursorOfALongSessionID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := pruneOwned(t)
 	long := func(fill string) string {
@@ -87,6 +89,7 @@ func TestPageCursorOfALongSessionID(t *testing.T) {
 // A walk back over the model view with previews cuts a long terminal result on the page before the cursor and keeps a patch whole, and
 // the last page gives no cursor (upstream test_active_view_cursor_walk_and_tool_preview_parity)
 func TestPageModelViewWalkCutsLongResults(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	turn := toolTurn("old-prompt",

@@ -153,8 +153,8 @@ func (a *Agent) asked(ctx context.Context, r *run) (approvals.Context, bool) {
 	if err != nil {
 		return approvals.Context{}, false
 	}
-	return approvals.Context{Session: r.sessionID(), Config: a.settings(r), Source: surfaceOf(session), Finite: r.finite.Load() || r.oneshot},
-		true
+	return approvals.Context{Session: r.sessionID(), Config: a.settings(r), Source: surfaceOf(session), Finite: r.finite.Load() || r.oneshot,
+		Launched: r.launched.Load()}, true
 }
 
 // What the guards say of an entry of the fallback chain the session would move to: whether it is skipped, and what is said of it

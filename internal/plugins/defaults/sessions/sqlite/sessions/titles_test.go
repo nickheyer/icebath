@@ -88,6 +88,7 @@ func invalidSource(t *testing.T, err error) {
 // title always lands. A stored title without a source ranks as a user title and one with a stored source outside the vocabulary as a
 // derived title. A source outside the vocabulary is refused, and a session the store does not have is not found
 func TestSetTitleSanitizesRanksAndClears(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := sessionFrom(t, st, "cli")
@@ -152,6 +153,7 @@ func TestSetTitleSanitizesRanksAndClears(t *testing.T) {
 // untitled. Titles are held within one profile, as upstream's are within one scope, so another profile takes the same title, and
 // TitleHolder names the session of the profile that holds a title exactly
 func TestSetTitleRefusesAHeldTitleWithinItsProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	holder := sessionIn(t, st, "default", "taken", false)
@@ -191,6 +193,7 @@ func TestSetTitleRefusesAHeldTitleWithinItsProfile(t *testing.T) {
 // wildcards of a LIKE pattern, and finds nothing for a title nobody holds. An archived title other than the Bot Session title still
 // resolves. NextTitle counts the unnumbered title as the first and numbers past the highest, as upstream's next_title_in_lineage does
 func TestTitledPrefersTheNewestNumberedTitle(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	sessionIn(t, st, "default", "proj", false)
@@ -219,6 +222,7 @@ func TestTitledPrefersTheNewestNumberedTitle(t *testing.T) {
 // can't take it. One archived on purpose is retired, hidden or shown alike, as upstream's bot_chat_title_released says: the lookup skips
 // it, a new Bot Session takes the title from it, and taking its archive off never gives the title back
 func TestBotSessionTitleIsRetiredByADeliberateArchive(t *testing.T) {
+	t.Parallel()
 	for _, hidden := range []bool{true, false} {
 		st, _ := openTestStore(t, t.TempDir())
 		ctx := t.Context()
@@ -254,6 +258,7 @@ func TestBotSessionTitleIsRetiredByADeliberateArchive(t *testing.T) {
 // _retire_canonical_bot_chat_in_transaction does. Once retired there is nothing left to retire, a conversation without the title keeps
 // its hidden mark, and a shown session titled like a Bot Session retires the same way
 func TestRetireBotChatShowsTheConversationAndDropsTheTitle(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	retire := func(id string) []string {
@@ -414,6 +419,7 @@ func TestSetTitleFreesACompressionAncestorAndAGhostOnly(t *testing.T) {
 // carries in Icebath words, an automatic title stores nothing, and the Bot Session title itself lands. A shown session with that title is
 // renamed as any other session is
 func TestSetTitleKeepsTheBotSessionTitle(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	bot := botSession(t, st, true)
@@ -442,6 +448,7 @@ func TestSetTitleKeepsTheBotSessionTitle(t *testing.T) {
 // hidden session shows it again (upstream test_pinning_the_canonical_bot_chat_leaves_it_hidden and
 // test_pinning_a_hidden_session_makes_it_listable)
 func TestPinningLeavesTheBotSessionHidden(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	bot := botSession(t, st, true)

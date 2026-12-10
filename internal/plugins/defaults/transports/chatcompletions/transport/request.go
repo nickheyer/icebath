@@ -17,7 +17,6 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // prepared is one request shaped for the wire: its body, address and headers, the call that its kind hooks receive, and the data that
@@ -32,6 +31,9 @@ type prepared struct {
 	url    string
 	header http.Header
 	tokens int
+	// Requests the provider may spread the output budget of the body's extra_body over, which the stale limit of a request that isn't
+	// streamed is multiplied by
+	hops int
 	// The original tool name for each sent tool name
 	aliases map[string]string
 	limits  transport.Limits
@@ -40,9 +42,14 @@ type prepared struct {
 	known *transport.Model
 	// Fields the kinds declare their replies carry beside the text, opaque ones and those holding reasoning
 	opaque, texts []string
-	llamacpp      bool
-	nativeGemini  bool
-	settings      config.View
+	// The route's server streams its progress through a long prompt when asked, and so stays on streaming
+	progress bool
+	// The route's server renders a request with the model's chat template and tokenizes that prompt, which a count reads
+	templated    bool
+	nativeGemini bool
+	// The route's server runs on this network
+	local    bool
+	settings config.View
 }
 
 // kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
@@ -58,18 +65,15 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// llamacppNames lists the provider names that identify a llama.cpp server
-var llamacppNames = []string{"llamacpp", "llama.cpp", "llama-cpp"}
-
 // prepare shapes the request for the wire from the facts known about its model. After a refusal teaches icebath something, the rebuild
 // passes the updated facts in known. Otherwise prepare reads the current facts from the models host.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	return c.build(ctx, request, known, false)
 }
 
-// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
-// tier
-func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
+// shape returns the request with what its wire is built from: the facts known about its model, the route's kind and the kind claiming its
+// address, the provider's settings, and the call that the kind hooks receive. known is nil to read the current facts from the models host
+func (c *client) shape(ctx context.Context, request *provider.Request, known *transport.Model) *prepared {
 	cfg := cmp.Or(request.Config, c.r.config)
 	if known == nil {
 		known = transport.Know(ctx, c.r.models, cfg, c.route, request.Model)
@@ -80,15 +84,17 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" && claimed != spec.Name {
 		hosted, _ = c.r.providers.Spec(claimed)
 	}
+	// A kind that has every replayed turn carry reasoning_content states it in the request's facts as a refusal would teach it, so a refusal
+	// never teaches the wire to drop it. The setting that asks the same is applied with the fields the route reads (replaying)
+	if spec.EchoesReasoning || hosted.EchoesReasoning {
+		known.Facts.Refuse(transport.EchoField(reasoningContent), provider.RemedyOn)
+	}
 	local := c.route.Local || models.Local(c.route.BaseURL)
-	p := &prepared{request: request, spec: spec, hosted: hosted, nativeGemini: provider.NativeGemini(c.route.BaseURL), settings: settings,
-		known: known}
-	p.llamacpp = slices.Contains(llamacppNames, strings.ToLower(c.route.Provider)) ||
-		slices.Contains(llamacppNames, strings.ToLower(c.route.Spec)) ||
-		local && c.r.models.ServerType(models.Routed(ctx, cfg, c.route), cfg, c.route.BaseURL, c.route.ModelsKeyForm().Headers(c.route.APIKey)) == "llamacpp"
+	p := &prepared{request: request, spec: spec, hosted: hosted, settings: settings, known: known, local: local, hops: 1,
+		nativeGemini: provider.ModeAt(c.route.BaseURL, spec, hosted) == provider.ModeGeminiNative}
 	call := &provider.Call{Context: ctx, Route: c.route, Model: request.Model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Images: images(request.Messages), UserTurn: request.UserTurn,
-		Kind: c.r.providers.Spec, Facts: known.Facts}
+		Kind: c.r.providers.Spec, Facts: known.Facts, Fresh: request.Fresh, DataUse: request.DataUse}
 	call.Window = func() int {
 		window := known.Facts.Window
 		if !local || window <= 0 {
@@ -100,11 +106,6 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		return window
 	}
 	p.call = call
-	call.Ask = request.Reasoning.Ask()
-	if !call.Ask.Set {
-		call.Ask = c.defaulted(spec, call)
-	}
-	call.Ask = call.Ask.Clamped(provider.Efforts)
 	for _, s := range c.r.providers.Specs() {
 		if s.MessageCarrierOpaque != "" && !slices.Contains(p.opaque, s.MessageCarrierOpaque) {
 			p.opaque = append(p.opaque, s.MessageCarrierOpaque)
@@ -113,13 +114,45 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 			p.texts = append(p.texts, s.MessageCarrierText)
 		}
 	}
+	return p
+}
+
+// server reports what the route's server does that its kind declares: whether it streams its progress through a long prompt when asked,
+// and whether it renders and tokenizes a request with the model's chat template. The route's kind or the kind claiming its address says
+// so, or a probe of the server on this network found a kind that says so
+func (c *client) server(ctx context.Context, p *prepared) (progress, templated bool) {
+	progress = p.spec.ProgressStream || p.hosted.ProgressStream
+	templated = p.spec.TemplateCount || p.hosted.TemplateCount
+	if progress && templated || !p.local {
+		return progress, templated
+	}
+	cfg := p.call.Config
+	kind := c.r.models.ServerType(models.Routed(ctx, cfg, c.route), cfg, c.route.BaseURL, c.route.ModelsKeyForm().Headers(c.route.APIKey))
+	if kind == "" {
+		return progress, templated
+	}
+	probed, ok := c.r.providers.Spec(kind)
+	return progress || ok && probed.ProgressStream, templated || ok && probed.TemplateCount
+}
+
+// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
+// tier
+func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
+	p := c.shape(ctx, request, known)
+	cfg, spec, hosted, settings, call, known := p.call.Config, p.spec, p.hosted, p.settings, p.call, p.known
+	p.progress, p.templated = c.server(ctx, p)
+	call.Ask = request.Reasoning.Ask()
+	if !call.Ask.Set {
+		call.Ask = c.defaulted(spec, call)
+	}
+	call.Ask = call.Ask.Clamped(provider.Efforts)
 
 	caching := c.r.registry.Caching(cfg, request, c.route, known.Facts)
-	messages, planned := caching.Plan(c.messages(p, cfg), request.Tools)
+	messages, planned := caching.Plan(c.messages(p), request.Tools)
 	if spec.Messages != nil {
 		messages = spec.Messages(call, messages)
 	}
-	messages = transport.Roles(messages, known.Facts)
+	messages = transport.Alternate(transport.Roles(developer(messages, known.Facts), known.Facts), known.Facts)
 	known.Marked = caching.On
 	tools, aliases := c.tools(p, planned)
 	p.aliases = aliases
@@ -136,7 +169,9 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	} else if limit <= 0 {
 		limit = spec.DefaultMaxTokens
 	}
-	capField := c.capField()
+	// The kind's cap field, else that of the kind claiming the address. A stated or refusal-taught rename of the field is applied with the
+	// other refusals below
+	capField := cmp.Or(spec.CapField, hosted.CapField, "max_tokens")
 	if limit > 0 {
 		body[capField] = known.OutputCap(limit, 0)
 	}
@@ -151,6 +186,13 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	}
 	headers := headerTable(top["extra_headers"])
 	delete(top, "extra_headers")
+	// A route whose prompt cache keeps one server slot for each conversation is pinned to the slot of the request's own key, whatever header
+	// of that name the kind added
+	if slot := c.r.registry.SlotKeyed(c.route, known.Facts); slot != "" {
+		if key := slotKey(call); key != "" {
+			headers[slot] = key
+		}
+	}
 	maps.Copy(body, top)
 	if format := request.Format; format != nil && !slices.Contains(spec.UnsupportedResponseFormats, "json_schema") {
 		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": format.Name, "schema": format.Schema,
@@ -165,6 +207,10 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		maps.DeleteFunc(extra, func(key string, _ any) bool {
 			return key != "thinking_config" && key != "thinkingConfig" && key != "max_output_tokens"
 		})
+	}
+	// A model that takes no extra_body, as a source states it, gets none of the fields it holds, from whichever source
+	if !known.Facts.Sends("extra_body") {
+		clear(extra)
 	}
 	maps.Copy(body, extra)
 	for key, value := range request.Extra {
@@ -193,17 +239,21 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		} else {
 			delete(body, "prompt_cache_key")
 		}
-	} else if spec.SupportsPromptCacheKey || httpx.BaseHost(c.route.BaseURL) == "api.openai.com" {
+	} else if known.Facts.CacheKey.Or(spec.SupportsPromptCacheKey || hosted.SupportsPromptCacheKey) {
 		if key := transport.CacheKey(instructions(messages), tools, call.Scope); key != "" {
 			body["prompt_cache_key"] = key
 		}
 	}
-	if _, plain := c.r.grammarless.Load(c.base()); plain && p.llamacpp {
+	if _, plain := c.r.grammarless.Load(c.base()); plain {
 		body, _ = grammarless(body)
 	}
 	body = known.Facts.ApplyRefused(body)
+	// Only an output budget the extra_body fields set counts, at the value the body sends, which a field of the request's own may replace
+	if _, budgeted := extra["max_output_tokens"]; budgeted {
+		p.hops = transport.OutputHops(map[string]any{"max_output_tokens": body["max_output_tokens"]})
+	}
 	p.body = body
-	p.tokens = transport.Tokens(body)
+	p.tokens = known.Tokens(body)
 
 	address, err := transport.Endpoint(c.route.BaseURL, "/chat/completions")
 	if err != nil {
@@ -215,10 +265,22 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		return nil, err
 	}
 	p.header = header
-	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: request.Model, Local: local, Tokens: p.tokens, Deadline: request.Deadline,
+	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: request.Model, Local: p.local, Tokens: p.tokens, Deadline: request.Deadline,
 		Floor: known.Floor()}
-	p.refused = transport.Refused{Route: c.route, Model: request.Model, Spec: spec, Classify: request.Classify, Sent: body}
+	p.refused = transport.Refused{Route: c.route, Model: request.Model, Spec: spec, Classify: request.Classify, Sent: body, Known: known}
 	return p, nil
+}
+
+// developer returns the messages with the leading system message sent as a developer message when the model takes its instructions that
+// way, before the role refusals taught for the model are applied, so a refusal of the developer role still sends it as it teaches
+func developer(messages []map[string]any, facts provider.Facts) []map[string]any {
+	if facts.DeveloperInstructions != provider.Yes || len(messages) == 0 || messages[0]["role"] != "system" {
+		return messages
+	}
+	out := slices.Clone(messages)
+	out[0] = maps.Clone(messages[0])
+	out[0]["role"] = "developer"
+	return out
 }
 
 // thinks reports whether the body asks for thoughts that count against its output cap, for example through a thinking config that enables
@@ -297,15 +359,6 @@ func instructions(messages []map[string]any) string {
 	return string(raw)
 }
 
-// capField returns the field for the output cap: max_completion_tokens on the OpenAI and Azure APIs, which accept it for every model,
-// otherwise the plain max_tokens. A provider refusal that requires the other field renames max_tokens to that field.
-func (c *client) capField() string {
-	if httpx.BaseHost(c.route.BaseURL) == "api.openai.com" || httpx.BaseHostMatches(c.route.BaseURL, "openai.azure.com") {
-		return "max_completion_tokens"
-	}
-	return "max_tokens"
-}
-
 // headerTable returns the headers that an extra_headers field holds, by name, leaving out a header without a value
 func headerTable(value any) map[string]string {
 	out := map[string]string{}
@@ -323,8 +376,8 @@ func headerTable(value any) map[string]string {
 }
 
 // headers builds the request headers in this order: the icebath user agent, the route headers, the kind headers, the headers from the kind
-// claiming the route address, the extra transport and provider headers, the session affinity header, then the credential. It returns a
-// user-facing error for an added provider header that cannot be sent.
+// claiming the route address, the extra transport and provider headers, the session affinity header, the headers that keep a fresh request
+// out of the response cache, then the credential. It returns a user-facing error for an added provider header that cannot be sent.
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	h.Set("User-Agent", provider.UserAgent("IcebathAgent"))
@@ -347,10 +400,35 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	if err := transport.Extra(h, cfg, p.spec, c.route, settings, p.call.Affinity, true); err != nil {
 		return nil, err
 	}
+	if p.call.Fresh {
+		uncached(h, p)
+	}
 	if c.route.Sign == nil {
 		c.route.KeyForm().Set(h, c.route.APIKey)
 	}
 	h.Set("Content-Type", "application/json")
 	h.Set("Accept", "application/json, text/event-stream")
 	return h, nil
+}
+
+// uncached sets the headers that the route's kind and the kind claiming its address declare to keep a request out of their response cache,
+// over every header of that name the request carries
+func uncached(h http.Header, p *prepared) {
+	for _, kind := range []provider.Spec{p.spec, p.hosted} {
+		for name, value := range kind.ResponseCacheOff {
+			h.Set(name, value)
+		}
+	}
+}
+
+// Joins a fork's tag to the cache scope it came from, as transport.Forked writes the scope of a fork
+const forkJoin = "::"
+
+// slotKey returns the key a request pins a route's cache slot by: its affinity, which is the key of the work the context carries, else its
+// cache scope. A fork's own scope goes over both, so a fork never takes the slot of the session it came from
+func slotKey(call *provider.Call) string {
+	if strings.Contains(call.Scope, forkJoin) {
+		return call.Scope
+	}
+	return call.Affinity
 }

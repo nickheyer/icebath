@@ -54,6 +54,14 @@ func (h *knownHost) TimeoutFloor(*config.Config, provider.Route) models.Floor {
 	return h.floor
 }
 
+func (h *knownHost) Prefixed(context.Context, *config.Config, provider.Route, string) bool {
+	return false
+}
+
+func (h *knownHost) ImageCost(*config.Config, provider.Route) (int, bool) {
+	return 0, false
+}
+
 // settings returns a profile of the test's own with the transport settings in place.
 func settings(t *testing.T) *config.Config {
 	t.Helper()
@@ -129,7 +137,7 @@ func TestARefusalIsReadIntoALesson(t *testing.T) {
 			"'messages[0].role' does not support 'system' with this model.", "param": "messages[0].role", "code": "unsupported_value"}},
 			map[string]any{"model": "model-a", "messages": []any{map[string]any{"role": "system", "content": "Be brief."},
 				map[string]any{"role": "user", "content": "hi"}}},
-			Lesson{Field: RoleField("system"), Remedy: provider.RemedyDrop}},
+			Lesson{Field: provider.RoleField("system"), Remedy: provider.RemedyDrop}},
 		{"a schema keyword", 400, map[string]any{"error": map[string]any{"message": "Invalid schema for function 'search': 'anyOf' is " +
 			"not supported.", "type": "invalid_request_error"}},
 			map[string]any{"model": "model-a", "messages": []any{}, "tools": []any{map[string]any{"type": "function", "function": map[string]any{
@@ -225,12 +233,12 @@ func TestARefusalChangesTheRequestAndIsRecorded(t *testing.T) {
 func TestARoleRefusedIsFoldedOrRenamed(t *testing.T) {
 	messages := []map[string]any{{"role": "system", "content": "Be brief."}, {"role": "user", "content": "hi"}}
 	var folded provider.Facts
-	folded.Refuse(RoleField("system"), provider.RemedyDrop)
+	folded.Refuse(provider.RoleField("system"), provider.RemedyDrop)
 	if got, want := Roles(messages, folded), []map[string]any{{"role": "user", "content": "Be brief.\n\nhi"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("a refused role sends %v", got)
 	}
 	var renamed provider.Facts
-	renamed.Refuse(RoleField("system"), provider.UseValue("developer"))
+	renamed.Refuse(provider.RoleField("system"), provider.UseValue("developer"))
 	if got := Roles(messages, renamed); got[0]["role"] != "developer" || messages[0]["role"] != "system" {
 		t.Errorf("a role the refusal named sends %v, leaving %v", got, messages)
 	}
@@ -248,7 +256,7 @@ func TestCacheMarkersFollowTheFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Registry{}
-	request := &provider.Request{Model: "model-a"}
+	request := &provider.Request{Model: "model-a", Tools: []map[string]any{{"type": "function", "function": map[string]any{"name": "tool_a"}}}}
 	anthropic := provider.Route{Provider: "vendor", Model: "model-a", Mode: provider.ModeAnthropicMessages, BaseURL: "https://api.example.test"}
 	chat := provider.Route{Provider: "vendor", Model: "model-a", Mode: provider.ModeChatCompletions, BaseURL: "https://api.example.test/v1"}
 	local := chat
@@ -279,7 +287,7 @@ func TestCacheMarkersFollowTheFacts(t *testing.T) {
 			t.Errorf("%s: caching %+v", c.name, got)
 		}
 	}
-	if !LongCache(cfg, request, chat) {
+	if (*Registry)(nil).CacheTime(cfg, request, chat) != transportconfig.CacheLong {
 		t.Error("the longer cache the setting asks was not asked")
 	}
 	if got := r.Caching(cfg, request, provider.Route{Mode: provider.ModeCodexResponses}, provider.Facts{Caching: provider.Yes}); got.On {

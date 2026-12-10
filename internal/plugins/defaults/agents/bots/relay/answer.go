@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"strings"
+
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -27,10 +29,12 @@ func (f *follow) answerer() (string, string, mail.Author) {
 
 // The answer that goes back to the bot that sent a message, into the session it was sent from: the reply, or what kept it from one, as a
 // message the bot answers in a reply of its own. A note it reads with no reply to it when the bot stayed silent or the message was
-// stopped. Nil for a delivery that is no message of a bot of this icebath, or that has no session to go back to
+// stopped. Nil for a delivery that is no message of a bot of this icebath, that has no session to go back to, or that is marked as
+// needing no answer
 func (f *follow) answerOf(end mail.End) *mail.Mail {
 	d := f.delivery
-	if d.Category != mail.Message || d.Author.Kind != mail.FromBot || d.Author.Profile == "" || d.Author.Session == "" {
+	if d.Category != mail.Message || d.Author.Kind != mail.FromBot || d.Author.Profile == "" || d.Author.Session == "" ||
+		strings.Contains(d.Message, roster.NoReply) {
 		return nil
 	}
 	name, handle, author := f.answerer()

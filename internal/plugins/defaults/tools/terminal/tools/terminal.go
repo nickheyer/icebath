@@ -1,11 +1,14 @@
 package tools
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -14,10 +17,13 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	hostconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/worktrees"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 const description = `Run shell commands on the OS/shell/backend named in your environment section. The working directory, files and exported variables persist between calls: activate a virtualenv or export once, not before every command.
@@ -250,23 +256,79 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 	if refusal := r.guard(ctx, call, lease, req, command, timeout); refusal != "" {
 		return refusal, nil
 	}
-	refusal, note := r.approve(ctx, call, lease, command)
+	cwd := lease.Folder(req.workdir)
+	refusal, note := r.approve(ctx, call, lease, req, command, cwd)
 	if refusal != "" {
 		return refusal, nil
 	}
+	started := startedIn(lease, cwd)
 	ptyOff := req.pty && pipeStdin(command)
 	notify, watch := req.notify, req.watch
 	if promoted != 0 {
 		background, notify, watch = true, true, nil
 	}
+	var out string
 	if background {
-		out := r.background(ctx, call, lease, req, command, notify, watch, note, ptyOff, auto && promoted == 0)
+		out = r.background(ctx, call, lease, req, command, notify, watch, note, ptyOff, auto && promoted == 0)
 		if promoted != 0 {
 			out = promote(out, promoted, seconds(cfg, terminalconfig.MaxForeground))
 		}
-		return out, nil
+	} else {
+		out = r.foreground(ctx, call, lease, req, command, timeout, note)
 	}
-	return r.foreground(ctx, call, lease, req, command, timeout, note), nil
+	r.keepStarted(call, started, out)
+	return out, nil
+}
+
+// Folder a command starts in as a path of this machine, empty for a backend in a sandbox or on another machine
+func startedIn(lease *terminal.Lease, cwd string) string {
+	if lease.Backend.Remote || lease.Backend.Container || cwd == "" {
+		return ""
+	}
+	folder := fsx.ExpandHome(cwd)
+	if strings.HasPrefix(folder, "/") || filepath.IsAbs(folder) {
+		return folder
+	}
+	if base := lease.Env.Cwd(); base != "" {
+		return filepath.Join(base, folder)
+	}
+	return ""
+}
+
+// Identity of the arguments of a call: the one map both its handler and its Worked are handed
+func argsKey(args map[string]any) uintptr {
+	return reflect.ValueOf(args).Pointer()
+}
+
+// Keeps the folder a command that did not fail started in for Worked, which takes it as the call ends
+func (r *registrant) keepStarted(call *tools.Call, started, out string) {
+	if started == "" || call.Env.Worked == nil || call.Args == nil || tools.Failed(out) {
+		return
+	}
+	r.started.Store(argsKey(call.Args), started)
+}
+
+// Folders a finished command worked in, in the order it used them: where it started, its git -C folders, where it ended
+func (r *registrant) worked(_ *tools.Env, args map[string]any, result string) []string {
+	kept, ok := r.started.LoadAndDelete(argsKey(args))
+	if !ok {
+		return nil
+	}
+	started := kept.(string)
+	var ended struct {
+		Cwd string `json:"cwd"`
+	}
+	if json.Unmarshal([]byte(result), &ended) != nil {
+		ended.Cwd = ""
+	}
+	dirs := []string{started}
+	if command, _ := args["command"].(string); command != "" {
+		dirs = append(dirs, worktrees.GitDirs(command, []string{ended.Cwd, started})...)
+	}
+	if ended.Cwd != "" {
+		dirs = append(dirs, ended.Cwd)
+	}
+	return dirs
 }
 
 const ptyOffNote = "PTY disabled for this command because it expects piped stdin/EOF (for example gh auth login --with-token). For local background " +
@@ -298,7 +360,7 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 		exec := terminal.Exec{Cwd: cwd, Timeout: timeout, Stdin: stdin, Limit: limit, Spill: r.spill(cfg), Yield: env.Yield, Env: tools.SessionVars(call),
 			Session: call.SessionID, Profile: cfg.Profile()}
 		if _, local := lease.Env.(terminal.Spawner); local {
-			exec.Handoff = r.handoff(call, command, cwd)
+			exec.Handoff = r.handoff(ctx, call, command, cwd)
 		}
 		var err error
 		if res, err = lease.Env.Execute(ctx, run, exec); err == nil {
@@ -336,7 +398,8 @@ const yieldedNote = "The user sent a message while this command was running, so 
 
 // Takes the still running command into the background, notified of its end when the session can be told. The job is seeded with the
 // output so far and the raw end still held back from masking, which it masks as the rest arrives; the result shows the masked output only
-func (r *registrant) handoff(call *tools.Call, command, cwd string) func(terminal.Proc, string, string) *terminal.Result {
+func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd string) func(terminal.Proc, string, string) *terminal.Result {
+	task, uses := cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), hooks.TurnOf(ctx).DataUse
 	return func(p terminal.Proc, soFar, held string) *terminal.Result {
 		host, ok := p.(*terminal.HostProc)
 		if !ok {
@@ -345,7 +408,8 @@ func (r *registrant) handoff(call *tools.Call, command, cwd string) func(termina
 		}
 		send := deliver(call.Env)
 		job := r.host.Jobs.Adopt(terminal.Launch{Config: call.Env.Config, Session: call.SessionID, Command: command, Cwd: cwd, Deliver: send,
-			Notify: send != nil && r.host.Jobs.Allowed(call.Env.Config)}, host, soFar+held)
+			Notify: send != nil && r.host.Jobs.Allowed(call.Env.Config), Attribution: attribution(call.Env.Delegated), Task: task,
+			Call: call.ToolCallID, DataUse: uses}, host, soFar+held)
 		log.Info().Str("session_id", job.ID).Int("pid", job.Pid).Msg("foreground command yielded to background")
 		return &terminal.Result{Output: soFar, Yielded: job.ID, Pid: job.Pid}
 	}

@@ -20,6 +20,10 @@ type claimed struct {
 	// late says that the result waits in the queue for the user. announce says that the user is shown its title now, and explain that the
 	// notice about sending a late result is shown now
 	late, announce, explain bool
+	// The result resumes the agent that delegated while nobody watches the session, and wakes it for a subagent that failed
+	resumes, wakes bool
+	// Data use limits of what the unit's subagents read, which the result's row in the session keeps
+	dataUse []string
 }
 
 // untitled is the queue's line for a background result when its record has no title.
@@ -179,6 +183,7 @@ func (g *delegations) claim(c authority.Coordination, profile string, of func(r 
 		got := claimed{id: r.ID, profile: profile}
 		if g.unread(r) && g.take(c, r) {
 			got.message, got.title, got.late = r.Message, cmp.Or(r.Title, untitled), late(r)
+			got.resumes, got.wakes, got.dataUse = resumesParent(r), wakesParent(r, r.Results, r.Stalled > 0), r.DataUse
 		}
 		// The claim takes the full cost beyond the charged amount, so every part of the cost is charged once however its parts and the
 		// claims interleave

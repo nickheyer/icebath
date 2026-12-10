@@ -106,6 +106,7 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 	for attempt := 0; ; attempt++ {
 		if streak := r.stalls.count(session); session != "" && giveup > 0 && streak >= giveup {
 			return nil, &provider.APIError{Provider: r.client.Route().Provider, Model: request.Model, Kind: provider.ErrNetwork,
+				Reason: provider.ReasonTimeout, Hints: provider.Hints{Fallback: true},
 				Message: fmt.Sprintf("The provider sent nothing back %s in a row, so icebath stopped asking. Switch models or start a new "+
 					"session, then try again.", strs.Count(streak, "time")), Own: true}
 		}
@@ -132,7 +133,8 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 			return nil, err
 		}
 		failure, ok := errors.AsType[*provider.APIError](err)
-		transient := ok && failure.StatusCode == 0 && (failure.Kind == provider.ErrNetwork || failure.Kind == provider.ErrEmptyResponse)
+		transient := ok && failure.StatusCode == 0 && failure.Retryable() &&
+			(failure.Kind == provider.ErrNetwork || failure.Kind == provider.ErrEmptyResponse)
 		if delivered {
 			if transient {
 				log.Warn().Err(err).Msg("Streaming failed after partial delivery, not retrying")

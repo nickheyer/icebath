@@ -58,9 +58,13 @@ func Register(registries *plugins.Registries) {
 	agent.Refers(registries.References.Host())
 	// A request without a language is answered in the language the session's settings choose
 	agent.Speaking(registries.Languages.Host().For)
+	// The agent tells post-turn hooks the review cadence the memory plugin keeps
+	agent.Remembers(registries.Memory)
+	// The transcripts show the notes a model writes between steps apart from its reasoning as the agent's setting says
+	registerSessions(registries.Sessions)
 	references.Register(registries.References, registries.Tools, registries.Gateway, registries.Web, registries.Terminal.Host())
 	hints := tools.Register(registries.Tools, registries.Sessions)
-	prompt.Register(registries.Prompt, agent, registries.Skills, registries.Terminal.Host(), registries.Gateway)
+	prompt.Register(registries.Prompt, agent, registries.Skills, registries.Terminal.Host(), registries.Gateway, registries.Tools)
 	profile.Register(registries.Profile, registries.Config, agent)
 	registerProvider(registries.Provider)
 	slash.Register(registries.Slash, agent)
@@ -71,7 +75,8 @@ func Register(registries *plugins.Registries) {
 	registerPause(registries.Pause, agent)
 	registerBackup(registries.Backup)
 	registerUninstall(registries.Uninstall)
-	migrate.Register(registries.Migrate, registries.Provider, migrate.Listed(registries.Provider, registries.Credentials, registries.Models))
+	migrate.Register(registries.Migrate, registries.Provider, migrate.Listed(registries.Provider, registries.Credentials, registries.Models),
+		registries.Tools)
 	registerRunner(registries.Runner, agent)
 	registerGateway(registries.Gateway, agent)
 	registerApi(registries.API, agent)

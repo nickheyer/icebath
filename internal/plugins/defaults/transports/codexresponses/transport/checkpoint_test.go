@@ -52,7 +52,7 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 		}
 	}
 
-	shed, changed := r.Shed(carrier, both)
+	shed, changed := r.Shed(carrier, alone, both)
 	if !changed {
 		t.Fatalf("the shed of a carrier with checkpoints changed nothing")
 	}
@@ -64,7 +64,7 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 		len(kept.Messages) != 1 || kept.Messages[0]["id"] != "m1" || kept.Phase != "final_answer" {
 		t.Errorf("the shed carrier keeps %+v", kept)
 	}
-	if shed, changed := r.Shed(carrier, alone); !changed || shed != nil {
+	if shed, changed := r.Shed(carrier, alone, alone); !changed || shed != nil {
 		t.Errorf("the shed of checkpoints alone answered %s, %v, want nothing and a change", shed, changed)
 	}
 	for label, c := range map[string]struct {
@@ -75,7 +75,7 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 		"another key":           {"other", both},
 		"an unreadable carrier": {carrier, unreadable},
 	} {
-		if shed, changed := r.Shed(c.key, c.raw); changed || !bytes.Equal(shed, c.raw) {
+		if shed, changed := r.Shed(c.key, alone, c.raw); changed || !bytes.Equal(shed, c.raw) {
 			t.Errorf("%s: the shed answered %s, %v, want the carrier as it was", label, shed, changed)
 		}
 	}

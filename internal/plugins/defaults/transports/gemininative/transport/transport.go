@@ -85,6 +85,12 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
+// Rebuild closes the connections the wire pools after a transient transport failure, so the route's next request dials anew. false when it
+// held none
+func (r *registrant) Rebuild(route provider.Route) bool {
+	return r.pool.Reset()
+}
+
 // Kind of the route and how it speaks Google's Code Assist API, nil for a kind that speaks Google's own Gemini API
 func (r *registrant) assisted(route provider.Route) (provider.Spec, *provider.Assist) {
 	if route.Resolved != nil {
@@ -123,6 +129,13 @@ type prepared struct {
 	placed bool
 }
 
+// Google service whose Gemini API the route's address serves, as the kind claiming the address names it, else the route's kind. Empty
+// for an address of neither
+func (p *prepared) service() string {
+	spec, hosted := p.built.Kinds()
+	return cmp.Or(hosted.GeminiService, spec.GeminiService)
+}
+
 // prepare translates the chat completions body built from what is known of the model into a generateContent request: known when it is
 // built again after a refusal taught something, otherwise what the models host knows now.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
@@ -152,7 +165,8 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	}
 	// The provider's extra_body fields, then its model's, go over the request as it was built and under the request's own fields: those of
 	// a chat completions body before the request is translated, every other one into the generateContent body
-	asked := c.asks(request.Extra)
+	spec, hosted := built.Kinds()
+	asked := c.asks(request.Extra, provider.ModeAt(c.route.BaseURL, spec, hosted) == provider.ModeGeminiNative)
 	native := map[string]any{}
 	chat, copied := body, false
 	for key, value := range transport.ExtraBody(built.Settings(), cmp.Or(strings.TrimSpace(request.Model), c.route.Model)) {
@@ -181,6 +195,18 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	if c.assist != nil {
 		p.envelope = c.wrap(built.Call(), model, generate)
 	}
+	header, err := c.header(ctx, request, built)
+	if err != nil {
+		return nil, err
+	}
+	p.header = header
+	return p, nil
+}
+
+// header returns the headers of the request: its content type, the answer it accepts and who sends it, as the API at the route's address
+// takes them, the route's headers, those the kind and the request's fields set, those every request to the provider carries, and its
+// credential
+func (c *client) header(ctx context.Context, request *provider.Request, built *chatcompletions.Built) (http.Header, error) {
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
 	if !c.plain() {
@@ -201,7 +227,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	for name, value := range headersOf(request.Extra) {
 		h.Set(name, value)
 	}
-	if err := transport.Extra(h, request.Config, built.Refused().Spec, c.route, built.Settings(), transport.Affinity(ctx, request), false); err != nil {
+	if err := transport.Extra(h, built.Call().Config, built.Refused().Spec, c.route, built.Settings(), transport.Affinity(ctx, request), false); err != nil {
 		return nil, err
 	}
 	form := c.route.KeyForm()
@@ -209,8 +235,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		form = provider.KeyBearer
 	}
 	form.Set(h, c.route.APIKey)
-	p.header = h
-	return p, nil
+	return h, nil
 }
 
 // Whether the route's requests go as its program's own client sends them, over HTTP/1.1 alone with no Accept header
@@ -234,7 +259,13 @@ func (c *client) bearer() bool {
 // Error of a refused request with the guidance its cause has: the free tier spent, a Standard key, a key and surface crossed, and for Code
 // Assist what its quota, its account checks and its own errors say
 func (c *client) refusal(p *prepared, status int, header http.Header, data []byte) *provider.APIError {
-	failure := p.built.Refused().HTTP(status, data, header)
+	return c.refusalOf(p.built.Refused(), p.service(), status, header, data)
+}
+
+// refusalOf returns the error of a refused request as refusal does, read with the request's own classifier at the Google service the
+// route's address serves
+func (c *client) refusalOf(refused transport.Refused, service string, status int, header http.Header, data []byte) *provider.APIError {
+	failure := refused.HTTP(status, data, header)
 	if c.assist != nil {
 		return assistRefusal(failure, status, data)
 	}
@@ -264,10 +295,10 @@ func (c *client) refusal(p *prepared, status int, header http.Header, data []byt
 			status == 400 && strings.HasPrefix(key, "AIza") && (reason == "API_KEY_INVALID" || strings.Contains(lower, "api key not valid")):
 			text += standardKey
 		case status == 403 && strings.EqualFold(state, "PERMISSION_DENIED"):
-			base := strings.ToLower(c.base)
-			if strings.Contains(base, "aiplatform.googleapis.com") {
+			switch {
+			case service == provider.GeminiVertex:
 				text += studioOnExpress
-			} else if strings.Contains(base, "generativelanguage.googleapis.com") && strings.HasPrefix(strings.ToUpper(key), "AQ.") {
+			case service == provider.GeminiStudio && strings.HasPrefix(strings.ToUpper(key), "AQ."):
 				text += expressOnStudio
 			}
 		}
@@ -418,11 +449,11 @@ func unrequired(node map[string]any) bool {
 }
 
 // asks returns the fields the request asks for itself, as the chat completions body it is built as takes them: those nested in its
-// extra_body, of which Google's own API takes only the thinking config and the output cap, then its other fields over them
-func (c *client) asks(extra map[string]any) map[string]any {
+// extra_body, of which Google's own API, native when the route's kinds say its address is, takes only the thinking config and the output
+// cap, then its other fields over them
+func (c *client) asks(extra map[string]any, native bool) map[string]any {
 	asked := map[string]any{}
 	if nested, ok := extra["extra_body"].(map[string]any); ok {
-		native := provider.NativeGemini(c.route.BaseURL)
 		for key, value := range nested {
 			if !native || key == "thinking_config" || key == "thinkingConfig" || key == "max_output_tokens" {
 				asked[key] = value
@@ -568,12 +599,24 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	src.response = first
 	defer func() { src.close() }()
 	chunks := p.built.Chunks(tell.stream(), first.Header, first.StatusCode)
+	// The provider's id of the answer, the first hop's, and who served it behind a router as the answer names it
+	var id, upstream string
 	handle := func(f *transport.Frame) (bool, bool, error) {
 		var event map[string]any
 		if json.Unmarshal([]byte(f.Data), &event) != nil {
 			return false, false, nil
 		}
-		for _, piece := range translate(event, p.model, src.slots) {
+		transport.ExactFields(event, []byte(f.Data), "args")
+		id = cmp.Or(id, strings.TrimSpace(transport.Text(event["responseId"])))
+		upstream = cmp.Or(transport.Upstream(event), upstream)
+		pieces, err := translate(event, p.model, src.slots)
+		if err != nil {
+			if refused, ok := errors.AsType[*transport.StreamError](err); ok {
+				refused.Header = first.Header
+			}
+			return true, true, err
+		}
+		for _, piece := range pieces {
 			stop, err := chunks.Feed(piece)
 			if err != nil || stop {
 				return true, true, err
@@ -597,10 +640,16 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 		return nil, chatcompletions.Unstopped(err)
 	}
 	response, err := chunks.Finish()
-	if err == nil && response != nil && response.Usage != nil {
+	if err != nil || response == nil {
+		return response, err
+	}
+	response.ID, response.Upstream = id, upstream
+	// The model a routing proxy's headers name as the one that served the answer, otherwise the one the answer names
+	response.Model = transport.Served(first.Header, first.StatusCode, response.Model, p.built.Refused().Spec.ServedHeaders)
+	if response.Usage != nil {
 		response.Usage.Tier = servedTier(asked, first.Header)
 	}
-	return response, err
+	return response, nil
 }
 
 // Events of every hop of one streamed turn, a dropped stream taken up again from the last token it gave
@@ -646,6 +695,8 @@ func (s *source) open() (*http.Response, error) {
 	if !s.c.plain() {
 		call.Header.Set("Accept", "text/event-stream")
 	}
+	spec, hosted := s.p.built.Kinds()
+	call = transport.Pin(call, s.p.built.Call(), spec, hosted)
 	response, err := transport.Send(s.c.sender(s.p.built.Settings(), s.connect), call, data, true)
 	if err != nil {
 		return nil, transport.Timed(err, transport.PhaseConnect)
@@ -682,6 +733,7 @@ func (s *source) next() (*transport.Frame, error) {
 					log.Debug().Msg("Non-JSON Gemini SSE line: " + strs.Head(strings.ToValidUTF8(data, ""), 200))
 					continue
 				}
+				transport.ExactFields(event, []byte(data), "args")
 				if s.c.assist != nil {
 					event = unwrapped(event)
 				}

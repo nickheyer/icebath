@@ -168,7 +168,7 @@ func masterRange(w, h int, gr grid) (lo, hi float64) {
 	lo = max(minRatio, float64(least)/float64(size))
 	hi = min(maxRatio, float64(most)/float64(size))
 	if lo > hi {
-		lo, hi = hi, hi
+		lo = hi
 	}
 	return lo, hi
 }
@@ -385,7 +385,7 @@ func (n *node) splitRange(gr grid) (lo, hi float64) {
 	lo = max(minSplit, float64(needA)/size)
 	hi = min(maxSplit, float64(total-g-needB)/size)
 	if lo > hi {
-		lo, hi = hi, hi
+		lo = hi
 	}
 	return lo, hi
 }

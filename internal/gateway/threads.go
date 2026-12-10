@@ -49,10 +49,10 @@ func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Ch
 	if strings.HasPrefix(strings.TrimSpace(message.Text), "/") {
 		title = strs.Line(rest)
 	}
-	if title == "" {
-		title = "Chat with " + strs.Filled(message.From.Name, message.From.ID, "someone")
+	// The name is text the chat is shown: a secret the message quotes is masked in it, and nothing in it reads as icebath's own words
+	if title = sessions.ShownTitle(title); title == "" {
+		title = sessions.ShownTitle("Chat with " + strs.Filled(message.From.Name, message.From.ID, "someone"))
 	}
-	// The name is text the chat is shown, so a secret the message quotes is masked in it
 	title = terminal.RedactChat(link.Config, title)
 	thread, err := threader.Thread(ctx, chat, message.ID, title)
 	if err != nil || thread.Thread == "" {

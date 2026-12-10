@@ -17,6 +17,7 @@ import (
 // rewinds from the oldest one. Each rewind counts once, and a session with no turn left has nothing to rewind (upstream
 // test_rewind_user_turn_addresses_the_ordinal_over_the_active_projection)
 func TestRewindTurnCountsBackFromTheNewestTurn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	done, err := st.RewindTurn(ctx, id, -1, sessions.RewindAsk{})
@@ -52,6 +53,7 @@ func TestRewindTurnCountsBackFromTheNewestTurn(t *testing.T) {
 // A turn stored with spaces around its text rewinds, with and without the history a run holds, which a load reads without those spaces
 // (upstream test_rewind_user_turn_accepts_stored_text_the_projection_sanitizes)
 func TestRewindTurnTakesATurnStoredWithSpaces(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "  hello  "), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "hi"))
 	warm := []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "  hello  "), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "hi")}
@@ -74,6 +76,7 @@ func TestRewindTurnTakesATurnStoredWithSpaces(t *testing.T) {
 // store does not have refuse the rewind, and each refusal leaves the transcript and the rewind count alone (upstream
 // test_rewind_user_turn_refusals_write_nothing)
 func TestRewindTurnRefusalsWriteNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	picture := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "look", Media: []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1}}}}
@@ -104,6 +107,7 @@ func TestRewindTurnRefusalsWriteNothing(t *testing.T) {
 // of any holder before a live turn lease, and both before the end a summary wrote. The checks take no lease or lock from its holder
 // (upstream test_rewind_user_turn_refuses_under_a_live_lease_and_on_a_closed_session)
 func TestRewindTurnRefusesInTheOrderOfTheGuards(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	locks := st.Coordination()
@@ -158,6 +162,7 @@ func TestRewindTurnRefusesInTheOrderOfTheGuards(t *testing.T) {
 // or session (upstream test_reference_rewind_user_turn_classifies_the_post_read_refusals, the session discarded between the read and
 // the write; its other arms are pinned by TestRewindWriteHoldsWhatThePlanRead)
 func TestRewindWriteOfARemovedSessionRefusesAsChanged(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _ := messagesContractDialogue(t)
 	plan, err := st.PlanRewind(ctx, id, -1, sessions.RewindAsk{})
@@ -180,6 +185,7 @@ func TestRewindWriteOfARemovedSessionRefusesAsChanged(t *testing.T) {
 // A turn lease whose time ran out does not refuse a rewind: the rewind removes it and goes on, and its holder can't renew it any more
 // (upstream test_rewind_user_turn_reclaims_a_stale_turn_lease_and_proceeds)
 func TestRewindTurnRemovesATurnLeaseWhoseTimeRanOut(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _ := messagesContractDialogue(t)
 	locks := st.Coordination()

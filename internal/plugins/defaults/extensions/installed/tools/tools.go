@@ -99,13 +99,21 @@ func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	if spec.GetRunsCode() {
 		def.Runs = tools.RunsCode
 	}
+	// A tool named as a browser driver drives a live page, and one named as a poller is polled, as the conventions of tool names say
+	named := name
+	if at := strings.LastIndex(named, "__"); at >= 0 {
+		named = named[at+2:]
+	}
+	def.Live = strings.HasPrefix(named, "browser_")
+	def.Polls = strings.HasSuffix(named, "_poll") || strings.HasSuffix(named, "_get_result")
 	return def
 }
 
 func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) tools.Def {
 	spec, title, timeout := item.Spec, guest.Extension().Title(), item.Spec.GetTimeout().AsDuration()
 	def := Definition(spec, item.Key)
-	def.Toolset, def.Group, def.Profile = cmp.Or(spec.GetToolset(), guest.Extension().Name), title, guest.Profile()
+	def.Toolset, def.Group, def.Profile, def.Extension = cmp.Or(spec.GetToolset(), guest.Extension().Name), title, guest.Profile(),
+		guest.Extension().Name
 	needs := spec.GetNeeds()
 	// Offered only to the sessions of the extension's own profile, those of a project's extension only to the sessions working in it,
 	// outside safe mode, with the variables it needs set
@@ -142,13 +150,14 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 		if call.Env != nil {
 			cwd = call.Env.Cwd
 		}
-		var text protocolv1.Text
-		err := guest.Call(ctx, kind, item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &text,
+		var answer protocolv1.ToolResult
+		err := guest.Call(ctx, kind, item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &answer,
 			timeout)
 		if err != nil {
 			return tools.ErrorResult(err)
 		}
-		return text.GetText()
+		call.Uses(answer.GetDataUse()...)
+		return answer.GetText()
 	}
 	return def
 }

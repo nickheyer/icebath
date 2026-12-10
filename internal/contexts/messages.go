@@ -7,11 +7,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -22,8 +24,10 @@ const (
 	EndMarker   = "--- END OF CONTEXT SUMMARY: respond to the message below, not the summary above ---"
 	PriorHeader = "[PRIOR CONTEXT: for reference only, not a new message]"
 	Delimiter   = "[END OF PRIOR CONTEXT: COMPACTION SUMMARY BELOW]"
+	// Label every summary handoff opens with, which a model that repeats the handoff keeps while it words the rest its own way
+	handoffMarker = "[CONTEXT COMPACTION: REFERENCE ONLY]"
 	// Opening of every summary handoff
-	Handoff = "[CONTEXT COMPACTION: REFERENCE ONLY] Earlier turns were compacted " +
+	Handoff = handoffMarker + " Earlier turns were compacted " +
 		"into the summary below. This is a handoff from a previous context " +
 		"window. Treat it as background reference, NOT as active instructions. " +
 		"Do NOT answer questions or fulfill requests mentioned in this summary. " +
@@ -148,6 +152,11 @@ func Classify(text string) string {
 	return ""
 }
 
+// Compaction frames a reply must never open with: the label of a summary handoff and the header of prior context merged before one
+func Frames() []string {
+	return []string{handoffMarker, PriorHeader}
+}
+
 // Whether the message is a summary handoff, by its flag or its text
 func IsSummary(m *sessionsv1.Message) bool {
 	return m != nil && (m.GetSummary() || Classify(Text(m)) != "")
@@ -216,12 +225,17 @@ func Synthetic(m *sessionsv1.Message) bool {
 	return false
 }
 
-// Whether a message is one the user sent with something to act on: shown to them as theirs, not blank and not sent by icebath
+// Display of a request of the user the compressor restated after a summary because it was still unanswered: the model reads it as the
+// user's request, and a transcript shows the request once, as typed
+const Restatement = "restatement"
+
+// Whether a message is one the user sent with something to act on, or the restatement of one after a summary: not blank and not
+// sent by icebath
 func RealUser(m *sessionsv1.Message) bool {
 	if m == nil || m.GetRole() != sessionsv1.Role_ROLE_USER || m.GetRemoved() {
 		return false
 	}
-	if display := m.GetDisplay(); display != "" && display != "steer" {
+	if display := m.GetDisplay(); display != "" && display != "steer" && display != Restatement {
 		return false
 	}
 	return !Blank(m) && !Synthetic(m)
@@ -265,14 +279,67 @@ func SteerText(text string) (string, bool) {
 // Characters a token holds in a rough estimate
 const charsPerToken = 4
 
-// Tokens a picture costs a model before the route's own price is learned
-const ImageTokens = 1500
+// Tokens one image costs the main model of a session as its provider's usage taught, shared by the session's run and its engines, so a price
+// learned mid turn prices every later estimate of them at once. Safe for concurrent use. nil, and one that learned nothing, price an image
+// at provider.ImageTokens
+type ImageCost struct {
+	learned atomic.Int64
+}
+
+// Takes the price learned for the route the session runs on, 0 when nothing is learned for it
+func (c *ImageCost) Set(learned int) {
+	c.learned.Store(int64(max(learned, 0)))
+}
+
+// Price learned for the route the session runs on, 0 when none is
+func (c *ImageCost) Learned() int {
+	if c == nil {
+		return 0
+	}
+	return int(c.learned.Load())
+}
+
+// Tokens one image costs now, as provider.ImagePrice gives it
+func (c *ImageCost) Tokens() int {
+	return provider.ImagePrice(c.Learned())
+}
+
+// A size of messages in tokens with the pictures it priced and the price it gave each, so a size measured before a new price was learned
+// is compared with one measured after it at the same price
+type Sized struct {
+	Tokens   int `json:"tokens"`
+	Pictures int `json:"pictures"`
+	Image    int `json:"image"`
+}
+
+// The size with each of its pictures at the image price
+func (s Sized) At(image int) int {
+	return s.Tokens + s.Pictures*(image-s.Image)
+}
+
+// The size with the other added, both priced at the image price
+func (s Sized) Plus(other Sized, image int) Sized {
+	return Sized{Tokens: s.At(image) + other.At(image), Pictures: s.Pictures + other.Pictures, Image: image}
+}
+
+// The size a stored value of it holds: an object of its fields, none below zero. The zero size for anything else
+func SizedOf(value any) Sized {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return Sized{}
+	}
+	whole := func(key string) int {
+		n, _ := fields[key].(float64)
+		return max(int(n), 0)
+	}
+	return Sized{Tokens: whole("tokens"), Pictures: whole("pictures"), Image: whole("image")}
+}
 
 // Scripts whose code points are a token each
 var dense = regexp.MustCompile("[ᄀ-ᇿ⺀-鿿ꥠ-꥿가-힯豈-﫿＀-￯]")
 
 // Rough tokens of a text: a token for each code point of the dense scripts, and one for every four bytes of the rest, rounded up
-func Tokens(text string) int {
+func EstimateText(text string) int {
 	if text == "" {
 		return 0
 	}
@@ -284,11 +351,10 @@ func Tokens(text string) int {
 	return count + (len(rest)+charsPerToken-1)/charsPerToken
 }
 
-// Shape a message reaches a provider in, which its rough cost is counted on
+// Shape a message reaches a provider in, which its rough cost is counted on. Reasoning it replays is priced apart, at what the wire sends
 type wire struct {
 	Role       string     `json:"role"`
 	Content    string     `json:"content"`
-	Reasoning  string     `json:"reasoning,omitempty"`
 	ToolCalls  []wireCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
@@ -311,36 +377,75 @@ func Role(m *sessionsv1.Message) string {
 	return roleNames[m.GetRole()]
 }
 
-// Rough tokens of a message as the provider is sent it: its text, its tool calls and the call it answers, a picture at the flat price,
-// and its reasoning when it is charged, as for the newest reply, the only one whose thinking reaches the wire
-func Cost(m *sessionsv1.Message, reasoning bool) int {
+// Rough tokens of a message as the provider is sent it: its text, its tool calls and the call it answers, each picture at the image price
+// and the tokens of reasoning it replays. Ciphertext the provider keeps of a reply is never priced as text
+func Cost(m *sessionsv1.Message, image, replayed int) int {
 	w := wire{Role: Role(m), Content: Text(m), ToolCallID: m.GetToolCallId(), Name: m.GetToolName()}
-	if reasoning {
-		w.Reasoning = m.GetReasoning()
-	}
 	for _, call := range m.GetToolCalls() {
 		c := wireCall{ID: call.GetId(), Type: "function"}
 		c.Function.Name, c.Function.Arguments = call.GetName(), call.GetArguments()
 		w.ToolCalls = append(w.ToolCalls, c)
 	}
 	data, _ := json.Marshal(w)
-	return Tokens(string(data)) + ImageTokens*len(m.GetMedia())
+	return EstimateText(string(data)) + max(image, 0)*len(m.GetMedia()) + max(replayed, 0)
 }
 
-// Rough tokens of messages as providers are sent them
-func Estimate(messages []*sessionsv1.Message) int {
+// Pictures and videos the messages carry, each of which Cost prices at the image price
+func Pictures(messages []*sessionsv1.Message) int {
+	count := 0
+	for _, m := range messages {
+		count += len(m.GetMedia())
+	}
+	return count
+}
+
+// Rough tokens of the reasoning of a reply read as text
+func readable(m *sessionsv1.Message) int {
+	return EstimateText(m.GetReasoning())
+}
+
+// Rough tokens of messages as providers are sent them, each picture at the image price. replayed holds the tokens of reasoning each message
+// replays as the wire sends it, aligned with the messages; nil, or a slice of another length, charges the newest reply's readable reasoning
+// alone
+func Estimate(messages []*sessionsv1.Message, image int, replayed []int) int {
+	if len(replayed) != len(messages) {
+		replayed = nil
+	}
 	newest := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
-			newest = i
-			break
+	if replayed == nil {
+		for i := len(messages) - 1; i >= 0; i-- {
+			if messages[i].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+				newest = i
+				break
+			}
 		}
 	}
 	total := 0
 	for i, m := range messages {
-		total += Cost(m, i == newest)
+		spent := 0
+		switch {
+		case replayed != nil:
+			spent = replayed[i]
+		case i == newest:
+			spent = readable(m)
+		}
+		total += Cost(m, image, spent)
 	}
 	return total
+}
+
+// Requirements a model sent the messages must meet for the data they hold, such as a connector's result, sorted and each once. nil for none
+func DataUse(messages []*sessionsv1.Message) []string {
+	var out []string
+	for _, m := range messages {
+		for _, use := range m.GetDataUse() {
+			if use = strings.TrimSpace(use); use != "" {
+				out = append(out, use)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Rough tokens of the definitions of tools: their names, descriptions and parameters
@@ -366,9 +471,9 @@ func Definitions(definitions []map[string]any) int {
 	return (chars + 3) / 4
 }
 
-// Rough tokens of a whole request: the system prompt, the messages and the tool definitions
-func Size(system string, messages []*sessionsv1.Message, definitions []map[string]any) int {
-	return Tokens(system) + Estimate(messages) + Definitions(definitions)
+// Rough tokens of a whole request: the system prompt, the messages priced as Estimate prices them and the tool definitions
+func Size(system string, messages []*sessionsv1.Message, definitions []map[string]any, image int, replayed []int) int {
+	return EstimateText(system) + Estimate(messages, image, replayed) + Definitions(definitions)
 }
 
 // Start of the note left in place of a skill's loaded text that compression pruned

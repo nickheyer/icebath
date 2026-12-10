@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -184,8 +183,9 @@ func words(value any) []string {
 	return out
 }
 
-// rate is one side of a text cost in USD for a million tokens: its price, and for input the prices of reading and writing the cache
-type rate struct{ price, read, write string }
+// rate is one side of a text cost in USD for a million tokens: its price, and for input the prices of reading the cache, writing it, and
+// writing it to keep an hour or longer
+type rate struct{ price, read, write, long string }
 
 // price returns the item's text prices, with the prices of the smallest prompt size that an override names as the prices above that size.
 // nil when the cost states no price
@@ -197,7 +197,8 @@ func price(cost map[string]any) *provider.Price {
 	if in.price == "" && out.price == "" {
 		return nil
 	}
-	stated := &provider.Price{Input: in.price, Output: out.price, CacheRead: in.read, CacheWrite: in.write, Version: models.FromProvider}
+	stated := &provider.Price{Input: in.price, Output: out.price, CacheRead: in.read, CacheWrite: in.write, CacheWriteLong: in.long,
+		Version: models.FromProvider}
 	ins, outs := overrides(input), overrides(output)
 	sizes := slices.Sorted(maps.Keys(ins))
 	for size := range outs {
@@ -212,6 +213,7 @@ func price(cost map[string]any) *provider.Price {
 	above := *stated
 	if r, ok := ins[size]; ok {
 		above.Input, above.CacheRead, above.CacheWrite = cmp.Or(r.price, above.Input), cmp.Or(r.read, above.CacheRead), cmp.Or(r.write, above.CacheWrite)
+		above.CacheWriteLong = cmp.Or(r.long, above.CacheWriteLong)
 	}
 	if r, ok := outs[size]; ok {
 		above.Output = cmp.Or(r.price, above.Output)
@@ -224,25 +226,34 @@ func price(cost map[string]any) *provider.Price {
 func rateOf(stated map[string]any) rate {
 	r := rate{price: amount(stated["price"])}
 	if cache, ok := stated["cache"].(map[string]any); ok {
-		r.read, r.write = amount(cache["read"]), written(cache["write"])
+		r.read = amount(cache["read"])
+		r.write, r.long = written(cache["write"])
 	}
 	return r
 }
 
-// written returns a cache write price: the price itself, or the price of the shortest cache lifetime that a price is given for
-func written(value any) string {
+// written returns a cache write price: the price itself, or the price of the shortest cache lifetime that a price is given for. long is the
+// price of the shortest lifetime of an hour or longer that a price is given for, empty when no such lifetime has one
+func written(value any) (write, long string) {
 	lifetimes, ok := value.(map[string]any)
 	if !ok {
-		return amount(value)
+		return amount(value), ""
 	}
-	best, shortest := "", time.Duration(0)
-	for lifetime, stated := range lifetimes {
+	var shortest, held time.Duration
+	for _, lifetime := range slices.Sorted(maps.Keys(lifetimes)) {
 		span, err := time.ParseDuration(strings.TrimSpace(lifetime))
-		if cost := amount(stated); err == nil && cost != "" && (best == "" || span < shortest) {
-			best, shortest = cost, span
+		cost := amount(lifetimes[lifetime])
+		if err != nil || cost == "" {
+			continue
+		}
+		if write == "" || span < shortest {
+			write, shortest = cost, span
+		}
+		if span >= time.Hour && (long == "" || span < held) {
+			long, held = cost, span
 		}
 	}
-	return best
+	return write, long
 }
 
 // overrides returns the prices of one side of a text cost past each prompt size that one of its overrides names as its only condition
@@ -274,17 +285,10 @@ func past(when map[string]any) (int, bool) {
 	return 0, false
 }
 
-// amount returns a price given as a JSON number or as numeric text, empty for anything else
+// amount returns a price given as a JSON number or as numeric text, empty for anything else and for a number that is no price
 func amount(value any) string {
-	switch v := value.(type) {
-	case float64:
-		if v >= 0 {
-			return strconv.FormatFloat(v, 'f', -1, 64)
-		}
-	case string:
-		if n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && n >= 0 {
-			return strings.TrimSpace(v)
-		}
+	if _, ok := models.Rate(value); ok {
+		return strings.TrimSpace(models.Scalar(value))
 	}
 	return ""
 }

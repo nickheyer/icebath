@@ -111,7 +111,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
 	// The profile environment for its commands carries the session profile, so an icebath that the line starts works on that profile
-	env := s.terminal.ChildEnv(cfg, map[string]string{"TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat", "GIT_PAGER": "cat"})
+	env := s.terminal.PersonEnv(cfg, map[string]string{"TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat", "GIT_PAGER": "cat"})
 	cmd := shellCommand(request.GetShell(), request.GetLine(), env)
 	cmd.Dir = folder
 	cmd.Env = proc.Environ(env)

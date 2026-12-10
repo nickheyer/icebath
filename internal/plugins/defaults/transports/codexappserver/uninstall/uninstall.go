@@ -2,9 +2,7 @@ package uninstall
 
 import (
 	"context"
-	"errors"
 	"maps"
-	"slices"
 	"strconv"
 	"sync"
 
@@ -44,15 +42,12 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 func (l left) of(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	var stopping sync.Once
+	var stopped error
 	for _, live := range l.codex.Standing(ctx, cfg, false).Live {
-		pid := live.PID
-		out = append(out, uninstall.Leftover{Title: "Codex app server", Where: strconv.Itoa(pid), Part: uninstall.Program | uninstall.Data,
+		out = append(out, uninstall.Leftover{Title: "Codex app server", Where: strconv.Itoa(live.PID), Part: uninstall.Program | uninstall.Data,
 			Profile: cfg.Profile(), Runs: true, Remove: func(ctx context.Context) error {
-				stopping.Do(func() { l.codex.Stop(cfg) })
-				if slices.ContainsFunc(l.codex.Standing(ctx, cfg, false).Live, func(still codexapptransport.Live) bool { return still.PID == pid }) {
-					return errors.New("It was still running after it was asked to stop.")
-				}
-				return nil
+				stopping.Do(func() { _, stopped = l.codex.Stop(ctx, cfg) })
+				return stopped
 			}})
 	}
 	threads, err := l.codex.Threads(ctx, cfg)

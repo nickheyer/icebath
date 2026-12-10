@@ -2,6 +2,7 @@ package provider
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -42,15 +43,22 @@ func (specs) Specs() []provider.Spec {
 			URL:   "https://platform.openai.com/settings/organization/billing",
 			Plan:  "https://chatgpt.com/#settings/Subscription",
 		}},
-		HeaderSources:  openaiconfig.Headers,
-		ReservedTools:  []string{"tool_search"},
-		AccountUsage:   accountUsage,
-		ResetUsage:     resetUsage,
-		RequestHeaders: identity,
-		Finish:         finish,
-		Adjust:         adjust,
-		Native:         native,
-		Route:          routeHook,
+		HeaderSources:          openaiconfig.Headers,
+		ReservedTools:          []string{"tool_search"},
+		AccountUsage:           accountUsage,
+		ResetUsage:             resetUsage,
+		RequestHeaders:         identity,
+		Finish:                 finish,
+		Adjust:                 adjust,
+		Native:                 native,
+		Route:                  routeHook,
+		Resolve:                resolve,
+		Classify:               refusal,
+		Codes:                  map[string]provider.Reason{"server_error": provider.ReasonServerError},
+		CapField:               capField,
+		SupportsPromptCacheKey: true,
+		ResponsesAllTurns:      true,
+		ResponsesCounts:        true,
 		Settings: []config.Setting{
 			{Key: openaiconfig.Organization, Title: "Organization", About: "OpenAI organization billed for the requests.",
 				Help: "Leave empty to use OPENAI_ORG_ID with OpenAI's own address. The ID is in your OpenAI dashboard settings.", Default: ""},
@@ -91,6 +99,7 @@ func routeHook(route provider.Route, settings config.View) provider.Route {
 		resolved.Included = true
 		resolved.Auth = provider.AuthOAuth
 		resolved.ResponsesIssuer = "codex_backend"
+		resolved.ResponsesAllTurns, resolved.ResponsesCounts = false, false
 		resolved.BaseURL = route.BaseURL
 		resolved.ModelsURL = provider.ModelsURL(route.BaseURL)
 		if len(resolved.HeaderSources) > 0 {
@@ -105,6 +114,26 @@ func routeHook(route provider.Route, settings config.View) provider.Route {
 		route.Resolved = &resolved
 	}
 	return route
+}
+
+// Field OpenAI's chat completions API reads the output cap from for every model
+const capField = "max_completion_tokens"
+
+// resolve keeps the cap field and the prompt cache key, which OpenAI's own API takes, to a provider at OpenAI's address
+func resolve(spec provider.Spec, _ config.View) provider.Spec {
+	if !own(spec.BaseURL) {
+		spec.CapField, spec.SupportsPromptCacheKey = "", false
+	}
+	if !openaiconfig.IsAPIHost(spec.BaseURL) && strings.TrimSpace(spec.BaseURL) != "" {
+		spec.ResponsesAllTurns, spec.ResponsesCounts = false, false
+	}
+	return spec
+}
+
+// own reports an address of OpenAI's own: its API at the global host or a data-residency region, or the ChatGPT backend. An empty address
+// is the kind's own
+func own(address string) bool {
+	return strings.TrimSpace(address) == "" || openaiconfig.IsAPIHost(address) || provider.OfficialCodex(address)
 }
 
 // fastTiers are the service tiers OpenAI serves only in its FastRegions
@@ -130,5 +159,9 @@ func adjust(route provider.Route, settings config.View, facts *provider.Facts) {
 		for _, tier := range fastTiers {
 			facts.Refuse(provider.TierRefusal(tier), provider.RemedyDrop)
 		}
+	}
+	// OpenAI's own API and the ChatGPT backend compact a session themselves, until a refusal teaches otherwise for the model
+	if facts.Compacts == provider.Unknown && (route.Auth == provider.AuthOAuth || own(route.BaseURL)) {
+		facts.Compacts = provider.Yes
 	}
 }

@@ -129,7 +129,9 @@ func (s *source) Restored(ctx context.Context, account credentials.Account, stat
 		return false
 	}
 	text := strings.ToLower(status.Reason + " " + status.Message)
-	if status.State != credentials.Exhausted || status.Code != 429 && !strings.Contains(text, "rate_limit") && !strings.Contains(text, "usage_limit") &&
+	limited := status.Code == 429 || status.Verdict == provider.ReasonRateLimit || status.Kind == credentials.CooldownQuota ||
+		status.Kind == credentials.CooldownWindow || status.Kind == credentials.CooldownTransient
+	if status.State != credentials.Exhausted || !limited && !strings.Contains(text, "rate_limit") && !strings.Contains(text, "usage_limit") &&
 		!strings.Contains(text, "quota") && !strings.Contains(text, "rate limit") && !strings.Contains(text, "usage limit") {
 		return false
 	}

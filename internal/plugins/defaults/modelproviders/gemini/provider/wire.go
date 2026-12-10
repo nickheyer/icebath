@@ -4,7 +4,9 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	geminiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // compatible reports whether the address is AI Studio's OpenAI compatible surface.
@@ -36,10 +38,13 @@ func extraBody(call *provider.Call) map[string]any {
 }
 
 // resolve returns the kind as one provider has it: Google's own API spoken natively, and its OpenAI compatible surface over chat
-// completions.
+// completions. Only AI Studio's own address is AI Studio's Gemini API
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if provider.NativeGemini(spec.BaseURL) {
 		spec.Mode = provider.ModeGeminiNative
+	}
+	if base := strings.TrimSpace(spec.BaseURL); base != "" && !httpx.BaseHostMatches(base, httpx.BaseHost(geminiconfig.BaseURL)) {
+		spec.GeminiService = ""
 	}
 	return spec
 }

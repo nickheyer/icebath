@@ -196,6 +196,7 @@ func analyticsMean(v float64) *float64 {
 // whose sessions carry no billed cost reads zero, and sessions with no model and with an empty model still count. An empty window reads no
 // row
 func TestAnalyticsDailyUsageGroupsTheWindowByLocalDay(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	first := time.Unix(analyticsC+100, 0).Local().Format(time.DateOnly)
@@ -212,6 +213,7 @@ func TestAnalyticsDailyUsageGroupsTheWindowByLocalDay(t *testing.T) {
 
 // A start SQLite cannot place on a calendar, which only a hand-edited row holds, is read as the empty day, before every other day
 func TestAnalyticsDailyUsageKeepsAStartOffTheCalendar(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "far", 1e15, map[string]any{"input_tokens": 1})
 	analyticsSession(t, st, "near", analyticsC+1, map[string]any{"input_tokens": 2})
@@ -225,6 +227,7 @@ func TestAnalyticsDailyUsageKeepsAStartOffTheCalendar(t *testing.T) {
 
 // A read gives rows the caller owns: a change to one never reaches the next read
 func TestAnalyticsRowsAreTheCallers(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	rows, err := st.DailyUsage(t.Context(), "", analyticsAt(analyticsC))
@@ -242,6 +245,7 @@ func TestAnalyticsRowsAreTheCallers(t *testing.T) {
 // The model read gives one row for each stored model, the empty model among them and a NULL model left out, providers together, the most
 // input plus output tokens first. A cost that every session leaves NULL reads zero
 func TestAnalyticsModelUsageKeepsTheEmptyModelAndDropsANullOne(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	rows, err := st.ModelUsage(t.Context(), "", analyticsAt(analyticsC))
@@ -256,6 +260,7 @@ func TestAnalyticsModelUsageKeepsTheEmptyModelAndDropsANullOne(t *testing.T) {
 // The summary is one row over every session of the window, and with modelRows over those whose model is set and not empty. Over an empty
 // window the token and call sums are nil, the costs zero and the count zero
 func TestAnalyticsUsageSummaryAndItsModelRows(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	every := sessions.UsageRow{Input: analyticsN(37), Output: analyticsN(18), CacheRead: analyticsN(2), Reasoning: analyticsN(3), Estimated: 0.75,
@@ -275,6 +280,7 @@ func TestAnalyticsUsageSummaryAndItsModelRows(t *testing.T) {
 // The session route read gives one row for each model and billing provider of the window's sessions with a model, the most input plus
 // output tokens first, with the latest start and the mean tokens of a session. An empty window reads no row
 func TestAnalyticsSessionRoutesSplitTheProviders(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	rows, err := st.SessionRoutes(t.Context(), "", analyticsAt(analyticsC))
@@ -294,6 +300,7 @@ func TestAnalyticsSessionRoutesSplitTheProviders(t *testing.T) {
 
 // The tool call read gives the groups of the session route read in no set order, each with the tool calls of its sessions
 func TestAnalyticsRouteToolCallsFollowTheSessionRoutes(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSessions(t, st)
 	rows, err := st.RouteToolCalls(t.Context(), "", analyticsAt(analyticsC))
@@ -307,6 +314,7 @@ func TestAnalyticsRouteToolCallsFollowTheSessionRoutes(t *testing.T) {
 
 // The session route reads group a NULL billing provider with an empty one, as the one empty provider a row shows
 func TestAnalyticsSessionRoutesMergeANullProviderWithAnEmptyOne(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "r-null", analyticsC+1, map[string]any{"model": "m-a", "input_tokens": 4, "tool_call_count": 1})
 	analyticsSession(t, st, "r-empty", analyticsC+2, map[string]any{"model": "m-a", "billing_provider": "", "input_tokens": 2, "tool_call_count": 3})
@@ -322,6 +330,7 @@ func TestAnalyticsSessionRoutesMergeANullProviderWithAnEmptyOne(t *testing.T) {
 // base URLs and billing modes, the most input plus output tokens first. It counts each session once, averages the tokens of a row and
 // gives the latest write. Helper rows and the session started at the bound are left out, and an empty window reads no row
 func TestAnalyticsCallRoutesReadTheMainLoopRowsOnly(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsCalls(t, st)
 	rows, err := st.CallRoutes(t.Context(), "", analyticsAt(analyticsC))
@@ -336,6 +345,7 @@ func TestAnalyticsCallRoutesReadTheMainLoopRowsOnly(t *testing.T) {
 
 // A call route row sums the billed cost of its attribution rows
 func TestAnalyticsCallRoutesSumTheBilledCost(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "c-1", analyticsC+5, nil)
 	analyticsUsage(t, st, "c-1", "m-a", "p-1", "", 10, map[string]any{"actual_cost_usd": 0.25, "cost_status": "final", "cost_source": "api",
@@ -352,6 +362,7 @@ func TestAnalyticsCallRoutesSumTheBilledCost(t *testing.T) {
 // counts each session once and gives the latest write. A helper call that named no route is the model unknown with an empty provider. Main
 // loop rows and the session started at the bound are left out, and an empty window reads no row
 func TestAnalyticsTaskRoutesReadTheTaskRowsOnly(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsCalls(t, st)
 	rows, err := st.TaskRoutes(t.Context(), "", analyticsAt(analyticsC))
@@ -368,6 +379,7 @@ func TestAnalyticsTaskRoutesReadTheTaskRowsOnly(t *testing.T) {
 
 // A row with no write time reads a zero last use, and so does a write time outside the trust window of sessions.Trusted
 func TestAnalyticsLastUseNeedsATrustedTime(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "w-1", analyticsC+1, nil)
 	analyticsUsage(t, st, "w-1", "m-a", "p-1", "", 0, map[string]any{"last_seen": nil})
@@ -391,6 +403,7 @@ func TestAnalyticsLastUseNeedsATrustedTime(t *testing.T) {
 
 // Every dashboard read takes the sessions of the profile it names, and those of every profile when it names none
 func TestAnalyticsDashboardReadsTakeTheProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "p-home", analyticsC+1, map[string]any{"model": "m-a", "billing_provider": "p-1", "input_tokens": 1})
 	analyticsUsage(t, st, "p-home", "m-a", "p-1", "", 10, map[string]any{"input_tokens": 1})
@@ -441,6 +454,7 @@ func TestAnalyticsDashboardReadsTakeTheProfile(t *testing.T) {
 // The zero time takes every session, one stored with the start 0 among them, while the start of 1970 leaves that session out. The bound
 // is read as whole seconds and nanoseconds apart, so the zero time does not overflow
 func TestAnalyticsTheZeroTimeTakesEverySession(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsSession(t, st, "z-0", 0, map[string]any{"model": "m-a", "input_tokens": 5, "api_call_count": 1})
 	if bound := startBound(time.Time{}); bound != -62135596800 {
@@ -479,6 +493,7 @@ func analyticsIDs(first string, rest ...string) []string {
 // The tool results are counted by session and tool name over the rows with the role tool and a tool name, of every visibility. A tool row
 // with no name, a session not asked for and an unknown id are left out, and the counts add up across the statements of many ids
 func TestAnalyticsToolResultsNeedAToolName(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsMessages(t, st)
 	analyticsMessage(t, st, "m-local", "tool", analyticsC+9, map[string]any{"content": "y", "tool_name": "read_file", "active": 0})
@@ -501,6 +516,7 @@ func TestAnalyticsToolResultsNeedAToolName(t *testing.T) {
 // The message counts take every stored message of the sessions, rewound and model-only rows included, in all and by role. Over no message
 // the count is zero and the counts by role are nil, and the counts add up across the statements of many ids
 func TestAnalyticsMessageStatsOverRowsAndOverNone(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	analyticsMessages(t, st)
 	text := func(stats sessions.MessageStats) string {

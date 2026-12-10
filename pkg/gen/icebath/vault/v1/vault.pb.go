@@ -182,12 +182,14 @@ func (x *Item) GetOtp() bool {
 
 // One password manager: on, off or missing, whether it waits to be unlocked, and whether it works with no unlock at all
 type Source struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	DisplayName   string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	State         string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	Locked        bool                   `protobuf:"varint,4,opt,name=locked,proto3" json:"locked,omitempty"`
-	Ready         bool                   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	DisplayName string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	State       string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Locked      bool                   `protobuf:"varint,4,opt,name=locked,proto3" json:"locked,omitempty"`
+	Ready       bool                   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
+	// Why the source is not available and what to do, empty for the usual words
+	Missing       string `protobuf:"bytes,6,opt,name=missing,proto3" json:"missing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -255,6 +257,13 @@ func (x *Source) GetReady() bool {
 		return x.Ready
 	}
 	return false
+}
+
+func (x *Source) GetMissing() string {
+	if x != nil {
+		return x.Missing
+	}
+	return ""
 }
 
 // Where the key of the profile's own vault lives: file, keychain, or none before the first item
@@ -1363,13 +1372,14 @@ const file_icebath_vault_v1_vault_proto_rawDesc = "" +
 	"identifier\x12\x16\n" +
 	"\x06origin\x18\x06 \x01(\tR\x06origin\x12\x14\n" +
 	"\x05local\x18\a \x01(\bR\x05local\x12\x10\n" +
-	"\x03otp\x18\b \x01(\bR\x03otp\"\x83\x01\n" +
+	"\x03otp\x18\b \x01(\bR\x03otp\"\x9d\x01\n" +
 	"\x06Source\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12\x16\n" +
 	"\x06locked\x18\x04 \x01(\bR\x06locked\x12\x14\n" +
-	"\x05ready\x18\x05 \x01(\bR\x05ready\"\xc8\x01\n" +
+	"\x05ready\x18\x05 \x01(\bR\x05ready\x12\x18\n" +
+	"\amissing\x18\x06 \x01(\tR\amissing\"\xc8\x01\n" +
 	"\x03Key\x12\x18\n" +
 	"\astorage\x18\x01 \x01(\tR\astorage\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +

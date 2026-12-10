@@ -33,7 +33,7 @@ const (
 	lentRow
 	// The stored text alone: a message without a version named a reply that another writer had filled
 	lentText
-	// The display kind, the refusal notice and the data use that the row holds and the message lacked
+	// The display kind, the refusal notice and the fields of drawn that the row holds and the message lacked
 	lentDisplay
 )
 
@@ -52,8 +52,8 @@ type rowOutcome struct {
 //   - With a version that the row no longer has, another writer changed the row after the message was read: nothing is written and the
 //     row as stored is lent whole (BatchAdopted).
 //   - With the row's version, the message is the newer state of the row: the columns the message owns are written over the row when one of
-//     them differs, a token count of 0 keeping the stored one, and the display kind, refusal notice and data use the message lacks are lent
-//     from the row (BatchRepaired).
+//     them differs, a token count of 0 keeping the stored one, and the display kind, refusal notice and fields of drawn the message lacks
+//     are lent from the row (BatchRepaired).
 //   - Without a version, a reply whose stored text is blank takes the message's text, compared with the text it holds in the same
 //     statement, so a stream cut off before its text was stored is filled in (BatchRepaired). A reply with stored text was filled by
 //     another writer, and its text alone is lent (BatchAdopted). A row of another role is left as it is (BatchRepaired).
@@ -108,9 +108,10 @@ func mendRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (
 
 // addressedRow returns the stored row a message names by its id: the row with that id in the session while it is active, else the one
 // active copy of it that a compaction made, with the uid, the role, every column the message owns and the text sent, display kind,
-// platform id, refusal notice, data use, admission and once key of the row alike, else the row itself. A time is no identity here, since a
-// copy takes the time it was stored at, and of the display metadata a copy keeps only the refusal notice and the data use, so those are the
-// parts compared. It returns nil for an id the session does not hold and for a row of another role
+// platform id, admission and once key of the row alike, and the refusal notice and fields of drawn as a read gives them alike, else the row
+// itself. A time is no identity here, since a copy takes the time it was stored at, and of the display metadata a copy keeps only the
+// refusal notice and the fields of drawn, so those are the parts compared. It returns nil for an id the session does not hold and for a row
+// of another role
 func addressedRow(ctx context.Context, q querier, id string, message int64, r sessionsv1.Role) (*sessionsv1.Message, error) {
 	var active int
 	err := q.QueryRowContext(ctx, `SELECT active FROM messages WHERE id = ? AND session_id = ? AND role = ?`, message, id, roles[r]).Scan(&active)
@@ -120,33 +121,48 @@ func addressedRow(ctx context.Context, q querier, id string, message int64, r se
 	if err != nil {
 		return nil, err
 	}
-	target := message
-	if active == 0 {
-		rows, err := q.QueryContext(ctx, `SELECT c.id FROM messages o JOIN messages c ON c.session_id = o.session_id AND c.message_uid = o.message_uid
-			AND c.role = o.role AND c.id <> o.id AND c.active = 1
-			WHERE o.id = ? AND c.content IS o.content AND c.tool_calls IS o.tool_calls AND c.tool_call_id IS o.tool_call_id
-			AND c.tool_name IS o.tool_name AND c.effect_disposition IS o.effect_disposition AND c.token_count IS o.token_count
-			AND c.finish_reason IS o.finish_reason AND c.reasoning IS o.reasoning AND c.failed IS o.failed AND c.payload IS o.payload
-			AND c.summary IS o.summary AND c.api_content IS o.api_content AND c.display_kind IS o.display_kind
-			AND c.absorbed_message_uids IS o.absorbed_message_uids AND c.tool_call_uids IS o.tool_call_uids
-			AND c.platform_message_id IS o.platform_message_id AND c.observed IS o.observed AND c.admission IS o.admission
-			AND c.once_key IS o.once_key AND json_extract(CASE WHEN json_valid(c.display_metadata) THEN c.display_metadata ELSE '{}' END, '$.content_refused.notice')
-				IS json_extract(CASE WHEN json_valid(o.display_metadata) THEN o.display_metadata ELSE '{}' END, '$.content_refused.notice')
-			AND json_extract(CASE WHEN json_valid(c.display_metadata) THEN c.display_metadata ELSE '{}' END, '$.data_use')
-				IS json_extract(CASE WHEN json_valid(o.display_metadata) THEN o.display_metadata ELSE '{}' END, '$.data_use')
-			ORDER BY c.id DESC LIMIT 2`, message)
-		if err != nil {
-			return nil, err
-		}
-		copies, err := collectIDs(rows)
-		if err != nil {
-			return nil, err
-		}
-		if len(copies) == 1 {
-			target = copies[0]
-		}
+	if active != 0 {
+		return one(ctx, q, message)
 	}
-	return one(ctx, q, target)
+	rows, err := q.QueryContext(ctx, `SELECT c.id FROM messages o JOIN messages c ON c.session_id = o.session_id AND c.message_uid = o.message_uid
+		AND c.role = o.role AND c.id <> o.id AND c.active = 1
+		WHERE o.id = ? AND c.content IS o.content AND c.tool_calls IS o.tool_calls AND c.tool_call_id IS o.tool_call_id
+		AND c.tool_name IS o.tool_name AND c.effect_disposition IS o.effect_disposition AND c.token_count IS o.token_count
+		AND c.finish_reason IS o.finish_reason AND c.reasoning IS o.reasoning AND c.failed IS o.failed AND c.payload IS o.payload
+		AND c.summary IS o.summary AND c.api_content IS o.api_content AND c.display_kind IS o.display_kind
+		AND c.absorbed_message_uids IS o.absorbed_message_uids AND c.tool_call_uids IS o.tool_call_uids
+		AND c.platform_message_id IS o.platform_message_id AND c.observed IS o.observed AND c.admission IS o.admission
+		AND c.once_key IS o.once_key ORDER BY c.id DESC`, message)
+	if err != nil {
+		return nil, err
+	}
+	copies, err := collectIDs(rows)
+	if err != nil {
+		return nil, err
+	}
+	original, err := one(ctx, q, message)
+	if err != nil || len(copies) == 0 {
+		return original, err
+	}
+	// The display metadata is compared as a read gives it, so a copy whose insert wrote a value of the original in its stored form matches
+	var alike *sessionsv1.Message
+	for _, copied := range copies {
+		row, err := one(ctx, q, copied)
+		if err != nil {
+			return nil, err
+		}
+		if row.GetRefused() != original.GetRefused() || len(drawnChanged(row, original)) > 0 {
+			continue
+		}
+		if alike != nil {
+			return original, nil
+		}
+		alike = row
+	}
+	if alike == nil {
+		return original, nil
+	}
+	return alike, nil
 }
 
 // currentRow returns the newest active row of the session with the role and the uid, the row that holds the message now, and nil when no
@@ -215,42 +231,79 @@ func sameAsStored(m, row *sessionsv1.Message) bool {
 	return rowVersion(probe) == row.GetVersion() && probe.GetSent() == row.GetSent()
 }
 
-// rewriteRow writes the columns the message owns over the stored row when one of them differs, a token count of 0 keeping the stored one,
-// and returns the row as stored after the write, or the row itself when nothing differs. The columns are encoded as insert encodes them, so
-// the version of the row read back is the version of the message: reasoning is kept on an assistant message alone, as insert keeps it on a
+// rewriteRow writes the columns the message owns over the stored row when one of them or the commentary differs, a token count of 0
+// keeping the stored one, and returns the row as stored after the write, or the row itself when nothing differs. The columns are encoded as
+// insert encodes them, so the version of the row read back is the version of the message: reasoning is kept on an assistant message alone,
+// as insert keeps it on a
 // copy, and the call id, tool name, effect disposition, finish reason and reasoning are written as UTF-8, the form a TEXT column keeps, with
-// each byte that is no UTF-8 made the replacement character the way the text is (upstream _serialized_message_row). A typed ask kept in the
-// display metadata names the text it was taken from, so a new text removes it, while every other key of the display metadata, the display
-// kind, the text sent, the platform id, the uids, the time, the state and the display slot of the row stay
+// each byte that is no UTF-8 made the replacement character the way the text is (upstream _serialized_message_row). The commentary goes with
+// the reasoning, so the row takes the message's, none for a role other than assistant (upstream writes codex_message_items with the owned
+// columns). A typed ask kept in the display metadata names the text it was taken from, and the typed text of a withheld message stands
+// behind the stand-in text, so a new text removes the ask and takes the typed text the message gives, none when it gives none. Every
+// other key of the display metadata, the display kind, the text sent, the platform id, the uids, the time, the state and the display slot
+// of the row stay
 func rewriteRow(ctx context.Context, q querier, id string, row, m *sessionsv1.Message) (*sessionsv1.Message, error) {
 	probe := proto.CloneOf(m)
 	if probe.GetTokens() == 0 {
 		probe.Tokens = row.GetTokens()
 	}
 	if probe.GetRole() != sessionsv1.Role_ROLE_ASSISTANT {
-		probe.Reasoning = ""
+		probe.Reasoning, probe.Commentary = "", nil
 	}
 	probe.ToolCallId, probe.ToolName = storedText(probe.GetToolCallId()), storedText(probe.GetToolName())
 	probe.FinishReason, probe.Reasoning = storedText(probe.GetFinishReason()), storedText(probe.GetReasoning())
 	probe.EffectDisposition = storedText(probe.GetEffectDisposition())
+	storeDrawn(probe)
 	o, err := encodeOwned(probe)
 	if err != nil {
 		return nil, err
 	}
-	if o.version(probe) == row.GetVersion() {
+	if o.version(probe) == row.GetVersion() && !slices.Contains(drawnChanged(row, probe), "commentary") {
 		return row, nil
+	}
+	metadata, err := repairedDisplay(ctx, q, row, probe, o.content != row.GetText())
+	if err != nil {
+		return nil, err
 	}
 	if _, err := q.ExecContext(ctx, `UPDATE messages SET content = ?, tool_calls = NULLIF(?, ''), tool_call_id = NULLIF(?, ''), tool_name = NULLIF(?, ''),
 		effect_disposition = NULLIF(?, ''), token_count = NULLIF(?, 0), finish_reason = NULLIF(?, ''), reasoning = NULLIF(?, ''), failed = ?,
-		payload = ?, summary = ?, absorbed_message_uids = NULLIF(?, ''), tool_call_uids = NULLIF(?, ''), observed = ?,
-		display_metadata = CASE WHEN json_valid(display_metadata) AND json_extract(display_metadata, '$.typed_ask') IS NOT NULL
-			AND content IS NOT ? THEN NULLIF(json_remove(display_metadata, '$.typed_ask'), '{}') ELSE display_metadata END
+		payload = ?, summary = ?, absorbed_message_uids = NULLIF(?, ''), tool_call_uids = NULLIF(?, ''), observed = ?, display_metadata = ?
 		WHERE id = ? AND session_id = ?`, o.content, o.calls, probe.GetToolCallId(), probe.GetToolName(), probe.GetEffectDisposition(),
 		probe.GetTokens(), probe.GetFinishReason(), probe.GetReasoning(), boolInt(probe.GetFailed()), o.payload, boolInt(probe.GetSummary()),
-		o.absorbed, o.uids, boolInt(probe.GetObserved()), o.content, row.GetId(), id); err != nil {
+		o.absorbed, o.uids, boolInt(probe.GetObserved()), metadata, row.GetId(), id); err != nil {
 		return nil, err
 	}
 	return one(ctx, q, row.GetId())
+}
+
+// repairedDisplay returns the display_metadata column of the row as rewriteRow leaves it: the commentary of the message, and with a new
+// text no typed ask and the typed text of the message. Metadata that is no JSON object stays as it is while the repair has nothing to set
+// in it, and otherwise starts over from an empty object
+func repairedDisplay(ctx context.Context, q querier, row, m *sessionsv1.Message, retexted bool) (any, error) {
+	held, raw, err := heldDisplay(ctx, q, row.GetId())
+	if err != nil {
+		return nil, err
+	}
+	before, err := displayValue(held)
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{"commentary"}
+	if retexted {
+		delete(held, "typed_ask")
+		keys = append(keys, "withheld_prompt")
+	}
+	if err := setDrawn(held, m, keys...); err != nil {
+		return nil, err
+	}
+	after, err := displayValue(held)
+	if err != nil || after == before {
+		if raw.Valid {
+			return raw.String, err
+		}
+		return nil, err
+	}
+	return after, nil
 }
 
 // fillBlank writes the message's text over a reply whose stored text is blank, while the row still holds that text, and returns the row as
@@ -271,8 +324,8 @@ func fillBlank(ctx context.Context, q querier, id string, row, m *sessionsv1.Mes
 	return one(ctx, q, row.GetId())
 }
 
-// displayLent returns the display kind, refusal notice and data use of the stored row that the message lacks, for the caller to take, and
-// nil when the row holds none of those the message lacks
+// displayLent returns the display kind, refusal notice and fields of drawn of the stored row that the message lacks, for the caller to
+// take, and nil when the row holds none of those the message lacks
 func displayLent(m, row *sessionsv1.Message) *sessionsv1.Message {
 	lent := &sessionsv1.Message{}
 	if m.GetDisplay() == "" {
@@ -284,7 +337,22 @@ func displayLent(m, row *sessionsv1.Message) *sessionsv1.Message {
 	if len(m.GetDataUse()) == 0 {
 		lent.DataUse = row.GetDataUse()
 	}
-	if lent.Display == "" && lent.Refused == "" && len(lent.DataUse) == 0 {
+	if m.GetWithheld() == "" {
+		lent.Withheld = row.GetWithheld()
+	}
+	if m.GetReasoningTokens() <= 0 {
+		lent.ReasoningTokens = row.GetReasoningTokens()
+	}
+	if !m.GetUnreadExcerpt() {
+		lent.UnreadExcerpt = row.GetUnreadExcerpt()
+	}
+	if len(m.GetCommentary()) == 0 {
+		lent.Commentary = row.GetCommentary()
+	}
+	if m.GetCategory() == "" {
+		lent.Category = row.GetCategory()
+	}
+	if lent.Display == "" && lent.Refused == "" && len(drawn(lent)) == 0 {
 		return nil
 	}
 	return lent
@@ -315,7 +383,8 @@ func lendRows(notes []workers.Annotation, done []rowOutcome) error {
 
 // lentObject returns the part of the stored row an append lent as the JSON object the worker wire carries, nil when it lent none: a whole
 // row as the protojson object of the message with the proto field names, the stored text as {"text", "_content_only": true}, and the
-// display kind, refusal notice and data use as the keys "display", "refused" and "data_use" that the row holds beside "_metadata_only": true
+// display kind, refusal notice and fields of drawn that the row holds under their proto field names ("display", "refused", "data_use",
+// "withheld", "reasoning_tokens", "unread_excerpt", "commentary", "category") beside "_metadata_only": true
 func lentObject(o rowOutcome) (json.RawMessage, error) {
 	switch o.part {
 	case lentRow:
@@ -332,6 +401,21 @@ func lentObject(o rowOutcome) (json.RawMessage, error) {
 		}
 		if use := o.Canonical.GetDataUse(); len(use) > 0 {
 			lent["data_use"] = use
+		}
+		if typed := o.Canonical.GetWithheld(); typed != "" {
+			lent["withheld"] = typed
+		}
+		if tokens := o.Canonical.GetReasoningTokens(); tokens > 0 {
+			lent["reasoning_tokens"] = tokens
+		}
+		if o.Canonical.GetUnreadExcerpt() {
+			lent["unread_excerpt"] = true
+		}
+		if said := o.Canonical.GetCommentary(); len(said) > 0 {
+			lent["commentary"] = said
+		}
+		if kind := o.Canonical.GetCategory(); kind != "" {
+			lent["category"] = kind
 		}
 		return json.Marshal(lent)
 	}

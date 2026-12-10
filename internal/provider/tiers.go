@@ -297,8 +297,8 @@ func (p Price) Scaled(share string) (Price, bool) {
 		return cmp.Or(text, "0")
 	}
 	out := p
-	out.Input, out.Output, out.CacheRead, out.CacheWrite, out.Request = scale(p.Input), scale(p.Output), scale(p.CacheRead), scale(p.CacheWrite),
-		scale(p.Request)
+	out.Input, out.Output, out.CacheRead, out.CacheWrite, out.CacheWriteLong, out.Request = scale(p.Input), scale(p.Output),
+		scale(p.CacheRead), scale(p.CacheWrite), scale(p.CacheWriteLong), scale(p.Request)
 	if p.Above != nil {
 		above, _ := p.Above.Scaled(share)
 		out.Above = &above

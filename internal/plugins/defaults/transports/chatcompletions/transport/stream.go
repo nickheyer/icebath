@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
@@ -40,25 +40,34 @@ type stream struct {
 	usage  map[string]any
 	tier   string
 	model  string
+	// The provider's id of the response and who served it behind a router, as the first chunk naming each says
+	id, upstream string
 
+	// Reads the text of a reply making tool calls for its reasoning blocks, which the transport never sees as text
 	scrub *transport.Scrubber
 	// Reasoning streamed in its own fields, which the text's reasoning blocks then don't repeat
 	native bool
-	// Something of the reply reached the user, and visible text did
+	// Something of the reply reached the user
 	delivered bool
-	visible   bool
 
 	first time.Time
-	// llama.cpp prompt progress: the latest, when it came and when it was last shown
+	// Prompt progress a server streams while it reads a long prompt: the latest, when it came and when it was last shown
 	progress           map[string]any
 	progressAt, showed time.Time
 	waiting            bool
 	started            time.Time
+	// Time the server spent reading the prompt, which the watch over the stream and whoever made the request with a reading hook are told
+	// each stretch of. watch and hear are nil when nothing listens
+	reading *transport.ReadingClock
+	watch   *transport.Watch
+	hear    func(time.Duration)
 }
 
 func newStream(c *client, p *prepared, fn provider.StreamFunc, response *http.Response) *stream {
+	started := time.Now()
 	return &stream{c: c, p: p, fn: fn, header: response.Header.Clone(), status: response.StatusCode, calls: newAccumulator(),
-		fields: map[string]string{}, texts: map[string][]string{}, scrub: transport.NewScrubber(), started: time.Now()}
+		fields: map[string]string{}, texts: map[string][]string{}, scrub: transport.NewScrubber(), started: started,
+		reading: transport.NewReadingClock(started)}
 }
 
 // Error the consumer of the stream's events returned, which ends the stream as it is
@@ -114,9 +123,17 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 		return false, false, nil
 	}
 	now := time.Now()
-	if s.p.llamacpp {
+	if s.p.progress {
 		if progress := promptProgress(chunk); progress != nil {
 			s.progress, s.progressAt = progress, now
+			if spent, read := s.reading.Tick(progress, now); read {
+				if s.watch != nil {
+					s.watch.Read(spent)
+				}
+				if s.hear != nil {
+					s.hear(spent)
+				}
+			}
 			return true, false, s.showProgress(now)
 		}
 	}
@@ -136,10 +153,11 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	return true, stop, err
 }
 
-// Fields a llama.cpp chunk carrying output has
+// Fields a chunk carrying output has
 var outputFields = []string{"content", "tool_calls", "reasoning_content", "reasoning", "refusal"}
 
-// Prompt progress of a llama.cpp chunk that carries nothing else, nil for one with output or a finish
+// Prompt progress of a chunk that carries nothing else, nil for one with output or a finish. A field holding an empty text, list or object,
+// a zero, false or null is no output
 func promptProgress(chunk map[string]any) map[string]any {
 	progress, ok := chunk["prompt_progress"].(map[string]any)
 	if !ok {
@@ -151,22 +169,12 @@ func promptProgress(chunk map[string]any) map[string]any {
 		if choice == nil {
 			continue
 		}
-		if !empty(choice["finish_reason"]) {
+		if config.Truthy(choice["finish_reason"]) {
 			return nil
 		}
 		delta, _ := choice["delta"].(map[string]any)
 		for _, field := range outputFields {
-			switch v := delta[field].(type) {
-			case nil:
-			case string:
-				if v != "" {
-					return nil
-				}
-			case []any:
-				if len(v) > 0 {
-					return nil
-				}
-			default:
+			if config.Truthy(delta[field]) {
 				return nil
 			}
 		}
@@ -174,38 +182,26 @@ func promptProgress(chunk map[string]any) map[string]any {
 	return progress
 }
 
-// Line of how much of the prompt llama.cpp has read, at most once a second until the first token
+// Line of how much of the prompt the server has read, at most once a second until the first token
 func (s *stream) showProgress(now time.Time) error {
 	if !s.first.IsZero() || now.Sub(s.progressAt) > time.Minute || now.Sub(s.showed) < time.Second {
 		return nil
 	}
 	s.showed, s.waiting = now, true
 	text := "⚙ processing prompt"
-	total, okTotal := s.progress["total"].(float64)
-	processed, okProcessed := s.progress["processed"].(float64)
-	if okTotal && okProcessed && total > 0 {
-		text = fmt.Sprintf("⚙ processing prompt, %d%%", min(max(int(math.Round(processed/total*100)), 0), 100))
+	if percent, ok := transport.ProgressPercent(s.progress); ok {
+		text = fmt.Sprintf("⚙ processing prompt, %d%%", percent)
 	}
 	return s.emit(provider.EventWait, text)
 }
 
-// Visible text of a delta through the scrubber, its reasoning blocks sent as reasoning when none streams in its own fields
+// Text of a delta as it came, the transport taking its reasoning blocks out
 func (s *stream) text(text string) error {
-	visible := s.scrub.Feed(text)
-	if hidden := s.scrub.Hidden(); hidden != "" && !s.native {
-		s.delivered = true
-		if err := s.emit(provider.EventReasoningDelta, hidden); err != nil {
-			return err
-		}
-	}
-	if !s.visible {
-		visible = strings.TrimLeft(visible, "\n")
-	}
-	if visible == "" {
+	if text == "" {
 		return nil
 	}
-	s.visible, s.delivered = true, true
-	return s.emit(provider.EventTextDelta, visible)
+	s.delivered = true
+	return s.emit(provider.EventTextDelta, text)
 }
 
 // Text of a reply making tool calls, read only for the reasoning blocks in it
@@ -299,6 +295,12 @@ func (s *stream) chunk(chunk map[string]any) (bool, error) {
 	if model, _ := chunk["model"].(string); model != "" {
 		s.model = model
 	}
+	if id, _ := chunk["id"].(string); id != "" && s.id == "" {
+		s.id = id
+	}
+	if name, _ := chunk["provider"].(string); name != "" && s.upstream == "" {
+		s.upstream = name
+	}
 	if tier, _ := chunk["service_tier"].(string); tier != "" {
 		s.tier = strings.ToLower(tier)
 	}
@@ -320,9 +322,14 @@ func (s *stream) chunk(chunk map[string]any) (bool, error) {
 	if delta == nil {
 		return false, nil
 	}
-	reasoning, _ := delta[reasoningContent].(string)
-	if reasoning == "" {
-		reasoning, _ = delta[reasoningField].(string)
+	// Reasoning in either field, as text or as the content parts a relay sends, their texts joined
+	value := delta[reasoningContent]
+	if !config.Truthy(value) {
+		value = delta[reasoningField]
+	}
+	reasoning := ""
+	if config.Truthy(value) {
+		reasoning = flatten(value)
 	}
 	if signature := thoughtSignature(delta["extra_content"]); signature != "" {
 		s.signature = signature
@@ -577,17 +584,18 @@ func (s *stream) finish() (*provider.Response, error) {
 	if s.usage != nil {
 		payload["usage"] = s.usage
 	}
+	if s.id != "" {
+		payload["id"] = s.id
+	}
+	if s.upstream != "" {
+		payload["provider"] = s.upstream
+	}
 	if !shim(content, len(calls), s.usage) {
 		if err := s.flush(); err != nil {
 			return nil, err
 		}
 	}
-	if tail := s.scrub.Flush(); tail != "" && s.calls.Len() == 0 {
-		if err := s.emit(provider.EventTextDelta, tail); err != nil {
-			return nil, err
-		}
-	}
-	return s.c.normalize(s.p, payload, s.header)
+	return s.c.reply(s.p, payload, s.header, s.status)
 }
 
 // Error of a stream the server closed before it said the reply ended, what it held back of the reply sent on first so the cut reply goes on
@@ -595,11 +603,6 @@ func (s *stream) finish() (*provider.Response, error) {
 func (s *stream) closed() (*provider.Response, error) {
 	if err := s.flush(); err != nil {
 		return nil, err
-	}
-	if tail := s.scrub.Flush(); tail != "" && s.calls.Len() == 0 {
-		if err := s.emit(provider.EventTextDelta, tail); err != nil {
-			return nil, err
-		}
 	}
 	return nil, s.p.refused.Closed()
 }

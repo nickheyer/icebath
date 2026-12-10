@@ -213,6 +213,7 @@ func unitJSON(t *testing.T, v any) string {
 // delegation refuses a claim and has no pending event; a completion stores the event and the result and offers the event; a claim and
 // its ack deliver it once, a foreign token holds nothing, and a delivered delegation is never claimed again
 func TestWorkerLedgerRunsTheLifecycleOfADelegation(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	ctx := t.Context()
 	if err := workers.DispatchDelegation(ctx, r, r.dispatch(unitID)); err != nil {
@@ -280,6 +281,7 @@ func TestWorkerLedgerRunsTheLifecycleOfADelegation(t *testing.T) {
 // An exact resend replays its receipt without judging the record again, a changed record at a used place conflicts, a read replays what
 // its place saw, and the first completion wins
 func TestWorkerLedgerReplaysAnExactResendAndKeepsTheFirstCompletion(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	dispatch := r.dispatch(unitID)
 	r.sent(1, workers.OpDelegationDispatch, dispatch)
@@ -305,6 +307,7 @@ func TestWorkerLedgerReplaysAnExactResendAndKeepsTheFirstCompletion(t *testing.T
 // its own refusal, and is then refused with a bare invalid_params that leaves the place free. A payload that is not a JSON object is
 // refused before the fences
 func TestWorkerLedgerMeetsEveryFenceBeforeThePayload(t *testing.T) {
+	t.Parallel()
 	malformed := map[string]func(r *unitRig) map[string]any{
 		workers.OpDelegationDispatch: func(*unitRig) map[string]any { return map[string]any{"delegation_id": unitID} },
 		workers.OpDelegationComplete: func(r *unitRig) map[string]any { return map[string]any{"event": r.event(unitID, nil)} },
@@ -358,6 +361,7 @@ func TestWorkerLedgerMeetsEveryFenceBeforeThePayload(t *testing.T) {
 // wherever a good identity meets a fence or a stored receipt, and so is an execution id that is not ledger text. A replay answers under
 // any well formed identity, and a refused identity leaves the place where it was
 func TestWorkerLedgerChecksTheProcessBeforeAnythingElse(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	dispatch := unitPayload(t, r.dispatch(unitID))
 	stored, err := r.raw(r.at(1), workers.OpDelegationDispatch, dispatch)
@@ -416,6 +420,7 @@ func TestWorkerLedgerChecksTheProcessBeforeAnythingElse(t *testing.T) {
 // the session's is permission_denied, a malformed record is invalid_params, an id that exists conflicts, and the row keeps the session
 // key and the origin the dispatch carried
 func TestWorkerLedgerDispatchChecksTheSessionAndTheRoute(t *testing.T) {
+	t.Parallel()
 	for _, surface := range workers.UndeliveredSurfaces() {
 		r := newUnitRig(t, surface)
 		r.refused(fault.ReasonUnsupportedProducer, 1, workers.OpDelegationDispatch, r.dispatch(unitID))
@@ -479,6 +484,7 @@ func TestWorkerLedgerDispatchChecksTheSessionAndTheRoute(t *testing.T) {
 // A refused probe of the process is raised after the duplicate check and before the insert, an existing id answers as an existing id
 // whatever the probe found, and an exact replay ignores both the verdict and the key and keeps the owner it stored
 func TestWorkerLedgerRaisesTheProbeAfterTheDuplicateCheck(t *testing.T) {
+	t.Parallel()
 	for _, verdict := range []string{fault.ReasonPermissionDenied, fault.ReasonWorkerNotLive} {
 		t.Run(verdict, func(t *testing.T) {
 			r := newUnitRig(t, "app")
@@ -505,6 +511,7 @@ func TestWorkerLedgerRaisesTheProbeAfterTheDuplicateCheck(t *testing.T) {
 // permission_denied on it, also for the pending event, a row the owner side dispatched belongs to no execution, and a row of another
 // profile is out of sight, while its id stays taken
 func TestWorkerLedgerRowsBelongToTheirExecutionAndProfile(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	r.sent(1, workers.OpDelegationDispatch, r.dispatch(unitID))
 	r.finish()
@@ -534,6 +541,7 @@ func TestWorkerLedgerRowsBelongToTheirExecutionAndProfile(t *testing.T) {
 // the state. The documents are stored as their JSON form, the record and the two-key wire payload are one operation, and a delivered
 // completion is another
 func TestWorkerLedgerCompletionChecksItsPayloadThenTheRouteThenTheState(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	r.sent(1, workers.OpDelegationDispatch, r.dispatch(unitID))
 	for what, payload := range map[string]map[string]any{
@@ -585,6 +593,7 @@ func TestWorkerLedgerCompletionChecksItsPayloadThenTheRouteThenTheState(t *testi
 
 // A completion recorded as delivered is never offered, and an explicit pending delivery and an absent one both offer it
 func TestWorkerLedgerDeliveredCompletionIsNeverOffered(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	for id, delivery := range map[string]any{"deleg-delivered": "delivered", "deleg-pending": "pending", "deleg-absent": nil} {
 		r.sent(r.sequence+1, workers.OpDelegationDispatch, r.dispatch(id))
@@ -614,6 +623,7 @@ func TestWorkerLedgerDeliveredCompletionIsNeverOffered(t *testing.T) {
 // A running delegation keeps one entry for each task_index in its partial result, a malformed entry is refused, a delegation with a
 // partial result can't be withdrawn, and an entry after the completion is a no-op whose receipt still commits
 func TestWorkerLedgerChildrenKeepOneEntryPerIndex(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	ctx := t.Context()
 	r.sent(1, workers.OpDelegationDispatch, r.dispatch(unitID))
@@ -648,6 +658,7 @@ func TestWorkerLedgerChildrenKeepOneEntryPerIndex(t *testing.T) {
 
 // Only a running delegation with no result is withdrawn: its row is gone, a read of it is not_found, and a finished delegation conflicts
 func TestWorkerLedgerWithdrawsOnlyAnUntouchedRunningDelegation(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	ctx := t.Context()
 	r.sent(1, workers.OpDelegationDispatch, r.dispatch(unitID))
@@ -669,6 +680,7 @@ func TestWorkerLedgerWithdrawsOnlyAnUntouchedRunningDelegation(t *testing.T) {
 // authority.DelegationClaimStale, defer gives the attempt back, release drops the delivery once the attempts reached the cap, and drop
 // ends the delivery. A token that is not ledger text is refused only once the row was found
 func TestWorkerLedgerClaimsAPendingDeliveryOnce(t *testing.T) {
+	t.Parallel()
 	completed := func(t *testing.T) *unitRig {
 		r := newUnitRig(t, "app")
 		r.sent(1, workers.OpDelegationDispatch, r.dispatch(unitID))
@@ -781,6 +793,7 @@ func TestWorkerLedgerClaimsAPendingDeliveryOnce(t *testing.T) {
 
 // Each write of a row moves its updated time and nothing else does: a replay, a read and a verdict whose token holds nothing leave it
 func TestWorkerLedgerMovesTheUpdatedTimeOnlyOnAWrite(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	r.sent(1, workers.OpDelegationDispatch, r.dispatch(unitID))
 	dispatched := r.updated(unitID)
@@ -815,6 +828,7 @@ func TestWorkerLedgerMovesTheUpdatedTimeOnlyOnAWrite(t *testing.T) {
 // The execution side and the owner side share one ledger: the owner reads what the execution dispatched and completed, and a claim taken
 // on one side is released, claimed and acknowledged across them
 func TestWorkerLedgerSharesTheOwnerSide(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	fencedExec(t, r.st, `UPDATE sessions SET session_key = 'route' WHERE id = ?`, r.session)
 	owner := coordination{r.st}
@@ -855,6 +869,7 @@ func TestWorkerLedgerSharesTheOwnerSide(t *testing.T) {
 // A split surrogate pair and its astral character are two dispatches, so the second conflicts with the first at its place. The stored
 // task keeps the pair as two escapes in valid UTF-8, which read back as the character, the way upstream's ASCII task text reads back
 func TestWorkerLedgerSplitSurrogatePairIsAnotherDispatch(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	split, whole := r.dispatch(unitID), r.dispatch(unitID)
 	split.Task = map[string]any{"context": "\xed\xa0\xbd\xed\xb9\x82"}
@@ -879,6 +894,7 @@ func TestWorkerLedgerSplitSurrogatePairIsAnotherDispatch(t *testing.T) {
 
 // The ledger runs only its own family of operations: an operation of another family is invalid_params and takes no place
 func TestWorkerLedgerRunsOnlyTheLedgerFamily(t *testing.T) {
+	t.Parallel()
 	r := newUnitRig(t, "app")
 	for _, operation := range slices.Concat(workers.PersistOperations(), []string{workers.OpChildReserve, "delegation.unknown"}) {
 		_, err := r.raw(r.at(1), operation, json.RawMessage(`{}`))

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -434,9 +435,25 @@ func (r *Registry) knower() provider.Knower {
 	return r.pool.known
 }
 
-// Nothing runs behind the credentials, so closing them ends nothing
+// Ends the hooks told in the background that an account was benched, and waits for them
 func (c *Credentials) Close() error {
+	c.pool.mu.Lock()
+	c.pool.end()
+	c.pool.mu.Unlock()
+	c.pool.fires.Wait()
 	return nil
+}
+
+// ASCIIKey returns the key without its characters that are not plain ASCII, such as a letter a copy and paste brought in, which no provider
+// takes in a header, and whether it held any
+func ASCIIKey(key string) (string, bool) {
+	plain := strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII {
+			return -1
+		}
+		return r
+	}, key)
+	return plain, plain != key
 }
 
 // Writes the fields given into the account in one write of its whole entry, a nil value taking a field away, so no reader sees part of

@@ -65,7 +65,7 @@ func TestStaticSummaryMasksTheTurns(t *testing.T) {
 		{Role: sessionsv1.Role_ROLE_USER, Text: "deploy with " + leakedKey + " via " + oauthURL},
 		{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "ran curl " + oauthURL},
 	}
-	summary := c.staticSummary(turns, "test outage")
+	summary := c.staticSummary("", turns, "test outage")
 	assertClean(t, "the summary built without the summariser", summary)
 	if !strings.Contains(summary, "User asked: ") || !strings.Contains(summary, "test outage") {
 		t.Errorf("the summary lost the ask or the reason: %s", summary)

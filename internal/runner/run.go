@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -51,6 +52,8 @@ type Request struct {
 	Text, Display string
 	// Media lists the images that the message passes to the model, for example images that a program sent with its request
 	Media []*sessionsv1.Media
+	// Author is who wrote the run's message, for example a bot whose delivery the run answers. It is zero when icebath or its user wrote it
+	Author tools.Author
 	// Instructions adds run instructions on top of the instructions every session gets, for example the answer format a program wants. A
 	// session made for the run keeps them, and a session that the run picks uses them for the run's turn only
 	Instructions string
@@ -166,6 +169,21 @@ type Reply struct {
 	Exhausted bool `json:"exhausted,omitempty"`
 	// Halt is the Halt kind for the host's stop. It is empty when nothing stopped the reply or when it stopped inside its session
 	Halt string `json:"halt,omitempty"`
+	// Turn is the id of the turn that answered the run's message, and Row is the stored row of the user message that started it. Row is
+	// zero when the turn stored no user message, so a host that addresses the turn by its row refuses to
+	Turn string `json:"turn,omitempty"`
+	Row  int64  `json:"row,omitempty"`
+	// Reason is why the reply failed or ended short, in the words of the failure reasons or of the turn's own ending, for example
+	// rate_limit or truncated. It is empty when the reply ended well
+	Reason string `json:"reason,omitempty"`
+	// Retryable reports that sending the message again may succeed
+	Retryable bool `json:"retryable,omitempty"`
+	// Explained reports that the reply text is only the agent's explanation of why the turn ended without an answer, which a feature that
+	// delivers results treats as no result
+	Explained bool `json:"explained,omitempty"`
+	// Budget is the step limit of a reply that used every model call it may make (Exhausted), which is also the count of steps it took. It
+	// is zero for any other reply
+	Budget int `json:"budget,omitempty"`
 }
 
 // Step is one thing that a run's session does while it answers the run's message. Each step sets one group of its fields.
@@ -189,6 +207,8 @@ type Step struct {
 	Continued string
 	// Notice is a message beside the reply, for example why the reply failed
 	Notice string
+	// DataUse lists the data use limits of the content the run's model read so far, such as zero_retention, which the step's text may carry
+	DataUse []string
 }
 
 // Progress reports how far a tool got.
@@ -479,6 +499,8 @@ func (r *Runner) open(ctx context.Context, request Request, id string, held func
 		return nil, ErrBusy
 	}
 	request.Attempt = max(request.Attempt, 1)
+	// The author is an untrusted record, so it is cleaned before the turn reads it, and one with no id and no name is no author
+	request.Author, _ = tools.CleanAuthor(request.Author.ID, request.Author.Name, request.Author.Bot, request.Author.Hops, "")
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	run := &Run{Request: request, ID: cmp.Or(id, strs.Random(12)), Started: time.Now(), State: Waiting, cancel: cancel, touched: time.Now(),
 		host: r, over: make(chan struct{}), asked: request}
@@ -706,7 +728,8 @@ func (r *Runner) finish(run *Run, cfg *config.Config, reply Reply) {
 	case reply.Failure != "":
 		state = Failed
 	}
-	if state == Done && IsSilent(reply.Text) {
+	// A reply that only explains why the turn ended without an answer is no result, like a silent one
+	if state == Done && (IsSilent(reply.Text) || reply.Explained) {
 		reply.Quiet = true
 	}
 	// A reply that was stopped in its session, for example by the user, has no reason, so the run list and a delivered failure use this

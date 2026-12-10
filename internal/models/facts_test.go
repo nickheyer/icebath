@@ -105,7 +105,11 @@ func fixture(t *testing.T) (*Models, *config.Config) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(m.of(cfg).file(devCache), raw, 0o600); err != nil {
+	shared, _ := devCacheFiles(cfg, modelsconfig.DefaultDevURL)
+	if err := os.MkdirAll(filepath.Dir(shared), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shared, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.Register(lister{kind: "kind-listed", rows: listedRows})

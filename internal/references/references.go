@@ -63,7 +63,7 @@ func (a Ask) Tokens(text string) int {
 	if a.Count != nil {
 		return a.Count(text)
 	}
-	return contexts.Tokens(text)
+	return contexts.EstimateText(text)
 }
 
 // A prefix a registrant brings: what a reference written with it attaches, and what completes it

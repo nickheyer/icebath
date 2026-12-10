@@ -9,6 +9,7 @@ import (
 // Each key prefix ends with a colon, has no character that LIKE or GLOB reads as a wildcard, and is the start of no other key, so a
 // pattern made from a prefix finds the keys that start with it and no others
 func TestStateKeyPrefixesMatchExactly(t *testing.T) {
+	t.Parallel()
 	prefixes := []string{deferredPrefix, replacementPrefix, closePrefix, adoptedPrefix}
 	for _, prefix := range prefixes {
 		if !strings.HasSuffix(prefix, ":") || strings.ContainsAny(prefix, "_%*?[]") {

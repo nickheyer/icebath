@@ -18,12 +18,15 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -209,11 +212,61 @@ func (s *service) Page(ctx context.Context, request *sessionsv1.PageRequest) (*s
 	if err != nil {
 		return nil, failure(err)
 	}
-	out := &sessionsv1.PageResponse{Messages: s.showMessages(s.config.In(profile), page.Messages), HasMore: page.More}
+	out := &sessionsv1.PageResponse{Messages: s.displayed(s.config.In(profile), page.Messages), HasMore: page.More}
 	if page.Next != nil {
 		out.NextCursor = page.Next.Encode()
 	}
 	return out, nil
+}
+
+// Visible returns what a reader of the profile of cfg sees of a note a model wrote between steps, or of a reply that holds one: the text
+// without its reasoning blocks and the space around it, without the recalled memory it repeats, its secrets masked as a kept reply masks
+// them. Nothing is left of a text that held no more than those
+func Visible(cfg *config.Config) func(text string) string {
+	return func(text string) string {
+		return terminal.RedactReply(cfg, memory.Unfenced(strings.TrimSpace(transport.StripReasoning(text))))
+	}
+}
+
+// Projection returns what a read of a transcript with the settings of cfg makes of each message, as sessions.Project makes it: the notes a
+// model wrote between steps shown apart from its reasoning when the sessions registry says the transcripts of the profile show them, each as
+// Visible shows it, and shown nowhere when it does not or there is no registry
+func Projection(cfg *config.Config, stores *sessions.Registry) func(*sessionsv1.Message) *sessionsv1.Message {
+	enabled, visible := stores != nil && stores.Commentary(cfg), Visible(cfg)
+	return func(m *sessionsv1.Message) *sessionsv1.Message {
+		return sessions.Project(m, enabled, visible)
+	}
+}
+
+// projection returns the Projection of a read with the settings of cfg through the sessions host of the service
+func (s *service) projection(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
+	var stores *sessions.Registry
+	if s.sessions != nil {
+		stores = &s.sessions.Registry
+	}
+	return Projection(cfg, stores)
+}
+
+// shown returns what a reader of the profile of cfg is shown of one message of a transcript: the message as Projection makes it, with
+// hidden tool call arguments redacted
+func (s *service) shown(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
+	project := s.projection(cfg)
+	return func(m *sessionsv1.Message) *sessionsv1.Message {
+		return s.showMessage(cfg, project(m))
+	}
+}
+
+// displayed returns the messages of a transcript as a reader of the profile of cfg is shown them, each as shown makes it
+func (s *service) displayed(cfg *config.Config, messages []*sessionsv1.Message) []*sessionsv1.Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	project := s.projection(cfg)
+	out := make([]*sessionsv1.Message, len(messages))
+	for i, m := range messages {
+		out[i] = project(m)
+	}
+	return s.showMessages(cfg, out)
 }
 
 // Expand returns one shown message of a session of the profile with its whole content, read in the session a resume of it loads, or in
@@ -237,7 +290,10 @@ func (s *service) Expand(ctx context.Context, request *sessionsv1.ExpandRequest)
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &sessionsv1.ExpandResponse{Message: s.showMessage(s.config.In(profile), message)}, nil
+	if message == nil {
+		return &sessionsv1.ExpandResponse{}, nil
+	}
+	return &sessionsv1.ExpandResponse{Message: s.shown(s.config.In(profile))(message)}, nil
 }
 
 // Timeline lists the prompts a person sent in a session of the profile and its compression lineage, read from the session a resume of it
@@ -304,7 +360,7 @@ func (s *service) Jump(ctx context.Context, request *sessionsv1.JumpRequest) (*s
 	if page == nil {
 		return &sessionsv1.JumpResponse{}, nil
 	}
-	out := &sessionsv1.JumpResponse{Found: true, Messages: s.showMessages(s.config.In(profile), page.Messages), HasOlder: page.Older, HasNewer: page.Newer, Message: page.Message,
+	out := &sessionsv1.JumpResponse{Found: true, Messages: s.displayed(s.config.In(profile), page.Messages), HasOlder: page.Older, HasNewer: page.Newer, Message: page.Message,
 		Limit: int32(page.Limit), Returned: int32(page.Returned), Offset: int32(page.Offset), Total: int32(page.Total)}
 	if page.Next != nil {
 		out.NextCursor = page.Next.Encode()
@@ -440,12 +496,7 @@ func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest)
 	if err != nil {
 		return nil, err
 	}
-	out, err := StoredPage(ctx, store, cfg, request)
-	if err != nil {
-		return nil, err
-	}
-	out.Messages = s.showMessages(cfg, out.GetMessages())
-	return out, nil
+	return StoredPage(ctx, store, cfg, request, s.shown(cfg))
 }
 
 // StoredPage reads one page of the stored transcript of a session of the profile of cfg without attaching to it, the way upstream's
@@ -459,9 +510,10 @@ func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest)
 // message and gives no cursor past the oldest page. Otherwise the read polls forward from the oldest message and always gives a cursor, so a reader that caught up keeps polling from
 // it, and it continues only while nothing but appends happened since; any other change restarts the read from the first page. A cursor of
 // another session or the other direction is refused. Revision is the transcript revision of the conversation with the tally of its
-// reactions, as the page saw it. The resume limit is the one cfg sets.
-func StoredPage(ctx context.Context, store sessions.Store, cfg *config.Config, request *sessionsv1.StoredRequest) (*sessionsv1.StoredResponse,
-	error) {
+// reactions, as the page saw it. The resume limit is the one cfg sets. Each row is on the page as shown makes it, before the page is
+// measured, and as it is stored when shown is nil.
+func StoredPage(ctx context.Context, store sessions.Store, cfg *config.Config, request *sessionsv1.StoredRequest,
+	shown func(*sessionsv1.Message) *sessionsv1.Message) (*sessionsv1.StoredResponse, error) {
 	id := request.GetId()
 	if id == "" {
 		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "id", "A transcript read names the session it reads."))
@@ -497,7 +549,7 @@ func StoredPage(ctx context.Context, store sessions.Store, cfg *config.Config, r
 		lineage = []string{target}
 	}
 	r := &storedRead{store: store, target: target, lineage: lineage, latest: order == storedLatest, limit: limit,
-		inline: request.GetInlineImages(), guard: max(0, int64(cfg.GetInt(sessionsconfig.MaxResumeMessages)))}
+		inline: request.GetInlineImages(), guard: max(0, int64(cfg.GetInt(sessionsconfig.MaxResumeMessages))), shown: shown}
 	result, err := r.poll(ctx, held)
 	if err != nil {
 		return nil, failure(err)
@@ -684,6 +736,8 @@ type storedRead struct {
 	guard   int64
 	// Whether images keep their bytes on the page
 	inline bool
+	// What a reader is shown of each row of a page, nil for the row as it is stored
+	shown func(*sessionsv1.Message) *sessionsv1.Message
 }
 
 // storedResult is one page with the cursor for the next, whether rows remain past it in reading order, whether the read started again
@@ -881,7 +935,13 @@ func (r *storedRead) page(ctx context.Context, after *storedKey, whole bool) (st
 		if err != nil {
 			return nil, err
 		}
-		return append(calls, rows...), nil
+		rows = append(calls, rows...)
+		if r.shown != nil {
+			for i, m := range rows {
+				rows[i] = r.shown(m)
+			}
+		}
+		return rows, nil
 	}
 	projected, taken, err := fitPage(project, results, r.latest, takePage(results, r.latest, r.limit))
 	if err != nil {

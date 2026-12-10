@@ -11,6 +11,7 @@ import (
 // newest numbered one; a title nobody holds names nothing; and an automatic title for an id the store does not have is not found (upstream
 // test_title_lineage_lookups, get_by_title against resolve_by_title, and test_missing_id_write_surfaces_report_failure)
 func TestSessionsContractTitleHolderIsExact(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	first := sessionIn(t, st, "default", "proj", false)

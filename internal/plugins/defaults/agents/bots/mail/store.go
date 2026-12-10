@@ -45,10 +45,33 @@ type Store struct {
 	closed bool
 	// The file can't keep a write-ahead log where it is, warned of once
 	warned bool
+	// Closed and made anew once a write of this icebath commits
+	stirMu  sync.Mutex
+	stirred chan struct{}
 }
 
 func New(cfg *config.Config, host *runner.Runner) *Store {
-	return &Store{config: cfg, host: host}
+	return &Store{config: cfg, host: host, stirred: make(chan struct{})}
+}
+
+// Stirred returns a channel that closes once a write of this icebath to the file commits. Another icebath's write changes Files
+func (s *Store) Stirred() <-chan struct{} {
+	s.stirMu.Lock()
+	defer s.stirMu.Unlock()
+	return s.stirred
+}
+
+// stir closes the channel from Stirred once a write commits
+func (s *Store) stir() {
+	s.stirMu.Lock()
+	defer s.stirMu.Unlock()
+	close(s.stirred)
+	s.stirred = make(chan struct{})
+}
+
+// Files returns the file of the bots and its write-ahead log, which a write of another icebath changes
+func (s *Store) Files() []string {
+	return []string{s.Path(), s.Path() + "-wal"}
 }
 
 // Where the file of the bots is kept, in the folder every profile shares
@@ -142,6 +165,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 			return begun.Commit()
 		}()
 		if err == nil {
+			s.stir()
 			return nil
 		}
 		if !contended(err) {

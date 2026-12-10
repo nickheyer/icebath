@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -34,6 +33,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -102,6 +102,17 @@ type queued struct {
 	asker approvals.Asker
 	// True when submitted from a window while an attached window can answer prompts
 	viewer bool
+	// Who wrote the message and in what words besides its text, as the entrance that took it names them. Zero when nothing named an author
+	byline
+	// A notice icebath raised about its own state, which the windows may hide. A notice that resumes the agent that delegated, and one
+	// that wakes it
+	diagnostic, resumes, wakes bool
+	// Kind of the notice, which says how the transcript shows it, and the key that names it among the notices of its kind
+	kind, key string
+	// Heartbeat of a background process the notice tells, nil for any other
+	beat *tools.Beat
+	// Data use limits of what the notice tells, such as the work of subagents, which its row keeps
+	dataUse []string
 }
 
 // The message with the record the store keeps of it
@@ -119,7 +130,6 @@ const (
 	// Asked of the model once the step limit is reached, and given when it can't answer
 	summaryRequest = "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what " +
 		"you've found and accomplished so far, without calling any more tools."
-	emptySummary = "I couldn't sum up my work."
 	// Told the model whose reply ended with neither an answer nor a tool call, such as one of reasoning alone, and how many times in a turn
 	unfinishedNudge = "[System: Your previous response never gave a visible answer or a tool call. Do not keep thinking. Give your final " +
 		"answer as plain text now, or make the tool call you were planning.]"
@@ -141,13 +151,22 @@ const (
 	verifyHookContinue = "verify_hook_continue"
 )
 
-// Blocks of thinking some models put before their answer
-var thinkBlocks = regexp.MustCompile(`(?s)<think>.*?</think>`)
+// Content of a reply with calls that is only a bracketed marker, such as [memory], which the model writes beside a call as scaffolding
+var bareMarker = regexp.MustCompile(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
 
 // One turn: the message stored, then model calls and their tool calls in turn until the model answers without tools, the step limit is
 // reached, the guardrails stop a loop or the user stops the reply. The tools offered are pinned when the turn starts, so they stay the
 // same for all of its calls
 func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
+	// The prompt cache's turn ends last, once, and only for a turn that started it
+	cacheTurn := false
+	defer func() {
+		if cacheTurn {
+			a.cacheTurnEnd(r)
+		}
+	}()
+	// The forks the session's extensions run in the background end as its next turn starts, before the turn writes anything (forks.go)
+	a.fenceForks(r)
 	// A background result that the turn ends without storing in the session waits in the queue again, so a failed turn never loses it
 	landed := false
 	if q.owed != "" {
@@ -171,16 +190,28 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	// The row of the message that started the turn, 0 while the turn stored none. A turn the provider's safety filter refused leaves what the
 	// model reads from that row on once the turn's hooks heard how it ended, so the part of a reply kept as the turn failed leaves with it
 	boundary := int64(0)
+	// The row the history Canonical cleans ends at: the turn's own message, left out, or the newest row from before a turn that stored none
+	anchor, own := "", false
 	defer func() {
-		if safetyRefusal(err) {
-			// A live turn lease refuses the rewind that takes the refused turn out, the turn's own too, so the turn lets go of its lease
-			// first, as upstream retains a refused turn once its lease is released. The release at the end of enter then does nothing
-			r.mu.Lock()
-			lease := r.lease
-			r.mu.Unlock()
-			lease.release()
-			err = a.retainRefused(ctx, store, r, boundary, err)
+		safety := safetyRefusal(err)
+		if !safety && !a.oversized(r, err) {
+			return
 		}
+		// A live turn lease refuses the rewind that takes the refused turn out, the turn's own too, so the turn lets go of its lease
+		// first, as upstream retains a refused turn once its lease is released. The release at the end of enter then does nothing
+		r.mu.Lock()
+		lease := r.lease
+		r.mu.Unlock()
+		lease.release()
+		if safety {
+			err = a.retainRefused(ctx, store, r, boundary, err, lang.Of(a.speaking(ctx, r)).Copy(refusedNoticeName, refusedNotice),
+				"That message was taken out of the conversation, so the session is not stuck: ask something else to go on. If a later "+
+					"message is refused too, start a new session with /new.")
+			return
+		}
+		err = a.retainRefused(ctx, store, r, boundary, err, oversizedNotice,
+			"That message was left out of the conversation, so the session does not grow past what the model takes. Run /compress or "+
+				"start a new session with /new.")
 	}()
 	session, err := store.Get(ctx, r.sessionID())
 	if err != nil {
@@ -195,12 +226,29 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		defer a.endOnce(ctx, r)
 	}
 	settings := a.settings(r)
+	// A switch to a fallback model that a turn icebath started held back is shown as a turn a person sent starts (fallback.go)
+	a.discloseFallback(ctx, r, settings, q)
+	// Every turn holds the prompt cache's edge off until it ends, and a person's chat that paused past its cache moves to the longer one
+	a.cacheTurnStart(r)
+	cacheTurn = true
 	surface := platformOf(session)
 	// Whatever fires inside the turn names it. Its hooks hear how it ended, however it ended
-	ctx, th := a.beginTurn(ctx, r, settings, session, surface, q.text)
+	ctx, th := a.beginTurn(ctx, r, settings, session, surface, cmp.Or(q.display, q.text))
 	defer func() { a.endTurn(ctx, r, settings, th, err) }()
+	th.author, th.notice = q.author, q.notice
+	th.source = surfaceOf(session)
+	muted := q.diagnostic && a.quiet(settings, session)
+	r.mu.Lock()
+	r.turnID, r.turnRow = th.ID, 0
+	// A turn that answers a warning the session's surface hides shows nothing of itself until work told its end (muted.go)
+	r.muted = muted
+	r.mu.Unlock()
 	env := &tools.Env{Cwd: session.GetDirectory(), Config: settings, OneShot: r.oneshot, Client: r.shell(), Platform: surface,
 		Peer: session.GetPeer()}
+	// The tools hear who wrote the message the turn answers, and record the checkouts their calls worked in (worktrees.go)
+	env.Author = th.author
+	env.Notice = th.notice
+	env.Worked = a.worked(r, env.Cwd)
 	if a.terminal != nil {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
 	}
@@ -208,8 +256,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	r.mu.Lock()
 	turnStarted, turnAsker, turnViewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
-	asking := approvals.Context{Session: r.sessionID(), Config: settings, Source: surfaceOf(session), Finite: finite, Started: turnStarted,
-		Asker: turnAsker, Viewer: turnViewer, Viewing: r.viewed, Fork: forkContext(ctx), Activity: func(text string) {
+	asking := approvals.Context{Session: r.sessionID(), Config: settings, Source: surfaceOf(session), Finite: finite, Launched: r.launched.Load(),
+		Started: turnStarted, Asker: turnAsker, Viewer: turnViewer, Viewing: r.viewed, Fork: forkContext(ctx), Activity: func(text string) {
 			// While the run writes through a receipt stream, what the session waits on is a write of that stream, fenced with the turn's
 			// other writes
 			var err error
@@ -258,13 +306,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		// prompts, its background news go to the parent as the settings allow, and guidance it is sent has a long tool hand its work to the
 		// background
 		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
-		asking.Source, asking.Finite = c.platform, c.root().finite.Load()
-		asking.Started, asking.Asker = c.origin.now()
-		if !c.approve && c.lease != nil {
-			asking.Session, asking.Lease = c.owner, c.lease
-		} else {
-			asking.Answer = c.answer
-		}
+		c.asks(&asking)
 	}
 	bind := func(route provider.Route) {
 		if c == nil {
@@ -328,15 +370,16 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			pulse(true)
 		}
 	}()
-	keep := func(note string) error {
-		if q.text == "" || stored {
-			return nil
-		}
-		stored = true
+	// The user's message as the session keeps it, with what the model is sent of it
+	row := func(note string) *sessionsv1.Message {
 		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: cmp.Or(q.display, q.text), Media: q.media, PlatformId: q.platform,
-			Attachments: attachments, Shown: q.chipped}
+			Attachments: attachments, Shown: q.chipped, DataUse: q.dataUse}
 		if q.hidden {
 			message.Display = "hidden"
+		}
+		// A notice is shown by its kind, under its title, and a heartbeat not at all (notices.go)
+		if q.notice && q.kind != "" {
+			message.Display, message.Shown = noticeDisplay(q.kind), q.title
 		}
 		if sent := strings.TrimSpace(told + "\n\n" + note); sent != message.Text {
 			message.Sent = sent
@@ -347,15 +390,71 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			message.Admission = r.claimed.admission
 		}
 		r.mu.Unlock()
+		return message
+	}
+	// The text the model reads of a message, as the store keeps it, and that of the turn's message as it was stored
+	said := func(m *sessionsv1.Message) string {
+		return strings.TrimSpace(strings.ToValidUTF8(contexts.Text(m), "�"))
+	}
+	ownText := ""
+	// Stores the user's message, whose row the turn's end names
+	save := func(message *sessionsv1.Message) error {
+		stored = true
 		resume()
 		if err := a.append(store, r, message); err != nil {
 			return err
 		}
 		boundary = message.GetId()
+		anchor, own = message.GetUid(), true
+		ownText = said(message)
+		th.row = boundary
+		r.mu.Lock()
+		r.turnRow = boundary
+		r.mu.Unlock()
 		landing()
 		pulse(true)
 		return nil
 	}
+	keep := func(note string) error {
+		if q.text == "" || stored {
+			return nil
+		}
+		return save(row(note))
+	}
+	// A compaction during the turn stores the turn's message again under another row, or folds it into the message that carries its
+	// summary. As the turn ends its row is read as the session holds it then: the copy, which the turn's result and the hosts address while
+	// it is the message word for word, the live part of a summary carrier included, or the message that took it in, which a refusal takes
+	// the turn out from while the hosts are given no row (upstream export_current_turn_boundary, refused_turn_boundary_row_id)
+	defer func() {
+		if !own {
+			return
+		}
+		history, err := store.Messages(context.WithoutCancel(ctx), r.sessionID(), sessions.Model)
+		if err != nil {
+			return
+		}
+		start, at := boundary, int64(0)
+		for _, m := range slices.Backward(history) {
+			if m.GetUid() != anchor && !slices.Contains(m.GetAbsorbed(), anchor) {
+				continue
+			}
+			start = m.GetId()
+			if m.GetUid() == anchor && m.GetRole() == sessionsv1.Role_ROLE_USER {
+				view := m
+				if contexts.IsSummary(m) {
+					view = contexts.Unwrap(m)
+				}
+				if view != nil && said(view) == ownText {
+					at = start
+				}
+			}
+			break
+		}
+		boundary, th.row = start, at
+		r.mu.Lock()
+		r.turnRow = at
+		r.mu.Unlock()
+	}()
 	// While a stop of icebath holds the profile no turn starts: the message is kept, for /retry once the stop is lifted
 	if why := a.paused(r); why != "" {
 		return errors.Join(keep(""), errors.New(why+" Your message is kept: send /retry once the stop is lifted."))
@@ -390,10 +489,20 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	focus, coding := agentprompt.Focusing(settings, surface, env.Cwd)
 	// The tools the turn's requests carry, tool search in place of those it finds while it is on
 	assembly := a.assemble(ctx, r, env, settings, primary, a.offered(env, focus, c))
+	// The tools this surface built, before the pin folds them onto those the session's requests carry: the surface note names the pinned
+	// ones that are not among them
+	surfaced := make([]string, 0, len(assembly.Defs))
+	for _, def := range assembly.Defs {
+		surfaced = append(surfaced, def.Name)
+	}
+	// The tools fold onto those the session's requests carry, so the bytes that head every request stay as sent
+	a.restorePin(ctx, r, store, env, &assembly)
 	definitions := assembly.Definitions
 	byName := map[string]tools.Def{}
+	th.offered = make([]string, 0, len(assembly.Defs))
 	for _, def := range assembly.Defs {
 		byName[def.Name] = def
+		th.offered = append(th.offered, def.Name)
 	}
 	shape := shaping{surface: surface, focus: focus}
 	// The prompt as the turn starts takes what telling the focus found of the session's folder, so the folder is looked at once. One built
@@ -411,23 +520,26 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			return errors.Join(keep(""), err)
 		}
 		// The hooks of the turn's start call the session's helper models as the session does, such as memory making its search question
-		block, extra := a.preLLM(auxiliary.WithClient(ctx, env.Aux), r, settings, th, history, route.Model)
+		block, extra, notices := a.preLLM(auxiliary.WithClient(ctx, env.Aux), r, settings, th, history, route.Model, q.text, q.dataUse)
 		if block != "" {
-			// A message a hook refused is kept withheld, and the turn ends with the hook's reason
-			stored = true
-			resume()
-			if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: withheldPrompt}); err != nil {
+			// A message a hook refused is kept withheld, and the turn ends with the hook's reason. A background result that a hook refused
+			// is not offered again, because the hook would refuse it each time
+			if err := save(a.keepWithheld(row(""))); err != nil {
 				return err
 			}
-			// A background result that a hook refused is not offered again, because the hook would refuse it each time
-			landing()
 			th.exit = blockedExit
 			return a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: block})
 		}
+		// What the hooks have to tell, such as the memories recalled for the message, the user is shown as the turn starts
+		for _, notice := range notices {
+			a.tell(r, notice)
+		}
 		// What the hooks give the turn, the newest change of the profile's Bot Desktop, the notes kept for this reply such as reactions to
-		// replies, what a language server found late in edits of an earlier turn, then the skills that changed go with the message
-		notes := append(append([]string{extra, r.screenNote(), a.takeNotes(r.sessionID())}, a.tools.Notes(ctx, r.sessionID(), time.Time{})...),
-			note)
+		// replies, what went live for the session that no tool result carried, what a language server found late in edits of an earlier
+		// turn, the note of a session answered on another surface than the model was last told, its stored prompt kept whole, then the
+		// skills that changed go with the message
+		notes := append(append([]string{extra, r.screenNote(), a.takeNotes(r.sessionID()), r.takeLive()},
+			a.tools.Notes(ctx, r.sessionID(), time.Time{})...), a.surfaceNote(r, built, history, penv, a.pinnedTools(r), surfaced), note)
 		// The install's very first message a user writes goes with the note that has the agent say hello (firstrun.go), and files of the
 		// folder a checkpoint put back since the last turn are told (restored.go)
 		notes = append(notes, a.firstContact(ctx, store, r, q, session, history), a.restoredNote(r, settings, session))
@@ -448,9 +560,21 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	if err := keep(note); err != nil {
 		return err
 	}
-	if q.text != "" && c == nil && !q.hidden {
-		message, preview := titleParts(q.display, q.text)
-		a.title(ctx, r, store, env.Aux, route, message, preview)
+	// A subagent's session is titled from its goal with no model call. A person's message titles the session, but never a notice, a cron
+	// session, which names itself, or a one-shot run, which nothing shows the title of
+	if q.text != "" && !q.hidden && !q.notice {
+		if c != nil {
+			a.subagentTitle(ctx, r, store, q.text)
+		} else if surface != "cron" && !r.oneshot {
+			// A chat app's message is titled from the words its user typed alone, never from what the chat put above them for the model
+			// (upstream title_user_message), and one they typed nothing in from what the transcript shows of it
+			display, text := q.display, q.text
+			if q.typed != "" {
+				display, text = "", q.typed
+			}
+			message, preview := titleParts(display, text)
+			a.title(ctx, r, store, env.Aux, route, message, preview)
+		}
 	}
 	// A turn the user spoke runs on the voice mode model and effort, the session's own route put back however it ends
 	if q.voice {
@@ -459,7 +583,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			if err != nil {
 				return 0
 			}
-			return requestTokens(a.counter(settings, voice), noted(built.messages(voice, primary), history), sent(history), definitions)
+			return requestTokens(a.priced(settings, voice), noted(built.messages(voice, primary), history), sent(history), definitions)
 		})
 		defer a.endVoice(r)
 	}
@@ -480,17 +604,25 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	// The first request of a turn the user started says so, the provider counting it as theirs. One that goes on toward a goal, or that
 	// another hidden prompt of the session's own starts, is not
 	personal := c == nil && !q.notice && !q.auto && !q.hidden
+	if personal {
+		turns := a.turns.Add(1)
+		r.mu.Lock()
+		r.userTurns = turns
+		r.mu.Unlock()
+	}
+	// The same step started again since the model last answered is bounded by the retries a call may make
+	restartLimit := settings.GetInt(agentconfig.APIMaxRetries)
 	warned, wrapped := false, false
 	// Times the turn went on to answer late language server verdicts, to check its edits, for the hooks that check them and while a
 	// registrant held it open, and the answer it held back meanwhile
 	verdicts, nudges, hooked, held := 0, 0, 0, 0
-	// Replies the model left unfinished in this turn, each asked to go on
-	unfinished := 0
 	// Replies sent back to work in a row for only promising work, or for ending it on a fragment
 	promised := 0
 	// Replies that came back with nothing in them, as the guard of their retries counts them, and those that said they called a tool but
 	// carried no call (empty.go)
 	var blank blanking
+	// The model answered with a compaction handoff in this turn already and was asked again once
+	echoRetried := false
 	droppedCalls := 0
 	interim := ""
 	// The answer of the last step was held back for guidance that came while it was written
@@ -512,48 +644,91 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	fresh := true
 	// A reply cut short is continued within the turn. What came of it is kept as the reply when the turn ends before it is whole
 	var cont continuation
+	// Replies the model left unfinished in this turn, whose next request asks through cont for more room and no reasoning
+	unfin := unfinishing{cont: &cont}
 	defer func() {
-		if err == nil || len(cont.parts) == 0 {
+		// A stop during a model request closed the reply already (keepPartial), with every part of it that was shown
+		if err == nil || len(cont.parts) == 0 || th.calling {
 			return
 		}
-		if text := strings.TrimSpace(thinkBlocks.ReplaceAllString(cont.absorb(""), "")); text != "" {
-			// The part kept is the model's text, which the session keeps masked as it keeps any reply
-			if kept := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
-				FinishReason: "length"}); kept != nil {
+		if text := strings.TrimSpace(transport.StripReasoning(cont.absorb(""))); text != "" {
+			// The part kept is the model's text, which the session keeps masked as it keeps any reply. A held turn showed none of it, so it
+			// reaches the windows only as the transform_llm_output hooks rewrote it, a stopped turn's too (upstream settle_held_final)
+			partial := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text), FinishReason: "length"}
+			if th.held {
+				a.transformHeld(context.WithoutCancel(ctx), settings, th, partial)
+			}
+			if kept := a.append(store, r, partial); kept != nil {
 				log.Warn().Str("session", r.sessionID()).Err(kept).
 					Msg("Could not keep the part of the reply that came before the turn failed")
 			}
 		}
 	}()
+	// A turn that stored no message of its own anchors the history Canonical cleans at the newest row from before it, read before any step
+	// writes a row
+	if !own {
+		before, err := store.Messages(ctx, r.sessionID(), sessions.Model)
+		if err != nil {
+			return err
+		}
+		if len(before) > 0 {
+			anchor = before[len(before)-1].GetUid()
+		}
+	}
 	for step := 0; ; step++ {
+		// A stop that came between two steps, such as while a correction started the step again, ends the turn here and asks nothing more,
+		// as a stop at the top of upstream's loop does: an answer held for guidance stands as the reply, and what showed of a request a
+		// correction stopped stays as an interrupted reply. A reply being continued is kept by the turn's end
+		if ctx.Err() != nil {
+			if awaiting {
+				th.final = cmp.Or(th.final, interim)
+				return ctx.Err()
+			}
+			r.mu.Lock()
+			shown := strings.TrimFunc(transport.StripReasoning(r.text.String()), strs.Space) != ""
+			r.mu.Unlock()
+			if shown && len(cont.parts) == 0 {
+				th.final = a.keepPartial(ctx, store, r, settings, time.Now())
+			}
+			return ctx.Err()
+		}
 		// A chat app is told how far the turn got against its limit as it goes
 		r.mu.Lock()
 		r.step, r.steps = step+1, limit
 		r.mu.Unlock()
 		if limit > 0 && step >= limit {
-			if interim != "" {
-				// The answer held back while the turn checked its work stands as the reply
-				th.final = cmp.Or(th.final, interim)
-				return nil
+			if awaiting {
+				// The answer the guidance came during stands as the reply, and the guidance is the next message
+				return a.standHeld(ctx, store, r, settings, th, interim)
 			}
 			if c != nil {
 				c.mu.Lock()
 				c.exit = "max_iterations"
 				c.mu.Unlock()
 			}
-			return a.summarize(ctx, r, store, settings, env, session, built, definitions, limit, searching, deadline)
+			if interim != "" {
+				// The answer held back while the turn checked its work stands as the reply of a turn that used up its steps without a final
+				// answer of its own (upstream _resolve_budget_fallback)
+				th.exit = fmt.Sprintf("%s(%d/%d)", agentfailure.ExitSteps, min(step, limit), limit)
+				return a.standHeld(ctx, store, r, settings, th, interim)
+			}
+			return a.summarize(ctx, r, store, settings, env, session, built, definitions, limit, searching, deadline, anchor, own, started)
 		}
 		// Guidance that came since the last step is read at this one, after the reply it came during is whole. Guidance at the step limit
 		// is the next message instead, which the summary asked for could not act on
 		if len(cont.parts) == 0 {
+			// A correction that stopped the last request is read first, what showed of that request kept before it (redirect.go)
+			redirected, err := a.redirected(store, r)
+			if err != nil {
+				return err
+			}
 			delivered, err := a.steered(store, r)
 			if err != nil {
 				return err
 			}
 			// An answer held for guidance the user took back before it was read stands as the reply
-			if awaiting && !delivered {
-				th.final = cmp.Or(th.final, interim)
-				return nil
+			if awaiting && !delivered && !redirected {
+				return a.standHeld(ctx, store, r, settings, th, interim)
 			}
 		}
 		awaiting = false
@@ -586,18 +761,47 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				return err
 			}
 		}
-		messages := r.outgoing(sent(env.Aux.Shown(ctx, history, settings.GetInt(agentconfig.ReplayImages))))
+		// The history from before the turn is replayed as every request and resume replays it, the turn's own rows as written. The images of
+		// the oldest tool results leave a request that would carry more of them than a provider takes in one
+		messages := a.evictImages(r, r.outgoing(sent(env.Aux.Shown(ctx, a.replaying(history, anchor, own, started),
+			settings.GetInt(agentconfig.ReplayImages)))))
 		if engine != nil {
 			messages = selected(r, engine, messages, history, cenv.Window)
 		}
 		// A chat of a chat app that could not be shortened is sent its newest messages alone (tidy.go)
 		messages = a.bounded(settings, surface, messages)
+		// On a route that has not answered this prefix yet the stored messages are pruned first, and a step that stored a prune is taken
+		// again from the pruned transcript
+		if offloaded := a.routeOffload(ctx, r, settings, cenv, engine, messages); !slices.Equal(offloaded, messages) {
+			step--
+			continue
+		}
 		head := noted(built.messages(route, primary), history)
 		a.restoreAnchor(ctx, r, history)
-		tokens, anchored := r.pressure(history, head, messages, definitions)
+		stored, anchored := r.pressure(history, head, messages, definitions)
+		// What the request carries beyond the stored messages weighs too: the reply being continued with its nudges, and the hint of a retry
+		// after an empty reply (upstream assemble_api_request)
+		beyond := 0
+		if extra := slices.Clone(cont.tail); len(extra) > 0 || blank.hint != "" {
+			if blank.hint != "" {
+				extra = append(extra, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: blank.hint})
+			}
+			beyond = r.pricing().estimate(extra)
+		}
+		tokens := stored + beyond
+		// A route whose provider keeps the conversation compacts it on its own side, and an automatic compression its size calls for is
+		// recorded as left to the provider
+		if engine == nil && a.transports.Holds(route) {
+			trigger := "pre_api"
+			if step == 0 {
+				trigger = "preflight"
+			}
+			a.logLeft(ctx, r, settings, route, cenv.Window, tokens, trigger)
+		}
 		// A rough estimate over the trigger would wait for the provider's count of the next request: it is had now where the provider counts
 		if engine != nil && !anchored && engine.Defer(tokens) {
-			tokens, anchored = a.measured(ctx, settings, route, head, messages, definitions, tokens)
+			stored, anchored = a.measured(ctx, r, settings, route, head, messages, definitions, stored)
+			tokens = stored + beyond
 		}
 		if engine != nil {
 			measure := func() int {
@@ -605,7 +809,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				if err != nil {
 					return tokens
 				}
-				return requestTokens(a.counter(settings, route), noted(built.messages(route, primary), current), sent(current), definitions)
+				return r.weigh(noted(built.messages(route, primary), current), sent(current), definitions)
 			}
 			var next phase
 			reply := ""
@@ -621,6 +825,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			case next == finish:
 				return a.ending(r, reply)
 			case next == anew:
+				// The smaller request a compaction made gets retries and reminders of its own
+				blank.compacted()
 				step--
 				continue
 			}
@@ -630,12 +836,21 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		// Guidance is read at the start of a step, so a wait for a failing provider takes it only while no cut reply is being continued
 		response, route, err := a.outlast(ctx, r, settings, instance, route, deadline, len(cont.parts) == 0, func(instance provider.Instance,
 			route provider.Route) *provider.Request {
+			// A fallback model that took over after a safety refusal answers anew, rather than going on with the reply being continued
+			if r.recovery.refiled {
+				r.recovery.refiled = false
+				cont = continuation{}
+			}
+			// The images converted to those the attempt's route takes, the hint of a retry after what the model reads last, then every
+			// empty message filled, last
+			outgoing := append(append(append(noted(built.messages(route, primary), history), messages...), guide...), cont.tail...)
+			outgoing = a.healRequest(r, settings, tailed(a.routeImages(r, instance.Spec, outgoing), blank.hint))
 			request := &provider.Request{
 				Model:              route.Model,
-				Messages:           append(append(append(noted(built.messages(route, primary), history), messages...), guide...), cont.tail...),
+				Messages:           outgoing,
 				Tools:              definitions,
 				Temperature:        r.actingTemperature(),
-				MaxTokens:          cont.cap(r.outputCap(instance.Spec.DefaultMaxTokens)),
+				MaxTokens:          r.recovery.takeAfford(cont.cap(r.outputCap(instance.Spec.DefaultMaxTokens))),
 				Reasoning:          provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, cont.effort(a.effort(r)))},
 				SessionID:          r.sessionID(),
 				CacheScope:         a.cacheScope(ctx, r),
@@ -646,15 +861,48 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				Deadline:           deadline,
 				UserTurn:           personal,
 				Source:             surfaceOf(session),
-				Session:            a.hosting(r, env, store),
+				// The prompt the session keeps for a route whose runtime keeps it, the cache lifetime the session asks for, and each attempt
+				// kept warm while its reply generates
+				SessionSystem: built.session(route, primary),
+				CacheTier:     a.cacheTier(r),
+				Sending:       a.sending(r, route),
+				Session:       a.hosting(r, env, store),
+				// A retry of a reply that came back with nothing is answered from no response cache, which would give the same nothing
+				Fresh: blank.streak.Retries() > 0,
+				// The limits on data use that what the request carries asks, with those of everything the session holds
+				DataUse: contexts.DataUse(slices.Concat(history, outgoing)),
 			}
+			// The first request the user's turn builds is theirs, never a retry of it or a fallback model's build of it
+			personal = false
 			// A side question asks over the request as it went, so the provider's prompt cache holds for it
 			r.keepSent(request, route)
 			return request
 		})
-		personal = false
-		// Guidance that came while the turn waited for a failing provider is read as the step is taken again
+		// A correction of the person stopped the request or crossed its answer, which is discarded: the step is taken again with it. Past
+		// the restarts the retries allow the turn ends, and the correction it did not read is the next message (unsteered)
+		if errors.Is(err, errRedirected) {
+			if !th.restarts.again(restartLimit) {
+				th.exit = agentfailure.ExitRedirects
+				// No step keeps what showed of the stopped request, so it leaves the windows, and a late piece of it is fenced out
+				r.writer.Add(1)
+				r.hold.reset()
+				r.restart()
+				log.Warn().Str("session", r.sessionID()).Int("limit", restartLimit).
+					Msg("The turn started its step again for corrections more times than its retries allow, so it ends")
+				return nil
+			}
+			step--
+			continue
+		}
+		// Guidance that came while the turn waited for a failing provider is read as the step is taken again. Past the restarts the
+		// retries allow the turn ends, and the guidance it did not read is the next message
 		if errors.Is(err, errSteered) {
+			if !th.restarts.again(restartLimit) {
+				th.exit = agentfailure.ExitRedirects
+				log.Warn().Str("session", r.sessionID()).Int("limit", restartLimit).
+					Msg("The turn started its step again for guidance more times than its retries allow, so it ends")
+				return nil
+			}
 			step--
 			continue
 		}
@@ -672,6 +920,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			case rerr != nil:
 				return rerr
 			case outcome == retried:
+				blank.compacted()
 				a.anchor(r, nil)
 				step--
 				continue
@@ -680,13 +929,40 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			return err
 		}
+		// The hint of a retry went with the request that answered, and the next request goes without it
+		blank.hint = ""
+		// The replayed items the provider refused leave the stored replies, so no later request sends them again, also after a restart
+		a.dropCarried(ctx, store, r, route, response.Dropped)
+		// A reply that says the provider compacted the conversation it keeps, or carries a checkpoint of that compaction, is a compaction
+		// the provider ran, which the hooks hear of as one the agent only saw, with the summaries the session took so far
+		if response.Compacted || a.checkpointed(response.Message) {
+			count := -1
+			if engine != nil {
+				count = engine.Status().Compressions
+			}
+			a.publish(ctx, r, settings, hooks.NativeRecord(r.sessionID(), count), r.sessionID())
+		}
 		a.observe(r, engine, response.Usage, history)
+		// A window found by stepping down is saved once a reply came back under it
+		a.confirmWindow(r, route)
 		c.answered()
 		reply := response.Message
-		th.finish, th.model, th.provider = response.FinishReason, route.Model, route.Provider
+		// The output cap the answered request carried, which the credit the account has left may have lowered
 		asked := cont.cap(r.outputCap(instance.Spec.DefaultMaxTokens))
+		r.mu.Lock()
+		if r.sent != nil && r.sent.request != nil && r.sent.request.MaxTokens > 0 {
+			asked = r.sent.request.MaxTokens
+		}
+		r.mu.Unlock()
+		// A reply its provider said it stopped that was really cut at its output limit is continued as a cut one
+		if a.cutAsStop(ctx, settings, route, response, asked, history) {
+			response.FinishReason = "length"
+		}
+		th.finish, th.model, th.provider = response.FinishReason, route.Model, route.Provider
 		cont.boost = 0
 		if response.FinishReason == "length" {
+			// The part that came is shown as it streamed, what the hold kept back of it included
+			a.settleHold(r, true)
 			again, err := a.truncated(ctx, store, r, settings, &cont, route, response, env.Window, asked)
 			if again {
 				// A continuation is the same reply going on, so it takes no step of its own
@@ -695,6 +971,11 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			return err
 		}
+		// The model answered, so the restarts of the step count from here. A reply cut at its length goes on as the same reply, and one its
+		// safety filter refused is no answer (upstream apply_retry_restarts)
+		if response.FinishReason != "content_filter" {
+			th.restarts.answered()
+		}
 		// What came of a reply cut short leads the part that finished it
 		if len(cont.parts) > 0 {
 			reply.Text = cont.absorb(reply.GetText())
@@ -702,16 +983,33 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		// The session keeps the reply, and every later request sends it back, with the values held for the profile masked, its secrets
 		// where the profile hides them and phone numbers unless it shows them, before anything weighs, stores or shows it
 		reply.Text = terminal.RedactReply(settings, reply.GetText())
+		reply.Reasoning = terminal.RedactReply(settings, reply.GetReasoning())
+		// The reasoning tokens the provider counted for the reply, which price its reasoning when a later request replays it
+		reply.ReasoningTokens = 0
+		if usage := response.Usage; usage != nil && usage.Reasoning > 0 {
+			reply.ReasoningTokens = usage.Reasoning
+		}
 		cont.tail, cont.calls, cont.nudges, cont.noThinking = nil, 0, 0, false
 		if response.FinishReason == "content_filter" {
 			// A safety filter judges the whole conversation the same way each time, so the reply is not asked for again: a fallback model
 			// answers in its place, and without one the turn ends refused with what the provider said of the refusal, which it does not store
+			declined := strings.TrimSpace(response.Declined)
 			refusal := &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: provider.ErrContentFilter,
-				Message: cmp.Or(strings.TrimSpace(reply.GetText()), strings.TrimSpace(reply.GetReasoning()))}
-			if len(a.chain(settings)) > 0 {
+				Message: cmp.Or(strings.TrimSpace(reply.GetText()), strings.TrimSpace(reply.GetReasoning()), declined)}
+			log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).Str("finish", response.FinishReason).
+				Str("declined", strs.Head(declined, 500)).Msgf("The provider's safety filter refused the reply: %s", strs.Head(refusal.Message, 500))
+			if a.fallbackLeft(r, settings) {
 				a.tell(r, "⚠ The provider's safety filter refused the reply, so a fallback model takes over.")
 				if a.failover(ctx, r, settings, route, refusal, safetyReason) {
+					r.recovery.refiled = true
 					r.restart()
+					// The step starts again on the fallback model only so often since the model last answered, then the turn ends refused
+					if !th.restarts.again(restartLimit) {
+						th.exit = agentfailure.ExitRebuilt
+						log.Warn().Str("session", r.sessionID()).Int("limit", restartLimit).
+							Msg("The turn started its step again on a fallback model more times than its retries allow, so it ends")
+						return refusal
+					}
 					step--
 					continue
 				}
@@ -719,25 +1017,53 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			return refusal
 		}
 		if len(reply.GetToolCalls()) > 0 {
-			reply.ToolCalls = capDelegations(deduplicate(reply.GetToolCalls()), a.limitOf(r).children)
+			// The reply is shown as it streamed, what the hold kept back of it included
+			a.settleHold(r, true)
+			// A tool_call of several tools becomes one call per tool, then repeated calls and delegations past the limit leave. The blocks
+			// the provider's record of the reply keeps for its calls follow, so the record replays only the calls the session keeps
+			calls, split := tools.Expand(reply.GetToolCalls())
+			kept := capDelegations(deduplicate(calls), a.limitOf(r).children)
+			dropped := map[string]bool{}
+			for _, call := range calls {
+				if !slices.Contains(kept, call) {
+					dropped[call.GetId()] = true
+				}
+			}
+			a.transports.Rewrite(reply, dropped, split)
+			reply.ToolCalls = kept
+			// A bare bracketed marker beside a call, such as [memory], is scaffolding the model would read again with every later request
+			if bareMarker.MatchString(strings.TrimSpace(reply.GetText())) {
+				log.Warn().Str("session", r.sessionID()).Msgf("Discarding bare tool-call marker from assistant content: %s", reply.GetText())
+				reply.Text = ""
+			}
+			// The ids the provider's record knows the calls by, before the check makes them unique
+			known := make(map[string]bool, len(kept))
+			for _, call := range kept {
+				known[call.GetId()] = true
+			}
 			vetting, results, reason := a.vet(r, env, reply, history, byName, response.FinishReason, route.Mode, &strike)
 			switch vetting {
 			case again:
 				r.restart()
 				continue
 			case halted:
+				// None of the calls is kept, so the provider's record keeps none of their blocks
+				a.transports.Rewrite(reply, known, nil)
 				reply.ToolCalls = nil
 				if reply.GetText() != "" || reply.GetReasoning() != "" {
+					// A held turn shows none of its words the hooks did not see first
+					heldInterim(r, settings, th, reply)
 					if err := a.append(store, r, reply); err != nil {
 						return err
 					}
 				}
 				return errors.New(reason)
 			case answered:
-				a.interim(ctx, settings, th, route, reply)
+				words := heldInterim(r, settings, th, reply)
 				if err := a.append(store, r, reply); err != nil {
 					return err
 				}
+				a.interim(ctx, settings, th, route, words)
 				for _, call := range reply.GetToolCalls() {
 					if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: call.GetName(),
 						Text: results[call.GetId()], Failed: true}); err != nil {
@@ -748,28 +1074,52 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 		}
 		// A reply its model left unfinished, such as one of reasoning or commentary alone with no answer and no call, is asked to go on a few
-		// times before it stands as it is
-		if len(reply.GetToolCalls()) == 0 && response.FinishReason == "incomplete" && unfinished < unfinishedRetries {
-			unfinished++
-			if reply.GetText() != "" || reply.GetReasoning() != "" {
-				if err := a.append(store, r, reply); err != nil {
-					return err
-				}
-			}
-			if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: unfinishedNudge, Display: "hidden"}); err != nil {
-				return err
-			}
-			log.Info().Str("session", r.sessionID()).Str("model", route.Model).
-				Msgf("The model left its reply unfinished, asking it to continue (%d/%d)", unfinished, unfinishedRetries)
+		// times before it stands as it is. What streamed of it is shown with what the hold kept back
+		if len(reply.GetToolCalls()) == 0 && response.FinishReason == "incomplete" {
+			a.settleHold(r, true)
+		}
+		switch next, err := a.unfinished(ctx, store, r, settings, th, &unfin, route, response, reply, history); {
+		case err != nil:
+			return err
+		case next == unfinishedAgain:
 			continue
+		case next == unfinishedSwitched:
+			// The fallback model is asked once more even when the stalled reply took the last step
+			if limit > 0 && step+1 >= limit {
+				step--
+			}
+			r.restart()
+			continue
+		case next == unfinishedDone && engine != nil:
+			return a.finished(ctx, r, settings, cenv, engine)
+		case next == unfinishedDone:
+			return nil
 		}
 		if len(reply.GetToolCalls()) == 0 {
+			// A reply that repeats a compaction handoff is never shown: the first is asked again with a hint on the request's tail, and a
+			// second counts as a reply with nothing in it
+			if echoed(reply.GetText()) {
+				a.settleHold(r, false)
+				if !echoRetried {
+					echoRetried = true
+					log.Warn().Str("session", r.sessionID()).Msgf("Model answered with the compaction handoff (%d chars), asking it to reply",
+						len(reply.GetText()))
+					a.tell(r, "The model repeated its compaction summary in place of an answer, so it is asked to answer.")
+					blank.hint = echoRetryHint
+					r.restart()
+					continue
+				}
+				log.Warn().Str("session", r.sessionID()).Msg("Model repeated the compaction handoff again, treating the reply as empty")
+				reply.Text = ""
+			} else {
+				a.settleHold(r, true)
+			}
 			// Guidance that came while the model answered is read before the answer stands: the answer is kept as interim and the turn
 			// goes on to its next step, where the guidance is read
 			if r.guided() {
 				reply.FinishReason = steeredReply
 				if th.held {
-					a.transform(ctx, settings, reply)
+					a.transformHeld(ctx, settings, th, reply)
 				}
 				if err := a.append(store, r, reply); err != nil {
 					return err
@@ -779,14 +1129,18 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			// A reply with nothing in it is helped to something, asked again, handed to a fallback model or ends the reply, before anything
 			// else weighs it
-			switch step, err := a.blank(ctx, store, r, settings, th, &blank, route, response, reply, history); {
+			switch got, err := a.blank(ctx, store, r, settings, th, &blank, route, response, reply, history); {
 			case err != nil:
 				return err
-			case step == blankAgain:
+			case got == blankAgain:
 				continue
-			case step == blankDone && engine != nil:
+			case got == blankSwitched:
+				// The fallback hop is a provider switch, not a model turn: it takes no step
+				step--
+				continue
+			case got == blankDone && engine != nil:
 				return a.finished(ctx, r, settings, cenv, engine)
-			case step == blankDone:
+			case got == blankDone:
 				return nil
 			}
 			// A reply that only says what the model will do, or that ends the work on a fragment, is sent back to work before it stands
@@ -805,17 +1159,24 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				reply.FinishReason = reason
 				if th.held {
 					// A held turn shows no answer the hooks did not rewrite, the one it holds back meanwhile included
-					a.transform(ctx, settings, reply)
+					a.transformHeld(ctx, settings, th, reply)
 				}
 				if err := a.append(store, r, reply); err != nil {
 					return err
 				}
-				if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: gate, Display: "hidden"}); err != nil {
+				// The nudge lives within its turn, and the model is not sent it once a later turn started
+				if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: gate, Display: "hidden",
+					Category: scaffoldRow}); err != nil {
 					return err
 				}
 				interim = cmp.Or(strings.TrimSpace(reply.GetText()), interim)
 				continue
 			}
+			// A reply blank helped to something ends the turn for its reason, and one that repeats text the windows were shown says so
+			if blank.exit != "" {
+				th.exit = blank.exit
+			}
+			th.reused = blank.reused
 			if err := a.answer(ctx, store, r, settings, reply); err != nil {
 				return err
 			}
@@ -824,25 +1185,59 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			return nil
 		}
-		a.interim(ctx, settings, th, route, reply)
+		// A call landed: the reminders to go on from reasoning start over with the retries they spent, the nudge after tool results may
+		// come again for a later round, and the count of replies that announced a call without one starts over
+		blank.landed()
+		droppedCalls = 0
+		// The words the unfinished reply before said already were told to the stream observers, so they are not told again
+		var words interimWords
+		if repeatsUnfinished(history, reply) {
+			if th.held && strings.TrimSpace(transport.StripReasoning(reply.GetText())) != "" {
+				reply.Display = "withheld"
+			}
+		} else {
+			words = heldInterim(r, settings, th, reply)
+		}
 		if err := a.append(store, r, reply); err != nil {
 			return err
 		}
-		used := step + 1
-		x := &executor{a: a, r: r, env: env, tools: byName, guard: guard, batch: batch, single: single,
+		a.interim(ctx, settings, th, route, words)
+		if engine != nil {
+			// A compaction the session nears is prepared while the tools run, over the history through the reply that called them
+			current, err := store.Messages(ctx, r.sessionID(), sessions.Model)
+			if err != nil {
+				return err
+			}
+			engine.Prepare(a.ctx, cenv, current, "tool-batch")
+		}
+		// A reply whose calls all go to tools that take no step, such as code that calls other tools itself, gives the turn its step back
+		stepless := a.stepless(reply.GetToolCalls(), byName)
+		// The step that reads the batch's results, as the step budget stands when it starts (upstream counts the call it is about to make)
+		next := step + 2
+		if stepless {
+			next--
+		}
+		x := &executor{a: a, r: r, env: env, tools: byName, guard: guard, batch: batch, single: single, tally: &th.tally, asking: asking,
 			commit: func(message *sessionsv1.Message) error { return a.append(store, r, message) },
 			tail: func() string {
-				// What a language server found in the edits of the batch after their results returned goes first
-				notes := a.tools.Notes(ctx, r.sessionID(), time.Time{})
+				// The notes of what went live while the batch ran go first, each delivered once, then what a language server found in the
+				// edits of the batch after their results returned
+				var notes []string
+				if live := r.takeLive(); live != "" {
+					notes = append(notes, live)
+				}
+				notes = append(notes, a.tools.Notes(ctx, r.sessionID(), time.Time{})...)
 				if budget > 0 && !wrapped && time.Since(started) >= budget*4/5 {
 					wrapped = true
 					log.Info().Str("session", r.sessionID()).Dur("budget", budget).Dur("elapsed", time.Since(started).Round(time.Second)).
 						Msg("Run budget wrap-up notice injected")
 					notes = append(notes, runBudgetWrapup)
 				}
-				if ratio > 0 && ratio < 1 && limit > 1 && !warned && float64(used) >= math.Min(ratio*float64(limit), float64(limit-1)) {
+				// Results a stop cut short urge no more work, and a step past the limit is never taken
+				if ctx.Err() == nil && ratio > 0 && ratio <= 1 && limit > 1 && !warned && next <= limit &&
+					float64(next) >= math.Min(ratio*float64(limit), float64(limit-1)) {
 					warned = true
-					notes = append(notes, fmt.Sprintf(budgetWarning, used, limit)+a.tools.Remind(ctx, env, used, limit))
+					notes = append(notes, fmt.Sprintf(budgetWarning, next, limit)+a.tools.Remind(ctx, env, next, limit))
 				}
 				return strings.Join(notes, "\n\n")
 			}}
@@ -859,14 +1254,22 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			title := a.toolTitle(halt.tool)
 			a.tell(r, haltNotice(*halt, title))
 			th.exit = "guardrail_halt"
+			// The turn's result keeps the guardrails' verdict that stopped it
+			r.mu.Lock()
+			if claim := r.claimed; claim != nil {
+				claim.kept.guardrail = guardrailOf(halt)
+			}
+			r.mu.Unlock()
 			return a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: haltReply(*halt, title)})
+		}
+		if stepless {
+			step--
 		}
 		if engine != nil {
 			current, err := store.Messages(ctx, r.sessionID(), sessions.Model)
 			if err != nil {
 				return err
 			}
-			engine.Prepare(a.ctx, cenv, current, "tool-batch")
 			pressure, _ := r.pressure(current, noted(built.messages(route, primary), current), sent(current), definitions)
 			if reply, err := a.postTool(ctx, r, settings, cenv, engine, pressure); err != nil {
 				return err
@@ -874,89 +1277,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				return a.ending(r, reply)
 			}
 		}
+		// The turn goes on past the round's results, which counts as progress and is what a subagent shows it doing
+		r.touch(fmt.Sprintf("tool results posted, continuing iteration #%d", th.calls))
 	}
-}
-
-// Asks the model, retrying where that can help. A failure retries cannot fix, or that outlasts them, moves the session to the next model
-// of its fallback chain and asks that one. Gives the reply and the route that gave it
-func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
-	build func(provider.Instance, provider.Route) *provider.Request) (*provider.Response, provider.Route, error) {
-	// A route refusing the reasoning asked for is asked once more without it
-	reasoned := false
-	for {
-		client, err := a.transports.Client(route)
-		if err != nil {
-			return nil, route, err
-		}
-		started := time.Now()
-		request := build(instance, route)
-		a.unheard(r)
-		response, exhausted, err := a.complete(ctx, r, client, instance.Spec, request)
-		if err == nil {
-			a.countUsage(r, route, "", response.Usage, time.Since(started))
-			// A wire that tells no answer as it opens still has its headers read once the call ends
-			if !a.heard(r) {
-				a.capture(r, route, response.Header)
-			}
-			r.mu.Lock()
-			r.asked, r.served = route.Model, response.Model
-			r.mu.Unlock()
-			// A faster tier the provider refused for the model on the account is left out of the session's requests for a while
-			a.served(r, route, request, response)
-			return response, route, nil
-		}
-		if ctx.Err() != nil {
-			return nil, route, err
-		}
-		if !reasoned && a.refuseReasoning(r, settings, route, err) {
-			reasoned = true
-			// The request asked again carries the effort the route takes
-			a.recordRoute(ctx, r, settings, instance, route)
-			continue
-		}
-		reason := fallbackReason(err, exhausted)
-		if reason == "" && safetyFallback(err) {
-			// A safety filter judges the whole conversation the same way each time, so its refusal moves the session to its next fallback
-			// model at once
-			reason = safetyReason
-		}
-		if reason == "" {
-			return nil, route, err
-		}
-		if len(a.chain(settings)) > 0 {
-			a.tell(r, cmp.Or(failureLabel(err, exhausted), "The provider failed")+". Trying a fallback model.")
-		}
-		if !a.failover(ctx, r, settings, route, err, reason) {
-			if reason == billingReason {
-				return nil, route, a.billing(route, err)
-			}
-			return nil, route, err
-		}
-		r.restart()
-		instance, route, err = a.step(ctx, r)
-		// A main route that can't be had before any request goes out moves the session onto its fallback chain
-		if err != nil && a.unroutable(ctx, r, settings, err) {
-			instance, route, err = a.step(ctx, r)
-		}
-		if err != nil {
-			return nil, route, err
-		}
-		a.recordRoute(ctx, r, settings, instance, route)
-	}
-}
-
-// What the turn says before it falls back: that retries ran out, or what refused the request
-func failureLabel(err error, exhausted bool) string {
-	failure, ok := errors.AsType[*provider.APIError](err)
-	switch {
-	case !ok:
-		return ""
-	case exhausted:
-		return "The provider still failed after every retry"
-	case failure.StatusCode > 0:
-		return fmt.Sprintf("The provider refused the request with HTTP status %d", failure.StatusCode)
-	}
-	return "The provider refused the request"
 }
 
 // Why a session moves to its next fallback model when the provider's safety filter refused its request
@@ -986,9 +1309,9 @@ func safetyFallback(err error) bool {
 // handed the same conversation again with the next message and the session is not stuck. The message the user sent stays shown, with the
 // notice of the refusal in the language of the session, and the watchers of the session are told what is shown now. It gives the turn's
 // failure with a line that says the message left the conversation, or the failure as it was when nothing was taken out
-func (a *Agent) retainRefused(ctx context.Context, store sessions.Store, r *run, boundary int64, failure error) error {
+func (a *Agent) retainRefused(ctx context.Context, store sessions.Store, r *run, boundary int64, failure error, notice,
+	told string) error {
 	id := r.sessionID()
-	notice := lang.Of(a.speaking(ctx, r)).Copy(refusedNoticeName, refusedNotice)
 	r.writing.Lock()
 	defer r.writing.Unlock()
 	// What the windows show before the retention, against which they are told what changed. A transcript that can't be read is shown to
@@ -1006,8 +1329,7 @@ func (a *Agent) retainRefused(ctx context.Context, store sessions.Store, r *run,
 	if !retained {
 		return failure
 	}
-	failure = fmt.Errorf("%w\nThat message was taken out of the conversation, so the session is not stuck: ask something else to go on. If a "+
-		"later message is refused too, start a new session with /new.", failure)
+	failure = fmt.Errorf("%w\n%s", failure, told)
 	after, err := store.Messages(a.ctx, id, sessions.Display)
 	if err != nil {
 		log.Warn().Str("session", id).Err(err).Msg("Could not read the session after its refused turn was taken out")
@@ -1039,168 +1361,72 @@ func (a *Agent) retainRefused(ctx context.Context, store sessions.Store, r *run,
 	return failure
 }
 
-// Streams one reply, retried after a failure retrying can fix while nothing of it streamed, a stream that broke after part of the reply came
-// given back cut at its length so the turn goes on from it. Whether the failure outlasted every retry. The request hooks hear each attempt,
-// the stream observers each piece, and the plugins that classify failures each failure
-func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, spec provider.Spec, request *provider.Request) (*provider.Response, bool,
-	error) {
-	// The request counts as progress of the turn for as long as it runs, retries and their waits too, as upstream's heartbeat of a
-	// request in flight does, so the liveness watchdog never stops a turn whose model is still answering. A request whose turn was stopped
-	// counts no more
-	running := r.progress.begin()
-	defer running()
-	defer context.AfterFunc(ctx, running)()
-	settings := a.settings(r)
-	retries := settings.GetInt(agentconfig.APIMaxRetries)
-	route := client.Route()
-	th := turningOf(ctx)
-	th.calls++
-	th.request = fmt.Sprintf("%s:api:%d", th.ID, th.calls)
-	request.Classify = a.classifier(ctx, settings, route, request)
-	observed := a.hooks.Has(settings, hooks.StreamStart) || a.hooks.Has(settings, hooks.StreamDelta) || a.hooks.Has(settings, hooks.StreamEnd)
-	reasoning := a.hooks.StreamsReasoning(settings)
-	base := th.stream(route, request.Model)
-	for attempt := 0; ; attempt++ {
-		streamed := false
-		var partial partialStream
-		started := time.Now()
-		var first *time.Time
-		a.preRequest(ctx, settings, th, route, request, attempt, started)
-		if observed {
-			a.hooks.Stream(ctx, settings, hooks.Started{Stream: base})
-		}
-		th.calling = true
-		// What runs inside the call, such as what stands on the wire, reads the request it is of from the turn on its context
-		response, err := client.Stream(th.bind(ctx), request, func(event provider.StreamEvent) error {
-			// Only part of the reply counts as streamed: a line about the request leaves it free to be sent again
-			streamed = streamed || event.Delivers()
-			if event.Delivers() && first == nil {
-				now := time.Now()
-				first = &now
-			}
-			switch event.Kind {
-			case provider.EventOpened:
-				a.opened(r, route, event)
-			case provider.EventTextDelta:
-				partial.text.WriteString(event.Text)
-				if !th.held {
-					r.delta(event.Text, "")
-				}
-				if observed {
-					a.hooks.Stream(ctx, settings, hooks.Delta{Stream: base, Text: event.Text, Kind: "text"})
-				}
-			case provider.EventReasoningDelta:
-				r.delta("", event.Text)
-				if reasoning {
-					a.hooks.Stream(ctx, settings, hooks.Delta{Stream: base, Text: event.Text, Kind: "reasoning"})
-				}
-			case provider.EventStatus:
-				if text := strings.TrimSpace(event.Text); text != "" {
-					a.tell(r, text)
-				}
-			case provider.EventWait:
-				r.waiting(event.Text)
-			case provider.EventActivity:
-				r.touch(event.Text)
-			case provider.EventToolStart:
-				if event.Text != "" {
-					partial.tools = append(partial.tools, event.Text)
-				}
-			case provider.EventStep, provider.EventProgress:
-				// What streamed before a step the provider stored is part of that step, so a break after it keeps none of it as the reply
-				if event.Kind == provider.EventStep {
-					partial.text.Reset()
-					partial.tools = nil
-				}
-				folder := ""
-				if request.Session != nil {
-					folder = request.Session.Folder
-				}
-				return a.stepped(r, event, folder)
-			}
-			return nil
-		})
-		// A stop that cut the request short is one during it
-		th.calling = err != nil && ctx.Err() != nil
-		if err == nil {
-			if observed {
-				a.hooks.Stream(ctx, settings, hooks.Ended{Stream: base, Text: response.Message.GetText(), Finished: true})
-			}
-			a.postRequest(ctx, r, settings, th, route, request, response, started, first)
-			return response, false, nil
-		}
-		if observed {
-			a.hooks.Stream(ctx, settings, hooks.Ended{Stream: base, Error: hooks.Optional(err.Error())})
-		}
-		a.requestFailed(ctx, settings, th, route, request, err, attempt, started)
-		failure, ok := errors.AsType[*provider.APIError](err)
-		if streamed && ctx.Err() == nil {
-			// What came of the reply stays, and the turn asks the model to go on from it
-			if cut := a.salvage(r, settings, failure, &partial, err); cut != nil {
-				return cut, false, nil
-			}
-			return nil, false, err
-		}
-		if !ok || !failure.Retryable() {
-			return nil, false, err
-		}
-		// A kind with a schedule of its own for this refusal, such as an overload it reports, waits as it says
-		retry := spec.Retry(route, a.facts(ctx, settings, route), failure, attempt+1, retryWait(failure, attempt), retries)
-		var resets time.Time
-		limited := failure.Kind == provider.ErrRateLimit
-		if limited && failure.RetryAfter > 0 {
-			resets = time.Now().Add(failure.RetryAfter)
-		}
-		giveUp := func(tries int) (*provider.Response, bool, error) {
-			log.Error().Msgf("API call failed after %d retries. %s | provider=%s model=%s msgs=%d", attempt, err, route.Provider,
-				request.Model, len(request.Messages))
-			return nil, true, &exhausted{failure: failure, label: a.providerTitle(settings, route.Provider), tries: tries, resets: resets,
-				dropping: dropping(failure), alone: len(a.chain(settings)) == 0}
-		}
-		// A limit that lifts long after every retry could wait fails at once, so a fallback takes over or the user hears when it lifts
-		if limited && failure.RetryAfter > 2*retryAfterCap {
-			return giveUp(attempt + 1)
-		}
-		if attempt >= retry.Retries {
-			return giveUp(attempt + 1)
-		}
-		// The wait shows in place of the request's line while it lasts
-		r.waiting(retry.Line(attempt + 1))
-		log.Warn().Msgf("Retrying API call in %ss (attempt %d/%d) provider=%s model=%s policy=%s error=%s",
-			strconv.FormatFloat(retry.Wait.Seconds(), 'f', -1, 64), attempt+1, retry.Retries, route.Provider, request.Model, retry.Policy,
-			err)
-		select {
-		case <-ctx.Done():
-			r.waiting("")
-			return nil, false, ctx.Err()
-		case <-time.After(retry.Wait):
-		}
-		r.waiting("")
+// standHeld makes the answer the turn held back the reply it ends with. The transform_llm_output hooks rewrite it where the turn is not
+// held (a held turn's was rewritten as it was kept), the settlement of the turn's claim keeps whether they did, and the footer of the files
+// the turn changed follows it. The session's last row before the nudges that sent it back to work takes the rewrite in its place. A session
+// that ends elsewhere, such as on the results of calls the model made after it, is closed with the answer, so a reply the user is given
+// always has its row (upstream _persist_step, _store_rewrite_on_tail, _close_transcript_tail)
+func (a *Agent) standHeld(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, interim string) error {
+	if interim == "" {
+		return nil
 	}
-}
-
-// Longest wait a provider's Retry-After is followed for
-const retryAfterCap = 600 * time.Second
-
-// Wait before the next try of a failed request: what the provider asked, within the cap, otherwise two seconds doubling with each try up to
-// a minute, with up to half of it again at random so retries of many sessions spread out
-func retryWait(failure *provider.APIError, attempt int) time.Duration {
-	if failure.RetryAfter > 0 {
-		return min(failure.RetryAfter, retryAfterCap)
+	history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
+	if err != nil {
+		return err
 	}
-	delay := min(2*time.Second<<min(attempt, 10), time.Minute)
-	return delay + time.Duration(rand.Float64()*0.5*float64(delay))
+	// The nudges that sent the answer back to work leave what a later turn is sent, so the row before them is the session's last
+	var last *sessionsv1.Message
+	for _, m := range slices.Backward(history) {
+		if m.GetCategory() != scaffoldRow {
+			last = m
+			break
+		}
+	}
+	answer := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: interim}
+	th.final = interim
+	if !th.held {
+		original, changed := a.transform(ctx, settings, answer)
+		r.mu.Lock()
+		if c := r.claimed; c != nil {
+			c.kept.transformed, c.kept.original = changed, original
+		}
+		r.mu.Unlock()
+	}
+	if last == nil || last.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || len(last.GetToolCalls()) > 0 || strings.TrimSpace(last.GetText()) != interim {
+		a.footed(ctx, r, settings, answer)
+		return a.append(store, r, answer)
+	}
+	if answer.GetText() != interim {
+		// The model is sent its own words, as with any reply the hooks rewrote
+		rewritten := contexts.Copy(last)
+		rewritten.Text, rewritten.Sent = answer.GetText(), cmp.Or(last.GetSent(), last.GetText())
+		rewritten.Id, rewritten.Uid, rewritten.Version, rewritten.Time, rewritten.Restored = 0, "", "", nil, false
+		if err := a.append(store, r, rewritten); err != nil {
+			return err
+		}
+		if err := a.retire(store, r, last); err != nil {
+			return err
+		}
+	}
+	// The row keeps the answer as the windows showed it, and the reply the turn ends with names the files it changed
+	a.footed(ctx, r, settings, answer)
+	return nil
 }
 
 // The model's last word at the step limit: asked to sum up what it did without calling more tools, its answer stored as the turn's reply.
 // It is asked as each step of the turn asks: over the messages as a step sends them, with the fields, the output room and the session a
 // step's request carries
 func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, settings *config.Config, env *tools.Env, session *sessionsv1.Session,
-	built *system, definitions []map[string]any, limit int, searching string, deadline time.Time) error {
+	built *system, definitions []map[string]any, limit int, searching string, deadline time.Time, anchor string, own bool,
+	started time.Time) error {
 	// The one line where the reply stopped. The count is the limit in force for the run, a subagent's own in a subagent
 	a.tell(r, fmt.Sprintf("The reply stopped at its limit of %s. Send a message to continue.", strs.Count(limit, "step")))
 	if th := turningOf(ctx); th != nil {
-		th.exit = "budget_exhausted"
+		// The steps the turn took count against the limit, the summary asked for here never (logExit)
+		r.mu.Lock()
+		used := min(r.step, limit)
+		r.mu.Unlock()
+		th.exit = fmt.Sprintf("%s(%d/%d)", agentfailure.ExitSteps, used, limit)
 	}
 	if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: summaryRequest, Display: "hidden"}); err != nil {
 		return err
@@ -1225,7 +1451,8 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 	// The images the replay keeps and the provider takes, the messages the context engine picks, a chat app's newest alone
 	cenv := a.contextEnv(ctx, r, settings, instance, route, env.Aux)
 	engine := a.engine(r, cenv)
-	messages := r.outgoing(sent(env.Aux.Shown(ctx, history, settings.GetInt(agentconfig.ReplayImages))))
+	messages := a.evictImages(r, r.outgoing(sent(env.Aux.Shown(ctx, a.replaying(history, anchor, own, started),
+		settings.GetInt(agentconfig.ReplayImages)))))
 	if engine != nil {
 		messages = selected(r, engine, messages, history, cenv.Window)
 	}
@@ -1239,11 +1466,13 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 			if route.Mode == provider.ModeCodexResponses || route.Mode == provider.ModeAnthropicMessages {
 				offer = nil
 			}
-			return &provider.Request{Model: route.Model, Messages: append(noted(built.messages(route, primary), history), messages...), Tools: offer,
-				Temperature: r.actingTemperature(), MaxTokens: r.outputCap(instance.Spec.DefaultMaxTokens),
+			outgoing := a.healRequest(r, settings, a.routeImages(r, instance.Spec, append(noted(built.messages(route, primary), history), messages...)))
+			return &provider.Request{Model: route.Model, Messages: outgoing, Tools: offer,
+				Temperature: r.actingTemperature(), MaxTokens: r.recovery.takeAfford(r.outputCap(instance.Spec.DefaultMaxTokens)),
 				Reasoning: provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, a.effort(r))}, SessionID: r.sessionID(), CacheScope: a.cacheScope(ctx, r),
 				StaticSystemPrefix: built.static, WebSearch: searching, Extra: a.requestFields(r, settings, route, engine), Config: settings,
-				Deadline: deadline, Source: surfaceOf(session), Session: a.hosting(r, env, store)}
+				Deadline: deadline, Source: surfaceOf(session), SessionSystem: built.session(route, primary), CacheTier: a.cacheTier(r),
+				Sending: a.sending(r, route), Session: a.hosting(r, env, store), DataUse: contexts.DataUse(slices.Concat(history, outgoing))}
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1253,30 +1482,93 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 			text = ""
 			break
 		}
-		if text = strings.TrimSpace(thinkBlocks.ReplaceAllString(response.Message.GetText(), "")); text != "" {
+		if text = strings.TrimSpace(transport.StripReasoning(response.Message.GetText())); text != "" {
 			break
 		}
 	}
 	// A summary the model could not give keeps the history whole for the model, and shows nothing past the line before
 	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text)}
 	if text == "" {
-		reply.Text, reply.Display = emptySummary, "hidden"
+		reply.Text, reply.Display = agentfailure.Site(agentfailure.NoSummary, agentfailure.Fields{Limit: limit}), "hidden"
 	}
 	return a.answer(ctx, store, r, settings, reply)
 }
 
-// Messages as the model is sent them: a message's text in place of what it shows when the two differ
-func sent(messages []*sessionsv1.Message) []*sessionsv1.Message {
-	out := make([]*sessionsv1.Message, len(messages))
-	for i, m := range messages {
-		out[i] = m
-		if text := contexts.Text(m); text != m.GetText() {
-			copied := proto.CloneOf(m)
-			copied.Text = text
-			out[i] = copied
+// History a request replays: the rows from before the turn cleaned by contexts.Canonical at the turn's start, the turn's own rows as written.
+// The split is by the anchor's uid, which a compaction's copy of the row keeps: the turn's own message, left out of the cleaned rows (own),
+// or the newest row from before a turn that stored none. With the anchor gone nothing is cleaned
+func (a *Agent) replaying(history []*sessionsv1.Message, anchor string, own bool, started time.Time) []*sessionsv1.Message {
+	split := 0
+	if at := slices.IndexFunc(history, func(m *sessionsv1.Message) bool { return m.GetUid() == anchor }); anchor != "" && at >= 0 {
+		split = at
+		if !own {
+			split++
 		}
 	}
+	return slices.Concat(contexts.Canonical(history[:split:split], a.effectOf, started), history[split:])
+}
+
+// Whether the reply carries a checkpoint of the provider's own compaction, in a carrier of the wire that answered it
+func (a *Agent) checkpointed(reply *sessionsv1.Message) bool {
+	for key, carrier := range reply.GetCarriers() {
+		if a.transports.Shedder(key, carrier) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Messages as the model is sent them: a message's text in place of what it shows when the two differ, and without what the user typed of
+// a message a pre_llm_call hook withheld. A nudge that lives within its turn is left out once a later turn started
+func sent(messages []*sessionsv1.Message) []*sessionsv1.Message {
+	// The newest message of the user that is neither such a nudge nor guidance given while a turn ran
+	start := -1
+	for i, m := range slices.Backward(messages) {
+		if m.GetRole() == sessionsv1.Role_ROLE_USER && m.GetCategory() != scaffoldRow && m.GetDisplay() != "steer" {
+			start = i
+			break
+		}
+	}
+	out := make([]*sessionsv1.Message, 0, len(messages))
+	for i, m := range messages {
+		if i < start && m.GetCategory() == scaffoldRow {
+			continue
+		}
+		if text := contexts.Text(m); text != m.GetText() || m.GetWithheld() != "" {
+			copied := proto.CloneOf(m)
+			copied.Text, copied.Withheld = text, ""
+			m = copied
+		}
+		out = append(out, m)
+	}
 	return out
+}
+
+// Whether every call of a reply that ran goes to a tool that takes no step, a tool_call of one tool judged by that tool. A call of a tool the
+// turn does not offer ran nothing and is not weighed. false for a reply none of whose calls ran
+func (a *Agent) stepless(calls []*sessionsv1.ToolCall, offered map[string]tools.Def) bool {
+	ran := 0
+	for _, call := range calls {
+		if _, ok := offered[call.GetName()]; !ok {
+			continue
+		}
+		name, _ := tools.Called(call.GetName(), call.GetArguments())
+		if def, ok := a.tools.Def(name); !ok || !def.Stepless {
+			return false
+		}
+		ran++
+	}
+	return ran > 0
+}
+
+// Whether the words the windows show of a reply are those of the unfinished reply the session stored last, which the stream observers
+// were told already
+func repeatsUnfinished(history []*sessionsv1.Message, reply *sessionsv1.Message) bool {
+	if len(history) == 0 {
+		return false
+	}
+	last, seen := history[len(history)-1], unfinishedText(reply)
+	return seen != "" && last.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && last.GetFinishReason() == "incomplete" && unfinishedText(last) == seen
 }
 
 // Text the model was sent of a message, what it shows when it was sent that
@@ -1330,7 +1622,7 @@ func capDelegations(calls []*sessionsv1.ToolCall, limit int) []*sessionsv1.ToolC
 func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *config.Config, final string,
 	verdicts, nudges, hooked, held *int) (string, string) {
 	_, route, _ := a.currentBy(r, a.viewing(r))
-	if gate := a.tools.Hold(ctx, env, tools.Ending{Session: r.sessionID(), Platform: env.Platform, Model: route.Model, Attempt: *held,
+	if gate := a.tools.Hold(ctx, env, tools.Ending{Session: r.sessionID(), Platform: env.Platform, Model: route.Model, Attempt: *held, DataUse: turningOf(ctx).dataUse(),
 		Final: final}); gate != "" {
 		*held++
 		log.Debug().Str("session", r.sessionID()).Msgf("turn held open (attempt %d)", *held)
@@ -1359,7 +1651,7 @@ func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *
 		}
 	}
 	nudge := a.tools.Continue(ctx, env, tools.Ending{Session: r.sessionID(), Platform: env.Platform, Model: route.Model,
-		Coding: agentprompt.Coding(settings, env.Platform, env.Cwd), Attempt: *hooked, Final: final, Changed: edited})
+		Coding: agentprompt.Coding(settings, env.Platform, env.Cwd), Attempt: *hooked, Final: final, Changed: edited, DataUse: turningOf(ctx).dataUse()})
 	if nudge == "" {
 		return "", ""
 	}
@@ -1371,7 +1663,7 @@ func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *
 
 // Whether an answer ends asking the user something: its last line, past any closing marks, ends on a question mark
 func asksPerson(final string) bool {
-	lines := strings.Split(strings.TrimSpace(thinkBlocks.ReplaceAllString(final, "")), "\n")
+	lines := strings.Split(strings.TrimSpace(transport.StripReasoning(final)), "\n")
 	last := strings.TrimRight(strings.TrimSpace(lines[len(lines)-1]), "*_`\"')]” ")
 	return strings.HasSuffix(last, "?") || strings.HasSuffix(last, "？")
 }
@@ -1543,8 +1835,13 @@ func (a *Agent) persist(store sessions.Store, r *run, message *sessionsv1.Messag
 	}
 	// Each text of the row is stored as UTF-8, the reasoning of every role kept as the store's own append keeps it
 	for _, text := range []*string{&message.ToolCallId, &message.ToolName, &message.FinishReason, &message.Reasoning, &message.Sent,
-		&message.Display, &message.PlatformId, &message.Shown} {
+		&message.Display, &message.PlatformId, &message.Shown, &message.Withheld, &message.Category} {
 		*text = strings.ToValidUTF8(*text, "�")
+	}
+	for _, texts := range [][]string{message.GetDataUse(), message.GetCommentary()} {
+		for i, text := range texts {
+			texts[i] = strings.ToValidUTF8(text, "�")
+		}
 	}
 	if !blind && len(result.Annotations) == 1 && result.Annotations[0].Row != nil {
 		annotate(message, result.Annotations[0])

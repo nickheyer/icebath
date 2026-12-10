@@ -316,6 +316,23 @@ message Message {
   // What a model that receives the message must guarantee for the data it holds, such as the requirements of a connector's tool result. It
   // is never sent to a model. A write keeps it in the display metadata of the stored message, and a read gives it back
   repeated string data_use = 44;
+  // What the user typed of a message a pre_llm_call hook withheld. It is never sent to a model. A write keeps it in the display
+  // metadata of the stored message, and a read gives it back
+  string withheld = 45;
+  // Reasoning tokens the provider reported for an agent reply, 0 when not known. A write keeps it in the display metadata of the stored
+  // message, and a read gives it back
+  int64 reasoning_tokens = 46;
+  // A tool result the compressor cut to an excerpt before the model read it. A write keeps it in the display metadata of the stored
+  // message, and a read gives it back
+  bool unread_excerpt = 47;
+  // Messages the model wrote while it worked, as the transport read them. They are never sent to a model. A write keeps them in the
+  // display metadata of the stored message, and a read gives them back
+  repeated string commentary = 48;
+  // The reasoning without the commentary lines, made when the message is read and never stored
+  string shown_reasoning = 49;
+  // What kind of row it is where the display alone does not say: diagnostic for a hidden early warning about background work, scaffold
+  // for a nudge that lives within its turn, promoted for an answer taken from the model's reasoning. Empty for any other message
+  string category = 50;
 }
 
 // Text that looks like instructions slipped in by someone else, found by the scanner in what the agent read
@@ -382,6 +399,16 @@ message Retired {
   // The record of the carrying message's own stored message, taken before a fold rewrote its text. It is not one of the messages that
   // unnamed counts
   bool own = 5;
+}
+
+// Who wrote the user side of a turn when it is not the person at the window, such as another bot whose message a relay passes on
+message Author {
+  // Their id and name as the sender gives them, cleaned
+  string id = 1;
+  string name = 2;
+  // A bot wrote it, and its place in a chain of bots writing to each other, from 1 to 1000. 0 outside a chain
+  bool bot = 3;
+  int32 hops = 4;
 }
 
 // Which sessions a listing, prune, archive or export takes. Unset fields match every session

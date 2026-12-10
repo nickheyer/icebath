@@ -112,6 +112,10 @@ func (s sections) agent(values *config.Config) config.Section {
 					config.Option{Value: ThinkingFolded, Title: "Collapsed", About: "Click to expand"},
 					config.Option{Value: ThinkingOpen, Title: "Expanded"},
 				)},
+			{Key: ShowCommentary, Title: "Show commentary", About: "Show the notes a model writes between steps in the transcript.",
+				Help: "When off, those notes stay part of the model's reasoning.", Default: true},
+			{Key: QuietWarnings, Title: "Hide warnings in windows", About: "Keep background warnings out of windows, though the agent still reads them.",
+				Help: "The reply the agent gives to such a warning is hidden with it.", Default: false, Apply: config.NextMessage},
 			{Key: Splash, Title: "Splash", About: "Show the backdrop when a new session opens.", Default: false},
 			{Key: TurnSummary, Title: "Reply summary", About: "Show a summary of actions and elapsed time after each reply.",
 				Help: "Includes edits, commands, reads, searches, elapsed time, tokens and cost. Appears when a reply uses tools or takes at least 2 seconds.", Default: true, Advanced: true},
@@ -178,6 +182,9 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: TurnLiveness, Title: "Stall limit", About: "Time without progress before a reply is stopped.",
 				Help:    "The stopped reply lets go of the session so it can be taken up again. Set 0 to never stop a reply this way.",
 				Default: 10 * time.Minute, Min: config.Bound(0), Apply: config.NextMessage, Advanced: true},
+			{Key: TurnLivenessPoll, Title: "Stall check", About: "How often a running reply is checked for progress.",
+				Help: "A shorter interval notices a stalled reply sooner.", Default: 15 * time.Second, Min: config.Bound(10 * time.Millisecond),
+				Apply: config.NextMessage, Advanced: true},
 			{Key: BudgetWarning, Title: "Step warning", About: "Percentage of the step limit that triggers a reminder to save progress.",
 				Default: 0.0, Empty: true, Counts: config.Share, Least: config.Num(0.01), Most: config.Num(1), Apply: config.NextMessage, Advanced: true},
 			{Key: StallGuards, Title: "Stop when stuck", About: "Stop repeated tool calls that make no progress.",
@@ -194,12 +201,18 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: EmptyThreshold, Title: "Retry cost limit", About: "Cost per attempt in dollars that limits a blank reply to one retry.",
 				Help: "Each retry is billed in full. Large contexts can be expensive.", Default: 0.25, Counts: "dollars",
 				Least: config.Num(0.01), Apply: config.NextMessage, Advanced: true},
+			{Key: HealEscalation, Title: "Repair alarm", About: "Repairs of blank messages within ten minutes before the session is warned.",
+				Help: "A session that keeps needing repairs has a damaged transcript and is better started anew. Set 0 to never warn.", Default: 3,
+				Counts: "repairs", Least: config.Num(0), Clamp: true, Apply: config.NextMessage, Advanced: true},
 			{Key: ToolBatchTimeout, Title: "Tool batch limit", About: "Timeout for parallel tool calls.",
 				Default: ToolLimit, Empty: true, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
 			{Key: ToolCallTimeout, Title: "Single tool limit", About: "Timeout for a single tool call.", Default: time.Duration(0),
 				Empty: true, Follows: ToolBatchTimeout, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
 			{Key: ClarifyTimeout, Title: "Response timeout", About: "Time allowed to answer the agent's question.", Default: 90 * time.Second,
 				Empty: true, Min: config.Bound(time.Second), Advanced: true},
+			{Key: DumpRequests, Title: "Save model requests", About: "Write each model request to a file before it is sent.",
+				Help:    "A request that fails for good is saved whether this is on or not. Files hold the whole prompt, with keys masked, in the logs folder of the profile.",
+				Default: false, Env: []string{"ICEBATH_DUMP_REQUESTS"}, Apply: config.NextMessage, Advanced: true},
 		},
 	}
 }
@@ -330,7 +343,7 @@ func BusyChoices() []config.Option {
 	return []config.Option{
 		{Value: BusySteer, Title: "Steer", About: "The agent and any subagents read your message at their next step"},
 		{Value: BusyQueue, Title: "Queue", About: "Queue your message until the reply ends"},
-		{Value: BusyInterrupt, Title: "Interrupt", About: "Stop the reply and send your message now"},
+		{Value: BusyInterrupt, Title: "Interrupt", About: "Interrupt the reply with your message right away"},
 	}
 }
 

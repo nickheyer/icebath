@@ -1140,7 +1140,24 @@ type Message struct {
 	CompactedMessages int32 `protobuf:"varint,43,opt,name=compacted_messages,json=compactedMessages,proto3" json:"compacted_messages,omitempty"`
 	// What a model that receives the message must guarantee for the data it holds, such as the requirements of a connector's tool result. It
 	// is never sent to a model. A write keeps it in the display metadata of the stored message, and a read gives it back
-	DataUse       []string `protobuf:"bytes,44,rep,name=data_use,json=dataUse,proto3" json:"data_use,omitempty"`
+	DataUse []string `protobuf:"bytes,44,rep,name=data_use,json=dataUse,proto3" json:"data_use,omitempty"`
+	// What the user typed of a message a pre_llm_call hook withheld. It is never sent to a model. A write keeps it in the display
+	// metadata of the stored message, and a read gives it back
+	Withheld string `protobuf:"bytes,45,opt,name=withheld,proto3" json:"withheld,omitempty"`
+	// Reasoning tokens the provider reported for an agent reply, 0 when not known. A write keeps it in the display metadata of the stored
+	// message, and a read gives it back
+	ReasoningTokens int64 `protobuf:"varint,46,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
+	// A tool result the compressor cut to an excerpt before the model read it. A write keeps it in the display metadata of the stored
+	// message, and a read gives it back
+	UnreadExcerpt bool `protobuf:"varint,47,opt,name=unread_excerpt,json=unreadExcerpt,proto3" json:"unread_excerpt,omitempty"`
+	// Messages the model wrote while it worked, as the transport read them. They are never sent to a model. A write keeps them in the
+	// display metadata of the stored message, and a read gives them back
+	Commentary []string `protobuf:"bytes,48,rep,name=commentary,proto3" json:"commentary,omitempty"`
+	// The reasoning without the commentary lines, made when the message is read and never stored
+	ShownReasoning string `protobuf:"bytes,49,opt,name=shown_reasoning,json=shownReasoning,proto3" json:"shown_reasoning,omitempty"`
+	// What kind of row it is where the display alone does not say: diagnostic for a hidden early warning about background work, scaffold
+	// for a nudge that lives within its turn, promoted for an answer taken from the model's reasoning. Empty for any other message
+	Category      string `protobuf:"bytes,50,opt,name=category,proto3" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1481,6 +1498,48 @@ func (x *Message) GetDataUse() []string {
 		return x.DataUse
 	}
 	return nil
+}
+
+func (x *Message) GetWithheld() string {
+	if x != nil {
+		return x.Withheld
+	}
+	return ""
+}
+
+func (x *Message) GetReasoningTokens() int64 {
+	if x != nil {
+		return x.ReasoningTokens
+	}
+	return 0
+}
+
+func (x *Message) GetUnreadExcerpt() bool {
+	if x != nil {
+		return x.UnreadExcerpt
+	}
+	return false
+}
+
+func (x *Message) GetCommentary() []string {
+	if x != nil {
+		return x.Commentary
+	}
+	return nil
+}
+
+func (x *Message) GetShownReasoning() string {
+	if x != nil {
+		return x.ShownReasoning
+	}
+	return ""
+}
+
+func (x *Message) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
 }
 
 // Text that looks like instructions slipped in by someone else, found by the scanner in what the agent read
@@ -1894,6 +1953,77 @@ func (x *Retired) GetOwn() bool {
 	return false
 }
 
+// Who wrote the user side of a turn when it is not the person at the window, such as another bot whose message a relay passes on
+type Author struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Their id and name as the sender gives them, cleaned
+	Id   string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// A bot wrote it, and its place in a chain of bots writing to each other, from 1 to 1000. 0 outside a chain
+	Bot           bool  `protobuf:"varint,3,opt,name=bot,proto3" json:"bot,omitempty"`
+	Hops          int32 `protobuf:"varint,4,opt,name=hops,proto3" json:"hops,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Author) Reset() {
+	*x = Author{}
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Author) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Author) ProtoMessage() {}
+
+func (x *Author) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Author.ProtoReflect.Descriptor instead.
+func (*Author) Descriptor() ([]byte, []int) {
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Author) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Author) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Author) GetBot() bool {
+	if x != nil {
+		return x.Bot
+	}
+	return false
+}
+
+func (x *Author) GetHops() int32 {
+	if x != nil {
+		return x.Hops
+	}
+	return 0
+}
+
 // Which sessions a listing, prune, archive or export takes. Unset fields match every session
 type Filter struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -1964,7 +2094,7 @@ type Filter struct {
 
 func (x *Filter) Reset() {
 	*x = Filter{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[11]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1976,7 +2106,7 @@ func (x *Filter) String() string {
 func (*Filter) ProtoMessage() {}
 
 func (x *Filter) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[11]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1989,7 +2119,7 @@ func (x *Filter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Filter.ProtoReflect.Descriptor instead.
 func (*Filter) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{11}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Filter) GetLimit() int32 {
@@ -2324,7 +2454,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[12]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2336,7 +2466,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[12]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2349,7 +2479,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{12}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CreateRequest) GetDirectory() string {
@@ -2439,7 +2569,7 @@ type ClientEnv struct {
 
 func (x *ClientEnv) Reset() {
 	*x = ClientEnv{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[13]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2451,7 +2581,7 @@ func (x *ClientEnv) String() string {
 func (*ClientEnv) ProtoMessage() {}
 
 func (x *ClientEnv) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[13]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2464,7 +2594,7 @@ func (x *ClientEnv) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientEnv.ProtoReflect.Descriptor instead.
 func (*ClientEnv) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{13}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ClientEnv) GetValues() map[string]string {
@@ -2483,7 +2613,7 @@ type CreateResponse struct {
 
 func (x *CreateResponse) Reset() {
 	*x = CreateResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[14]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2495,7 +2625,7 @@ func (x *CreateResponse) String() string {
 func (*CreateResponse) ProtoMessage() {}
 
 func (x *CreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[14]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2508,7 +2638,7 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
 func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{14}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CreateResponse) GetSession() *Session {
@@ -2527,7 +2657,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[15]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2539,7 +2669,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[15]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2552,7 +2682,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{15}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListRequest) GetFilter() *Filter {
@@ -2579,7 +2709,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[16]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2591,7 +2721,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[16]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2604,7 +2734,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{16}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListResponse) GetSessions() []*Session {
@@ -2653,7 +2783,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[17]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2665,7 +2795,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[17]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2678,7 +2808,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{17}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetRequest) GetId() string {
@@ -2705,7 +2835,7 @@ type GetResponse struct {
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[18]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2717,7 +2847,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[18]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2730,7 +2860,7 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{18}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetResponse) GetSession() *Session {
@@ -2760,7 +2890,7 @@ type ResolveRequest struct {
 
 func (x *ResolveRequest) Reset() {
 	*x = ResolveRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[19]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2772,7 +2902,7 @@ func (x *ResolveRequest) String() string {
 func (*ResolveRequest) ProtoMessage() {}
 
 func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[19]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2785,7 +2915,7 @@ func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveRequest.ProtoReflect.Descriptor instead.
 func (*ResolveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{19}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ResolveRequest) GetRef() string {
@@ -2818,7 +2948,7 @@ type ResolveResponse struct {
 
 func (x *ResolveResponse) Reset() {
 	*x = ResolveResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[20]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2830,7 +2960,7 @@ func (x *ResolveResponse) String() string {
 func (*ResolveResponse) ProtoMessage() {}
 
 func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[20]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2843,7 +2973,7 @@ func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveResponse.ProtoReflect.Descriptor instead.
 func (*ResolveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{20}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ResolveResponse) GetSession() *Session {
@@ -2873,7 +3003,7 @@ type RenameRequest struct {
 
 func (x *RenameRequest) Reset() {
 	*x = RenameRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[21]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2885,7 +3015,7 @@ func (x *RenameRequest) String() string {
 func (*RenameRequest) ProtoMessage() {}
 
 func (x *RenameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[21]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2898,7 +3028,7 @@ func (x *RenameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameRequest.ProtoReflect.Descriptor instead.
 func (*RenameRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{21}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RenameRequest) GetId() string {
@@ -2952,7 +3082,7 @@ type RenameResponse struct {
 
 func (x *RenameResponse) Reset() {
 	*x = RenameResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[22]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2964,7 +3094,7 @@ func (x *RenameResponse) String() string {
 func (*RenameResponse) ProtoMessage() {}
 
 func (x *RenameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[22]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2977,7 +3107,7 @@ func (x *RenameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameResponse.ProtoReflect.Descriptor instead.
 func (*RenameResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{22}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RenameResponse) GetTitle() string {
@@ -3008,7 +3138,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[23]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3020,7 +3150,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[23]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3033,7 +3163,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{23}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *DeleteRequest) GetId() string {
@@ -3088,7 +3218,7 @@ type DeleteResponse struct {
 
 func (x *DeleteResponse) Reset() {
 	*x = DeleteResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[24]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3100,7 +3230,7 @@ func (x *DeleteResponse) String() string {
 func (*DeleteResponse) ProtoMessage() {}
 
 func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[24]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3113,7 +3243,7 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{24}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *DeleteResponse) GetIds() []string {
@@ -3152,7 +3282,7 @@ type MarkRequest struct {
 
 func (x *MarkRequest) Reset() {
 	*x = MarkRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[25]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3164,7 +3294,7 @@ func (x *MarkRequest) String() string {
 func (*MarkRequest) ProtoMessage() {}
 
 func (x *MarkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[25]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3177,7 +3307,7 @@ func (x *MarkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkRequest.ProtoReflect.Descriptor instead.
 func (*MarkRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{25}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *MarkRequest) GetId() string {
@@ -3266,7 +3396,7 @@ type MarkResponse struct {
 
 func (x *MarkResponse) Reset() {
 	*x = MarkResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[26]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3278,7 +3408,7 @@ func (x *MarkResponse) String() string {
 func (*MarkResponse) ProtoMessage() {}
 
 func (x *MarkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[26]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3291,7 +3421,7 @@ func (x *MarkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkResponse.ProtoReflect.Descriptor instead.
 func (*MarkResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{26}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *MarkResponse) GetSession() *Session {
@@ -3326,7 +3456,7 @@ type BranchRequest struct {
 
 func (x *BranchRequest) Reset() {
 	*x = BranchRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[27]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3338,7 +3468,7 @@ func (x *BranchRequest) String() string {
 func (*BranchRequest) ProtoMessage() {}
 
 func (x *BranchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[27]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3351,7 +3481,7 @@ func (x *BranchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BranchRequest.ProtoReflect.Descriptor instead.
 func (*BranchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{27}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BranchRequest) GetId() string {
@@ -3419,7 +3549,7 @@ type BranchResponse struct {
 
 func (x *BranchResponse) Reset() {
 	*x = BranchResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[28]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3431,7 +3561,7 @@ func (x *BranchResponse) String() string {
 func (*BranchResponse) ProtoMessage() {}
 
 func (x *BranchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[28]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3444,7 +3574,7 @@ func (x *BranchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BranchResponse.ProtoReflect.Descriptor instead.
 func (*BranchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{28}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BranchResponse) GetSession() *Session {
@@ -3491,7 +3621,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[29]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3503,7 +3633,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[29]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3516,7 +3646,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{29}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SearchRequest) GetQuery() string {
@@ -3649,7 +3779,7 @@ type SessionScope struct {
 
 func (x *SessionScope) Reset() {
 	*x = SessionScope{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[30]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3661,7 +3791,7 @@ func (x *SessionScope) String() string {
 func (*SessionScope) ProtoMessage() {}
 
 func (x *SessionScope) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[30]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3674,7 +3804,7 @@ func (x *SessionScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionScope.ProtoReflect.Descriptor instead.
 func (*SessionScope) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{30}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SessionScope) GetIds() []string {
@@ -3695,7 +3825,7 @@ type SourceScope struct {
 
 func (x *SourceScope) Reset() {
 	*x = SourceScope{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[31]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3707,7 +3837,7 @@ func (x *SourceScope) String() string {
 func (*SourceScope) ProtoMessage() {}
 
 func (x *SourceScope) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[31]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3720,7 +3850,7 @@ func (x *SourceScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceScope.ProtoReflect.Descriptor instead.
 func (*SourceScope) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{31}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *SourceScope) GetNames() []string {
@@ -3757,7 +3887,7 @@ type Hit struct {
 
 func (x *Hit) Reset() {
 	*x = Hit{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[32]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3769,7 +3899,7 @@ func (x *Hit) String() string {
 func (*Hit) ProtoMessage() {}
 
 func (x *Hit) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[32]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3782,7 +3912,7 @@ func (x *Hit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hit.ProtoReflect.Descriptor instead.
 func (*Hit) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{32}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Hit) GetId() int64 {
@@ -3882,7 +4012,7 @@ type Neighbour struct {
 
 func (x *Neighbour) Reset() {
 	*x = Neighbour{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[33]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3894,7 +4024,7 @@ func (x *Neighbour) String() string {
 func (*Neighbour) ProtoMessage() {}
 
 func (x *Neighbour) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[33]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3907,7 +4037,7 @@ func (x *Neighbour) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Neighbour.ProtoReflect.Descriptor instead.
 func (*Neighbour) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{33}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Neighbour) GetRole() Role {
@@ -3935,7 +4065,7 @@ type SearchResponse struct {
 
 func (x *SearchResponse) Reset() {
 	*x = SearchResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[34]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3947,7 +4077,7 @@ func (x *SearchResponse) String() string {
 func (*SearchResponse) ProtoMessage() {}
 
 func (x *SearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[34]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3960,7 +4090,7 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{34}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SearchResponse) GetHits() []*Hit {
@@ -3989,7 +4119,7 @@ type PromptsRequest struct {
 
 func (x *PromptsRequest) Reset() {
 	*x = PromptsRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[35]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4001,7 +4131,7 @@ func (x *PromptsRequest) String() string {
 func (*PromptsRequest) ProtoMessage() {}
 
 func (x *PromptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[35]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4014,7 +4144,7 @@ func (x *PromptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptsRequest.ProtoReflect.Descriptor instead.
 func (*PromptsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{35}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PromptsRequest) GetId() string {
@@ -4056,7 +4186,7 @@ type Prompt struct {
 
 func (x *Prompt) Reset() {
 	*x = Prompt{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[36]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4068,7 +4198,7 @@ func (x *Prompt) String() string {
 func (*Prompt) ProtoMessage() {}
 
 func (x *Prompt) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[36]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4081,7 +4211,7 @@ func (x *Prompt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Prompt.ProtoReflect.Descriptor instead.
 func (*Prompt) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{36}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Prompt) GetId() int64 {
@@ -4135,7 +4265,7 @@ type PromptsResponse struct {
 
 func (x *PromptsResponse) Reset() {
 	*x = PromptsResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[37]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4147,7 +4277,7 @@ func (x *PromptsResponse) String() string {
 func (*PromptsResponse) ProtoMessage() {}
 
 func (x *PromptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[37]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4160,7 +4290,7 @@ func (x *PromptsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptsResponse.ProtoReflect.Descriptor instead.
 func (*PromptsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{37}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PromptsResponse) GetPrompts() []*Prompt {
@@ -4201,7 +4331,7 @@ type PageRequest struct {
 
 func (x *PageRequest) Reset() {
 	*x = PageRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[38]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4213,7 +4343,7 @@ func (x *PageRequest) String() string {
 func (*PageRequest) ProtoMessage() {}
 
 func (x *PageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[38]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4226,7 +4356,7 @@ func (x *PageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PageRequest.ProtoReflect.Descriptor instead.
 func (*PageRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{38}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PageRequest) GetId() string {
@@ -4313,7 +4443,7 @@ type PageResponse struct {
 
 func (x *PageResponse) Reset() {
 	*x = PageResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[39]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4325,7 +4455,7 @@ func (x *PageResponse) String() string {
 func (*PageResponse) ProtoMessage() {}
 
 func (x *PageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[39]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4338,7 +4468,7 @@ func (x *PageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PageResponse.ProtoReflect.Descriptor instead.
 func (*PageResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{39}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *PageResponse) GetMessages() []*Message {
@@ -4377,7 +4507,7 @@ type ExpandRequest struct {
 
 func (x *ExpandRequest) Reset() {
 	*x = ExpandRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[40]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4389,7 +4519,7 @@ func (x *ExpandRequest) String() string {
 func (*ExpandRequest) ProtoMessage() {}
 
 func (x *ExpandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[40]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4402,7 +4532,7 @@ func (x *ExpandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpandRequest.ProtoReflect.Descriptor instead.
 func (*ExpandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{40}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ExpandRequest) GetId() string {
@@ -4444,7 +4574,7 @@ type ExpandResponse struct {
 
 func (x *ExpandResponse) Reset() {
 	*x = ExpandResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[41]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4456,7 +4586,7 @@ func (x *ExpandResponse) String() string {
 func (*ExpandResponse) ProtoMessage() {}
 
 func (x *ExpandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[41]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4469,7 +4599,7 @@ func (x *ExpandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpandResponse.ProtoReflect.Descriptor instead.
 func (*ExpandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{41}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ExpandResponse) GetMessage() *Message {
@@ -4494,7 +4624,7 @@ type TimelineRequest struct {
 
 func (x *TimelineRequest) Reset() {
 	*x = TimelineRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[42]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4506,7 +4636,7 @@ func (x *TimelineRequest) String() string {
 func (*TimelineRequest) ProtoMessage() {}
 
 func (x *TimelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[42]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4519,7 +4649,7 @@ func (x *TimelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimelineRequest.ProtoReflect.Descriptor instead.
 func (*TimelineRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{42}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *TimelineRequest) GetId() string {
@@ -4573,7 +4703,7 @@ type TimelineEntry struct {
 
 func (x *TimelineEntry) Reset() {
 	*x = TimelineEntry{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[43]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4585,7 +4715,7 @@ func (x *TimelineEntry) String() string {
 func (*TimelineEntry) ProtoMessage() {}
 
 func (x *TimelineEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[43]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4598,7 +4728,7 @@ func (x *TimelineEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimelineEntry.ProtoReflect.Descriptor instead.
 func (*TimelineEntry) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{43}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *TimelineEntry) GetMessage() int64 {
@@ -4677,7 +4807,7 @@ type TimelineResponse struct {
 
 func (x *TimelineResponse) Reset() {
 	*x = TimelineResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[44]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4689,7 +4819,7 @@ func (x *TimelineResponse) String() string {
 func (*TimelineResponse) ProtoMessage() {}
 
 func (x *TimelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[44]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4702,7 +4832,7 @@ func (x *TimelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimelineResponse.ProtoReflect.Descriptor instead.
 func (*TimelineResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{44}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *TimelineResponse) GetEntries() []*TimelineEntry {
@@ -4772,7 +4902,7 @@ type JumpRequest struct {
 
 func (x *JumpRequest) Reset() {
 	*x = JumpRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[45]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4784,7 +4914,7 @@ func (x *JumpRequest) String() string {
 func (*JumpRequest) ProtoMessage() {}
 
 func (x *JumpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[45]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4797,7 +4927,7 @@ func (x *JumpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JumpRequest.ProtoReflect.Descriptor instead.
 func (*JumpRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{45}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *JumpRequest) GetId() string {
@@ -4860,7 +4990,7 @@ type JumpResponse struct {
 
 func (x *JumpResponse) Reset() {
 	*x = JumpResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[46]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4872,7 +5002,7 @@ func (x *JumpResponse) String() string {
 func (*JumpResponse) ProtoMessage() {}
 
 func (x *JumpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[46]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4885,7 +5015,7 @@ func (x *JumpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JumpResponse.ProtoReflect.Descriptor instead.
 func (*JumpResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{46}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *JumpResponse) GetFound() bool {
@@ -4978,7 +5108,7 @@ type StoredRequest struct {
 
 func (x *StoredRequest) Reset() {
 	*x = StoredRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[47]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4990,7 +5120,7 @@ func (x *StoredRequest) String() string {
 func (*StoredRequest) ProtoMessage() {}
 
 func (x *StoredRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[47]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5003,7 +5133,7 @@ func (x *StoredRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoredRequest.ProtoReflect.Descriptor instead.
 func (*StoredRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{47}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StoredRequest) GetId() string {
@@ -5069,7 +5199,7 @@ type StoredResponse struct {
 
 func (x *StoredResponse) Reset() {
 	*x = StoredResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[48]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5081,7 +5211,7 @@ func (x *StoredResponse) String() string {
 func (*StoredResponse) ProtoMessage() {}
 
 func (x *StoredResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[48]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5094,7 +5224,7 @@ func (x *StoredResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoredResponse.ProtoReflect.Descriptor instead.
 func (*StoredResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{48}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *StoredResponse) GetMessages() []*Message {
@@ -5148,7 +5278,7 @@ type ExportRequest struct {
 
 func (x *ExportRequest) Reset() {
 	*x = ExportRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[49]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5160,7 +5290,7 @@ func (x *ExportRequest) String() string {
 func (*ExportRequest) ProtoMessage() {}
 
 func (x *ExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[49]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5173,7 +5303,7 @@ func (x *ExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportRequest.ProtoReflect.Descriptor instead.
 func (*ExportRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{49}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ExportRequest) GetFilter() *Filter {
@@ -5225,7 +5355,7 @@ type Transcript struct {
 
 func (x *Transcript) Reset() {
 	*x = Transcript{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[50]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5237,7 +5367,7 @@ func (x *Transcript) String() string {
 func (*Transcript) ProtoMessage() {}
 
 func (x *Transcript) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[50]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5250,7 +5380,7 @@ func (x *Transcript) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Transcript.ProtoReflect.Descriptor instead.
 func (*Transcript) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{50}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *Transcript) GetSession() *Session {
@@ -5304,7 +5434,7 @@ type ExportResponse struct {
 
 func (x *ExportResponse) Reset() {
 	*x = ExportResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[51]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5316,7 +5446,7 @@ func (x *ExportResponse) String() string {
 func (*ExportResponse) ProtoMessage() {}
 
 func (x *ExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[51]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5329,7 +5459,7 @@ func (x *ExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportResponse.ProtoReflect.Descriptor instead.
 func (*ExportResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{51}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ExportResponse) GetTranscripts() []*Transcript {
@@ -5351,7 +5481,7 @@ type ImportRequest struct {
 
 func (x *ImportRequest) Reset() {
 	*x = ImportRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[52]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5363,7 +5493,7 @@ func (x *ImportRequest) String() string {
 func (*ImportRequest) ProtoMessage() {}
 
 func (x *ImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[52]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5376,7 +5506,7 @@ func (x *ImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
 func (*ImportRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{52}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ImportRequest) GetTranscripts() []*Transcript {
@@ -5409,7 +5539,7 @@ type ImportResponse struct {
 
 func (x *ImportResponse) Reset() {
 	*x = ImportResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[53]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5421,7 +5551,7 @@ func (x *ImportResponse) String() string {
 func (*ImportResponse) ProtoMessage() {}
 
 func (x *ImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[53]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5434,7 +5564,7 @@ func (x *ImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportResponse.ProtoReflect.Descriptor instead.
 func (*ImportResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{53}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ImportResponse) GetIds() []string {
@@ -5480,7 +5610,7 @@ type ImportProblem struct {
 
 func (x *ImportProblem) Reset() {
 	*x = ImportProblem{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[54]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5492,7 +5622,7 @@ func (x *ImportProblem) String() string {
 func (*ImportProblem) ProtoMessage() {}
 
 func (x *ImportProblem) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[54]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5505,7 +5635,7 @@ func (x *ImportProblem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportProblem.ProtoReflect.Descriptor instead.
 func (*ImportProblem) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{54}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ImportProblem) GetIndex() int32 {
@@ -5539,7 +5669,7 @@ type ImportErrors struct {
 
 func (x *ImportErrors) Reset() {
 	*x = ImportErrors{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[55]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5551,7 +5681,7 @@ func (x *ImportErrors) String() string {
 func (*ImportErrors) ProtoMessage() {}
 
 func (x *ImportErrors) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[55]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5564,7 +5694,7 @@ func (x *ImportErrors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportErrors.ProtoReflect.Descriptor instead.
 func (*ImportErrors) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{55}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ImportErrors) GetProblems() []*ImportProblem {
@@ -5613,7 +5743,7 @@ type SaveRequest struct {
 
 func (x *SaveRequest) Reset() {
 	*x = SaveRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[56]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5625,7 +5755,7 @@ func (x *SaveRequest) String() string {
 func (*SaveRequest) ProtoMessage() {}
 
 func (x *SaveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[56]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5638,7 +5768,7 @@ func (x *SaveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveRequest.ProtoReflect.Descriptor instead.
 func (*SaveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{56}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *SaveRequest) GetFormat() string {
@@ -5769,7 +5899,7 @@ type SaveResponse struct {
 
 func (x *SaveResponse) Reset() {
 	*x = SaveResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[57]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5781,7 +5911,7 @@ func (x *SaveResponse) String() string {
 func (*SaveResponse) ProtoMessage() {}
 
 func (x *SaveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[57]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5794,7 +5924,7 @@ func (x *SaveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveResponse.ProtoReflect.Descriptor instead.
 func (*SaveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{57}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *SaveResponse) GetLine() string {
@@ -5851,7 +5981,7 @@ type RestoreRequest struct {
 
 func (x *RestoreRequest) Reset() {
 	*x = RestoreRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[58]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5863,7 +5993,7 @@ func (x *RestoreRequest) String() string {
 func (*RestoreRequest) ProtoMessage() {}
 
 func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[58]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5876,7 +6006,7 @@ func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{58}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *RestoreRequest) GetPath() string {
@@ -5908,7 +6038,7 @@ type RestoreResponse struct {
 
 func (x *RestoreResponse) Reset() {
 	*x = RestoreResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[59]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5920,7 +6050,7 @@ func (x *RestoreResponse) String() string {
 func (*RestoreResponse) ProtoMessage() {}
 
 func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[59]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5933,7 +6063,7 @@ func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreResponse.ProtoReflect.Descriptor instead.
 func (*RestoreResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{59}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *RestoreResponse) GetStatus() string {
@@ -5981,7 +6111,7 @@ type ImportersRequest struct {
 
 func (x *ImportersRequest) Reset() {
 	*x = ImportersRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[60]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5993,7 +6123,7 @@ func (x *ImportersRequest) String() string {
 func (*ImportersRequest) ProtoMessage() {}
 
 func (x *ImportersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[60]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6006,7 +6136,7 @@ func (x *ImportersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportersRequest.ProtoReflect.Descriptor instead.
 func (*ImportersRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{60}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ImportersRequest) GetProfile() string {
@@ -6030,7 +6160,7 @@ type Importer struct {
 
 func (x *Importer) Reset() {
 	*x = Importer{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[61]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6042,7 +6172,7 @@ func (x *Importer) String() string {
 func (*Importer) ProtoMessage() {}
 
 func (x *Importer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[61]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6055,7 +6185,7 @@ func (x *Importer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Importer.ProtoReflect.Descriptor instead.
 func (*Importer) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{61}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *Importer) GetName() string {
@@ -6088,7 +6218,7 @@ type ImportersResponse struct {
 
 func (x *ImportersResponse) Reset() {
 	*x = ImportersResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[62]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6100,7 +6230,7 @@ func (x *ImportersResponse) String() string {
 func (*ImportersResponse) ProtoMessage() {}
 
 func (x *ImportersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[62]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6113,7 +6243,7 @@ func (x *ImportersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportersResponse.ProtoReflect.Descriptor instead.
 func (*ImportersResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{62}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ImportersResponse) GetImporters() []*Importer {
@@ -6137,7 +6267,7 @@ type ImportableRequest struct {
 
 func (x *ImportableRequest) Reset() {
 	*x = ImportableRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[63]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6149,7 +6279,7 @@ func (x *ImportableRequest) String() string {
 func (*ImportableRequest) ProtoMessage() {}
 
 func (x *ImportableRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[63]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6162,7 +6292,7 @@ func (x *ImportableRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportableRequest.ProtoReflect.Descriptor instead.
 func (*ImportableRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{63}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ImportableRequest) GetImporter() string {
@@ -6202,7 +6332,7 @@ type Importable struct {
 
 func (x *Importable) Reset() {
 	*x = Importable{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[64]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6214,7 +6344,7 @@ func (x *Importable) String() string {
 func (*Importable) ProtoMessage() {}
 
 func (x *Importable) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[64]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6227,7 +6357,7 @@ func (x *Importable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Importable.ProtoReflect.Descriptor instead.
 func (*Importable) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{64}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Importable) GetPath() string {
@@ -6276,7 +6406,7 @@ type ImportableResponse struct {
 
 func (x *ImportableResponse) Reset() {
 	*x = ImportableResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[65]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6288,7 +6418,7 @@ func (x *ImportableResponse) String() string {
 func (*ImportableResponse) ProtoMessage() {}
 
 func (x *ImportableResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[65]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6301,7 +6431,7 @@ func (x *ImportableResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportableResponse.ProtoReflect.Descriptor instead.
 func (*ImportableResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{65}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ImportableResponse) GetSessions() []*Importable {
@@ -6332,7 +6462,7 @@ type AdoptRequest struct {
 
 func (x *AdoptRequest) Reset() {
 	*x = AdoptRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[66]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6344,7 +6474,7 @@ func (x *AdoptRequest) String() string {
 func (*AdoptRequest) ProtoMessage() {}
 
 func (x *AdoptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[66]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6357,7 +6487,7 @@ func (x *AdoptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptRequest.ProtoReflect.Descriptor instead.
 func (*AdoptRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{66}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *AdoptRequest) GetPath() string {
@@ -6398,7 +6528,7 @@ type AdoptResponse struct {
 
 func (x *AdoptResponse) Reset() {
 	*x = AdoptResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[67]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6410,7 +6540,7 @@ func (x *AdoptResponse) String() string {
 func (*AdoptResponse) ProtoMessage() {}
 
 func (x *AdoptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[67]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6423,7 +6553,7 @@ func (x *AdoptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptResponse.ProtoReflect.Descriptor instead.
 func (*AdoptResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{67}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *AdoptResponse) GetSessionId() string {
@@ -6484,7 +6614,7 @@ type PruneRequest struct {
 
 func (x *PruneRequest) Reset() {
 	*x = PruneRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[68]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6496,7 +6626,7 @@ func (x *PruneRequest) String() string {
 func (*PruneRequest) ProtoMessage() {}
 
 func (x *PruneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[68]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6509,7 +6639,7 @@ func (x *PruneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneRequest.ProtoReflect.Descriptor instead.
 func (*PruneRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{68}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *PruneRequest) GetFilter() *Filter {
@@ -6570,7 +6700,7 @@ type PruneEstimate struct {
 
 func (x *PruneEstimate) Reset() {
 	*x = PruneEstimate{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[69]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6582,7 +6712,7 @@ func (x *PruneEstimate) String() string {
 func (*PruneEstimate) ProtoMessage() {}
 
 func (x *PruneEstimate) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[69]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6595,7 +6725,7 @@ func (x *PruneEstimate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneEstimate.ProtoReflect.Descriptor instead.
 func (*PruneEstimate) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{69}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *PruneEstimate) GetPrunable() int64 {
@@ -6640,7 +6770,7 @@ type PruneCounts struct {
 
 func (x *PruneCounts) Reset() {
 	*x = PruneCounts{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[70]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6652,7 +6782,7 @@ func (x *PruneCounts) String() string {
 func (*PruneCounts) ProtoMessage() {}
 
 func (x *PruneCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[70]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6665,7 +6795,7 @@ func (x *PruneCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneCounts.ProtoReflect.Descriptor instead.
 func (*PruneCounts) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{70}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *PruneCounts) GetMatches() int64 {
@@ -6700,7 +6830,7 @@ type SweepRequest struct {
 
 func (x *SweepRequest) Reset() {
 	*x = SweepRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[71]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6712,7 +6842,7 @@ func (x *SweepRequest) String() string {
 func (*SweepRequest) ProtoMessage() {}
 
 func (x *SweepRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[71]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6725,7 +6855,7 @@ func (x *SweepRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SweepRequest.ProtoReflect.Descriptor instead.
 func (*SweepRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{71}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *SweepRequest) GetProfile() string {
@@ -6757,7 +6887,7 @@ type SweepResponse struct {
 
 func (x *SweepResponse) Reset() {
 	*x = SweepResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[72]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6769,7 +6899,7 @@ func (x *SweepResponse) String() string {
 func (*SweepResponse) ProtoMessage() {}
 
 func (x *SweepResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[72]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6782,7 +6912,7 @@ func (x *SweepResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SweepResponse.ProtoReflect.Descriptor instead.
 func (*SweepResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{72}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *SweepResponse) GetGhosts() []string {
@@ -6835,7 +6965,7 @@ type PruneResponse struct {
 
 func (x *PruneResponse) Reset() {
 	*x = PruneResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[73]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6847,7 +6977,7 @@ func (x *PruneResponse) String() string {
 func (*PruneResponse) ProtoMessage() {}
 
 func (x *PruneResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[73]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6860,7 +6990,7 @@ func (x *PruneResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneResponse.ProtoReflect.Descriptor instead.
 func (*PruneResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{73}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PruneResponse) GetSessions() []*Session {
@@ -6959,7 +7089,7 @@ type ArchiveRequest struct {
 
 func (x *ArchiveRequest) Reset() {
 	*x = ArchiveRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[74]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6971,7 +7101,7 @@ func (x *ArchiveRequest) String() string {
 func (*ArchiveRequest) ProtoMessage() {}
 
 func (x *ArchiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[74]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6984,7 +7114,7 @@ func (x *ArchiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{74}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ArchiveRequest) GetFilter() *Filter {
@@ -7035,7 +7165,7 @@ type ArchiveResponse struct {
 
 func (x *ArchiveResponse) Reset() {
 	*x = ArchiveResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[75]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7047,7 +7177,7 @@ func (x *ArchiveResponse) String() string {
 func (*ArchiveResponse) ProtoMessage() {}
 
 func (x *ArchiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[75]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7060,7 +7190,7 @@ func (x *ArchiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveResponse.ProtoReflect.Descriptor instead.
 func (*ArchiveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{75}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ArchiveResponse) GetSessions() []*Session {
@@ -7101,7 +7231,7 @@ type StatsRequest struct {
 
 func (x *StatsRequest) Reset() {
 	*x = StatsRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[76]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7113,7 +7243,7 @@ func (x *StatsRequest) String() string {
 func (*StatsRequest) ProtoMessage() {}
 
 func (x *StatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[76]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7126,7 +7256,7 @@ func (x *StatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatsRequest.ProtoReflect.Descriptor instead.
 func (*StatsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{76}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *StatsRequest) GetProfile() string {
@@ -7146,7 +7276,7 @@ type SourceCount struct {
 
 func (x *SourceCount) Reset() {
 	*x = SourceCount{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[77]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7158,7 +7288,7 @@ func (x *SourceCount) String() string {
 func (*SourceCount) ProtoMessage() {}
 
 func (x *SourceCount) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[77]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7171,7 +7301,7 @@ func (x *SourceCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceCount.ProtoReflect.Descriptor instead.
 func (*SourceCount) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{77}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *SourceCount) GetSource() string {
@@ -7230,7 +7360,7 @@ type StatsResponse struct {
 
 func (x *StatsResponse) Reset() {
 	*x = StatsResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[78]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7242,7 +7372,7 @@ func (x *StatsResponse) String() string {
 func (*StatsResponse) ProtoMessage() {}
 
 func (x *StatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[78]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7255,7 +7385,7 @@ func (x *StatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatsResponse.ProtoReflect.Descriptor instead.
 func (*StatsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{78}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *StatsResponse) GetSessions() int64 {
@@ -7417,7 +7547,7 @@ type Rebuild struct {
 
 func (x *Rebuild) Reset() {
 	*x = Rebuild{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[79]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7429,7 +7559,7 @@ func (x *Rebuild) String() string {
 func (*Rebuild) ProtoMessage() {}
 
 func (x *Rebuild) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[79]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7442,7 +7572,7 @@ func (x *Rebuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rebuild.ProtoReflect.Descriptor instead.
 func (*Rebuild) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{79}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *Rebuild) GetProgress() int64 {
@@ -7486,7 +7616,7 @@ type Indexing struct {
 
 func (x *Indexing) Reset() {
 	*x = Indexing{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[80]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7498,7 +7628,7 @@ func (x *Indexing) String() string {
 func (*Indexing) ProtoMessage() {}
 
 func (x *Indexing) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[80]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7511,7 +7641,7 @@ func (x *Indexing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Indexing.ProtoReflect.Descriptor instead.
 func (*Indexing) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{80}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *Indexing) GetIndexed() int64 {
@@ -7567,7 +7697,7 @@ type Capabilities struct {
 
 func (x *Capabilities) Reset() {
 	*x = Capabilities{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[81]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7579,7 +7709,7 @@ func (x *Capabilities) String() string {
 func (*Capabilities) ProtoMessage() {}
 
 func (x *Capabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[81]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7592,7 +7722,7 @@ func (x *Capabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Capabilities.ProtoReflect.Descriptor instead.
 func (*Capabilities) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{81}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *Capabilities) GetFullText() bool {
@@ -7681,7 +7811,7 @@ type Probe struct {
 
 func (x *Probe) Reset() {
 	*x = Probe{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[82]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7693,7 +7823,7 @@ func (x *Probe) String() string {
 func (*Probe) ProtoMessage() {}
 
 func (x *Probe) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[82]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7706,7 +7836,7 @@ func (x *Probe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Probe.ProtoReflect.Descriptor instead.
 func (*Probe) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{82}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *Probe) GetStatus() string {
@@ -7746,7 +7876,7 @@ type Refusal struct {
 
 func (x *Refusal) Reset() {
 	*x = Refusal{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[83]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7758,7 +7888,7 @@ func (x *Refusal) String() string {
 func (*Refusal) ProtoMessage() {}
 
 func (x *Refusal) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[83]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7771,7 +7901,7 @@ func (x *Refusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Refusal.ProtoReflect.Descriptor instead.
 func (*Refusal) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{83}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *Refusal) GetReason() string {
@@ -7829,7 +7959,7 @@ type MaintainRequest struct {
 
 func (x *MaintainRequest) Reset() {
 	*x = MaintainRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[84]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7841,7 +7971,7 @@ func (x *MaintainRequest) String() string {
 func (*MaintainRequest) ProtoMessage() {}
 
 func (x *MaintainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[84]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7854,7 +7984,7 @@ func (x *MaintainRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintainRequest.ProtoReflect.Descriptor instead.
 func (*MaintainRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{84}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *MaintainRequest) GetTask() Task {
@@ -7980,7 +8110,7 @@ type MaintainResponse struct {
 
 func (x *MaintainResponse) Reset() {
 	*x = MaintainResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[85]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7992,7 +8122,7 @@ func (x *MaintainResponse) String() string {
 func (*MaintainResponse) ProtoMessage() {}
 
 func (x *MaintainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[85]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8005,7 +8135,7 @@ func (x *MaintainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintainResponse.ProtoReflect.Descriptor instead.
 func (*MaintainResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{85}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *MaintainResponse) GetLine() string {
@@ -8066,7 +8196,7 @@ type DiagnoseRequest struct {
 
 func (x *DiagnoseRequest) Reset() {
 	*x = DiagnoseRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[86]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8078,7 +8208,7 @@ func (x *DiagnoseRequest) String() string {
 func (*DiagnoseRequest) ProtoMessage() {}
 
 func (x *DiagnoseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[86]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8091,7 +8221,7 @@ func (x *DiagnoseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiagnoseRequest.ProtoReflect.Descriptor instead.
 func (*DiagnoseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{86}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *DiagnoseRequest) GetShouldFix() bool {
@@ -8130,7 +8260,7 @@ type StoreHolder struct {
 
 func (x *StoreHolder) Reset() {
 	*x = StoreHolder{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[87]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8142,7 +8272,7 @@ func (x *StoreHolder) String() string {
 func (*StoreHolder) ProtoMessage() {}
 
 func (x *StoreHolder) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[87]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8155,7 +8285,7 @@ func (x *StoreHolder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreHolder.ProtoReflect.Descriptor instead.
 func (*StoreHolder) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{87}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *StoreHolder) GetPid() int32 {
@@ -8215,7 +8345,7 @@ type Diagnosis struct {
 
 func (x *Diagnosis) Reset() {
 	*x = Diagnosis{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[88]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8227,7 +8357,7 @@ func (x *Diagnosis) String() string {
 func (*Diagnosis) ProtoMessage() {}
 
 func (x *Diagnosis) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[88]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8240,7 +8370,7 @@ func (x *Diagnosis) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Diagnosis.ProtoReflect.Descriptor instead.
 func (*Diagnosis) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{88}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *Diagnosis) GetHolders() []*StoreHolder {
@@ -8339,7 +8469,7 @@ type RefreshPromptsRequest struct {
 
 func (x *RefreshPromptsRequest) Reset() {
 	*x = RefreshPromptsRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[89]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8351,7 +8481,7 @@ func (x *RefreshPromptsRequest) String() string {
 func (*RefreshPromptsRequest) ProtoMessage() {}
 
 func (x *RefreshPromptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[89]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8364,7 +8494,7 @@ func (x *RefreshPromptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshPromptsRequest.ProtoReflect.Descriptor instead.
 func (*RefreshPromptsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{89}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *RefreshPromptsRequest) GetSessionId() string {
@@ -8394,7 +8524,7 @@ type RefreshPromptsResponse struct {
 
 func (x *RefreshPromptsResponse) Reset() {
 	*x = RefreshPromptsResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[90]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8406,7 +8536,7 @@ func (x *RefreshPromptsResponse) String() string {
 func (*RefreshPromptsResponse) ProtoMessage() {}
 
 func (x *RefreshPromptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[90]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8419,7 +8549,7 @@ func (x *RefreshPromptsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshPromptsResponse.ProtoReflect.Descriptor instead.
 func (*RefreshPromptsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{90}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *RefreshPromptsResponse) GetSessionId() string {
@@ -8454,7 +8584,7 @@ type PromptFinding struct {
 
 func (x *PromptFinding) Reset() {
 	*x = PromptFinding{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[91]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8466,7 +8596,7 @@ func (x *PromptFinding) String() string {
 func (*PromptFinding) ProtoMessage() {}
 
 func (x *PromptFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[91]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8479,7 +8609,7 @@ func (x *PromptFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptFinding.ProtoReflect.Descriptor instead.
 func (*PromptFinding) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{91}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *PromptFinding) GetId() string {
@@ -8516,7 +8646,7 @@ type RepairPromptsRequest struct {
 
 func (x *RepairPromptsRequest) Reset() {
 	*x = RepairPromptsRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[92]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8528,7 +8658,7 @@ func (x *RepairPromptsRequest) String() string {
 func (*RepairPromptsRequest) ProtoMessage() {}
 
 func (x *RepairPromptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[92]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8541,7 +8671,7 @@ func (x *RepairPromptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepairPromptsRequest.ProtoReflect.Descriptor instead.
 func (*RepairPromptsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{92}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *RepairPromptsRequest) GetSessionId() string {
@@ -8579,7 +8709,7 @@ type RepairPromptsResponse struct {
 
 func (x *RepairPromptsResponse) Reset() {
 	*x = RepairPromptsResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[93]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8591,7 +8721,7 @@ func (x *RepairPromptsResponse) String() string {
 func (*RepairPromptsResponse) ProtoMessage() {}
 
 func (x *RepairPromptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[93]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8604,7 +8734,7 @@ func (x *RepairPromptsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepairPromptsResponse.ProtoReflect.Descriptor instead.
 func (*RepairPromptsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{93}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *RepairPromptsResponse) GetFindings() []*PromptFinding {
@@ -8677,7 +8807,7 @@ type Admission struct {
 
 func (x *Admission) Reset() {
 	*x = Admission{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[94]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8689,7 +8819,7 @@ func (x *Admission) String() string {
 func (*Admission) ProtoMessage() {}
 
 func (x *Admission) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[94]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8702,7 +8832,7 @@ func (x *Admission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Admission.ProtoReflect.Descriptor instead.
 func (*Admission) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{94}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *Admission) GetId() string {
@@ -8814,7 +8944,7 @@ type LostRequest struct {
 
 func (x *LostRequest) Reset() {
 	*x = LostRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[95]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8826,7 +8956,7 @@ func (x *LostRequest) String() string {
 func (*LostRequest) ProtoMessage() {}
 
 func (x *LostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[95]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8839,7 +8969,7 @@ func (x *LostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LostRequest.ProtoReflect.Descriptor instead.
 func (*LostRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{95}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *LostRequest) GetSession() string {
@@ -8866,7 +8996,7 @@ type LostResponse struct {
 
 func (x *LostResponse) Reset() {
 	*x = LostResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[96]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8878,7 +9008,7 @@ func (x *LostResponse) String() string {
 func (*LostResponse) ProtoMessage() {}
 
 func (x *LostResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[96]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8891,7 +9021,7 @@ func (x *LostResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LostResponse.ProtoReflect.Descriptor instead.
 func (*LostResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{96}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *LostResponse) GetSessionId() string {
@@ -8921,7 +9051,7 @@ type DiscardRequest struct {
 
 func (x *DiscardRequest) Reset() {
 	*x = DiscardRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[97]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8933,7 +9063,7 @@ func (x *DiscardRequest) String() string {
 func (*DiscardRequest) ProtoMessage() {}
 
 func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[97]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8946,7 +9076,7 @@ func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardRequest.ProtoReflect.Descriptor instead.
 func (*DiscardRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{97}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *DiscardRequest) GetSession() string {
@@ -8980,7 +9110,7 @@ type DiscardResponse struct {
 
 func (x *DiscardResponse) Reset() {
 	*x = DiscardResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[98]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8992,7 +9122,7 @@ func (x *DiscardResponse) String() string {
 func (*DiscardResponse) ProtoMessage() {}
 
 func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[98]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9005,7 +9135,7 @@ func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardResponse.ProtoReflect.Descriptor instead.
 func (*DiscardResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{98}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *DiscardResponse) GetSessionId() string {
@@ -9030,7 +9160,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[99]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9042,7 +9172,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[99]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9055,7 +9185,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{99}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{100}
 }
 
 type WatchResponse struct {
@@ -9072,7 +9202,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[100]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9084,7 +9214,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[100]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9097,7 +9227,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{100}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *WatchResponse) GetIds() []string {
@@ -9131,7 +9261,7 @@ type NoticesRequest struct {
 
 func (x *NoticesRequest) Reset() {
 	*x = NoticesRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[101]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9143,7 +9273,7 @@ func (x *NoticesRequest) String() string {
 func (*NoticesRequest) ProtoMessage() {}
 
 func (x *NoticesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[101]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9156,7 +9286,7 @@ func (x *NoticesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NoticesRequest.ProtoReflect.Descriptor instead.
 func (*NoticesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{101}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *NoticesRequest) GetProfile() string {
@@ -9176,7 +9306,7 @@ type NoticesResponse struct {
 
 func (x *NoticesResponse) Reset() {
 	*x = NoticesResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[102]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9188,7 +9318,7 @@ func (x *NoticesResponse) String() string {
 func (*NoticesResponse) ProtoMessage() {}
 
 func (x *NoticesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[102]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9201,7 +9331,7 @@ func (x *NoticesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NoticesResponse.ProtoReflect.Descriptor instead.
 func (*NoticesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{102}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *NoticesResponse) GetNotices() []string {
@@ -9226,7 +9356,7 @@ type InsightsRequest struct {
 
 func (x *InsightsRequest) Reset() {
 	*x = InsightsRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[103]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9238,7 +9368,7 @@ func (x *InsightsRequest) String() string {
 func (*InsightsRequest) ProtoMessage() {}
 
 func (x *InsightsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[103]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9251,7 +9381,7 @@ func (x *InsightsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InsightsRequest.ProtoReflect.Descriptor instead.
 func (*InsightsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{103}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *InsightsRequest) GetProfile() string {
@@ -9294,7 +9424,7 @@ type Tally struct {
 
 func (x *Tally) Reset() {
 	*x = Tally{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[104]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9306,7 +9436,7 @@ func (x *Tally) String() string {
 func (*Tally) ProtoMessage() {}
 
 func (x *Tally) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[104]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9319,7 +9449,7 @@ func (x *Tally) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tally.ProtoReflect.Descriptor instead.
 func (*Tally) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{104}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *Tally) GetName() string {
@@ -9409,7 +9539,7 @@ type ModelInsight struct {
 
 func (x *ModelInsight) Reset() {
 	*x = ModelInsight{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[105]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9421,7 +9551,7 @@ func (x *ModelInsight) String() string {
 func (*ModelInsight) ProtoMessage() {}
 
 func (x *ModelInsight) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[105]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9434,7 +9564,7 @@ func (x *ModelInsight) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelInsight.ProtoReflect.Descriptor instead.
 func (*ModelInsight) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{105}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ModelInsight) GetModel() string {
@@ -9563,7 +9693,7 @@ type SkillInsight struct {
 
 func (x *SkillInsight) Reset() {
 	*x = SkillInsight{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[106]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9575,7 +9705,7 @@ func (x *SkillInsight) String() string {
 func (*SkillInsight) ProtoMessage() {}
 
 func (x *SkillInsight) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[106]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9588,7 +9718,7 @@ func (x *SkillInsight) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillInsight.ProtoReflect.Descriptor instead.
 func (*SkillInsight) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{106}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *SkillInsight) GetName() string {
@@ -9668,7 +9798,7 @@ type UnusedSkill struct {
 
 func (x *UnusedSkill) Reset() {
 	*x = UnusedSkill{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[107]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9680,7 +9810,7 @@ func (x *UnusedSkill) String() string {
 func (*UnusedSkill) ProtoMessage() {}
 
 func (x *UnusedSkill) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[107]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9693,7 +9823,7 @@ func (x *UnusedSkill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnusedSkill.ProtoReflect.Descriptor instead.
 func (*UnusedSkill) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{107}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *UnusedSkill) GetName() string {
@@ -9744,7 +9874,7 @@ type SkillsInsight struct {
 
 func (x *SkillsInsight) Reset() {
 	*x = SkillsInsight{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[108]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9756,7 +9886,7 @@ func (x *SkillsInsight) String() string {
 func (*SkillsInsight) ProtoMessage() {}
 
 func (x *SkillsInsight) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[108]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9769,7 +9899,7 @@ func (x *SkillsInsight) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillsInsight.ProtoReflect.Descriptor instead.
 func (*SkillsInsight) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{108}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *SkillsInsight) GetLoads() int64 {
@@ -9836,7 +9966,7 @@ type NotableSession struct {
 
 func (x *NotableSession) Reset() {
 	*x = NotableSession{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[109]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9848,7 +9978,7 @@ func (x *NotableSession) String() string {
 func (*NotableSession) ProtoMessage() {}
 
 func (x *NotableSession) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[109]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9861,7 +9991,7 @@ func (x *NotableSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotableSession.ProtoReflect.Descriptor instead.
 func (*NotableSession) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{109}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *NotableSession) GetKind() string {
@@ -9956,7 +10086,7 @@ type InsightsResponse struct {
 
 func (x *InsightsResponse) Reset() {
 	*x = InsightsResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[110]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9968,7 +10098,7 @@ func (x *InsightsResponse) String() string {
 func (*InsightsResponse) ProtoMessage() {}
 
 func (x *InsightsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[110]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9981,7 +10111,7 @@ func (x *InsightsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InsightsResponse.ProtoReflect.Descriptor instead.
 func (*InsightsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{110}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *InsightsResponse) GetDays() int32 {
@@ -10292,7 +10422,7 @@ type AnalyticsRequest struct {
 
 func (x *AnalyticsRequest) Reset() {
 	*x = AnalyticsRequest{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[111]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10304,7 +10434,7 @@ func (x *AnalyticsRequest) String() string {
 func (*AnalyticsRequest) ProtoMessage() {}
 
 func (x *AnalyticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[111]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10317,7 +10447,7 @@ func (x *AnalyticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsRequest.ProtoReflect.Descriptor instead.
 func (*AnalyticsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{111}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *AnalyticsRequest) GetProfile() string {
@@ -10376,7 +10506,7 @@ type UsageRow struct {
 
 func (x *UsageRow) Reset() {
 	*x = UsageRow{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[112]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10388,7 +10518,7 @@ func (x *UsageRow) String() string {
 func (*UsageRow) ProtoMessage() {}
 
 func (x *UsageRow) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[112]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10401,7 +10531,7 @@ func (x *UsageRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageRow.ProtoReflect.Descriptor instead.
 func (*UsageRow) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{112}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *UsageRow) GetDay() string {
@@ -10551,7 +10681,7 @@ type AnalyticsResponse struct {
 
 func (x *AnalyticsResponse) Reset() {
 	*x = AnalyticsResponse{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[113]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10563,7 +10693,7 @@ func (x *AnalyticsResponse) String() string {
 func (*AnalyticsResponse) ProtoMessage() {}
 
 func (x *AnalyticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[113]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10576,7 +10706,7 @@ func (x *AnalyticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsResponse.ProtoReflect.Descriptor instead.
 func (*AnalyticsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{113}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *AnalyticsResponse) GetProfile() string {
@@ -10653,7 +10783,7 @@ type Owner struct {
 
 func (x *Owner) Reset() {
 	*x = Owner{}
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[114]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10665,7 +10795,7 @@ func (x *Owner) String() string {
 func (*Owner) ProtoMessage() {}
 
 func (x *Owner) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[114]
+	mi := &file_icebath_sessions_v1_sessions_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10678,7 +10808,7 @@ func (x *Owner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Owner.ProtoReflect.Descriptor instead.
 func (*Owner) Descriptor() ([]byte, []int) {
-	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{114}
+	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *Owner) GetProcess() string {
@@ -10827,7 +10957,7 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\tR\targuments\x12\x10\n" +
 	"\x03uid\x18\x04 \x01(\tR\x03uid\x12\x14\n" +
-	"\x05shown\x18\x05 \x01(\tR\x05shown\"\xd9\f\n" +
+	"\x05shown\x18\x05 \x01(\tR\x05shown\"\xac\x0e\n" +
 	"\aMessage\x12-\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x19.icebath.sessions.v1.RoleR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +
@@ -10879,7 +11009,15 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\fabsorbed_ids\x18) \x03(\x03R\vabsorbedIds\x12-\n" +
 	"\x12effect_disposition\x18* \x01(\tR\x11effectDisposition\x12-\n" +
 	"\x12compacted_messages\x18+ \x01(\x05R\x11compactedMessages\x12\x19\n" +
-	"\bdata_use\x18, \x03(\tR\adataUse\x1a;\n" +
+	"\bdata_use\x18, \x03(\tR\adataUse\x12\x1a\n" +
+	"\bwithheld\x18- \x01(\tR\bwithheld\x12)\n" +
+	"\x10reasoning_tokens\x18. \x01(\x03R\x0freasoningTokens\x12%\n" +
+	"\x0eunread_excerpt\x18/ \x01(\bR\runreadExcerpt\x12\x1e\n" +
+	"\n" +
+	"commentary\x180 \x03(\tR\n" +
+	"commentary\x12'\n" +
+	"\x0fshown_reasoning\x181 \x01(\tR\x0eshownReasoning\x12\x1a\n" +
+	"\bcategory\x182 \x01(\tR\bcategory\x1a;\n" +
 	"\rCarriersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"K\n" +
@@ -10910,7 +11048,12 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x17\n" +
 	"\acall_id\x18\x03 \x01(\tR\x06callId\x12\x19\n" +
 	"\bcall_ids\x18\x04 \x03(\tR\acallIds\x12\x10\n" +
-	"\x03own\x18\x05 \x01(\bR\x03own\"\xdd\f\n" +
+	"\x03own\x18\x05 \x01(\bR\x03own\"R\n" +
+	"\x06Author\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
+	"\x03bot\x18\x03 \x01(\bR\x03bot\x12\x12\n" +
+	"\x04hops\x18\x04 \x01(\x05R\x04hops\"\xdd\f\n" +
 	"\x06Filter\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x05R\x06offset\x12\x16\n" +
@@ -11802,7 +11945,7 @@ func file_icebath_sessions_v1_sessions_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_sessions_v1_sessions_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_icebath_sessions_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 118)
+var file_icebath_sessions_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 119)
 var file_icebath_sessions_v1_sessions_proto_goTypes = []any{
 	(Role)(0),                      // 0: icebath.sessions.v1.Role
 	(Task)(0),                      // 1: icebath.sessions.v1.Task
@@ -11818,297 +11961,298 @@ var file_icebath_sessions_v1_sessions_proto_goTypes = []any{
 	(*Reaction)(nil),               // 11: icebath.sessions.v1.Reaction
 	(*Reacted)(nil),                // 12: icebath.sessions.v1.Reacted
 	(*Retired)(nil),                // 13: icebath.sessions.v1.Retired
-	(*Filter)(nil),                 // 14: icebath.sessions.v1.Filter
-	(*CreateRequest)(nil),          // 15: icebath.sessions.v1.CreateRequest
-	(*ClientEnv)(nil),              // 16: icebath.sessions.v1.ClientEnv
-	(*CreateResponse)(nil),         // 17: icebath.sessions.v1.CreateResponse
-	(*ListRequest)(nil),            // 18: icebath.sessions.v1.ListRequest
-	(*ListResponse)(nil),           // 19: icebath.sessions.v1.ListResponse
-	(*GetRequest)(nil),             // 20: icebath.sessions.v1.GetRequest
-	(*GetResponse)(nil),            // 21: icebath.sessions.v1.GetResponse
-	(*ResolveRequest)(nil),         // 22: icebath.sessions.v1.ResolveRequest
-	(*ResolveResponse)(nil),        // 23: icebath.sessions.v1.ResolveResponse
-	(*RenameRequest)(nil),          // 24: icebath.sessions.v1.RenameRequest
-	(*RenameResponse)(nil),         // 25: icebath.sessions.v1.RenameResponse
-	(*DeleteRequest)(nil),          // 26: icebath.sessions.v1.DeleteRequest
-	(*DeleteResponse)(nil),         // 27: icebath.sessions.v1.DeleteResponse
-	(*MarkRequest)(nil),            // 28: icebath.sessions.v1.MarkRequest
-	(*MarkResponse)(nil),           // 29: icebath.sessions.v1.MarkResponse
-	(*BranchRequest)(nil),          // 30: icebath.sessions.v1.BranchRequest
-	(*BranchResponse)(nil),         // 31: icebath.sessions.v1.BranchResponse
-	(*SearchRequest)(nil),          // 32: icebath.sessions.v1.SearchRequest
-	(*SessionScope)(nil),           // 33: icebath.sessions.v1.SessionScope
-	(*SourceScope)(nil),            // 34: icebath.sessions.v1.SourceScope
-	(*Hit)(nil),                    // 35: icebath.sessions.v1.Hit
-	(*Neighbour)(nil),              // 36: icebath.sessions.v1.Neighbour
-	(*SearchResponse)(nil),         // 37: icebath.sessions.v1.SearchResponse
-	(*PromptsRequest)(nil),         // 38: icebath.sessions.v1.PromptsRequest
-	(*Prompt)(nil),                 // 39: icebath.sessions.v1.Prompt
-	(*PromptsResponse)(nil),        // 40: icebath.sessions.v1.PromptsResponse
-	(*PageRequest)(nil),            // 41: icebath.sessions.v1.PageRequest
-	(*PageResponse)(nil),           // 42: icebath.sessions.v1.PageResponse
-	(*ExpandRequest)(nil),          // 43: icebath.sessions.v1.ExpandRequest
-	(*ExpandResponse)(nil),         // 44: icebath.sessions.v1.ExpandResponse
-	(*TimelineRequest)(nil),        // 45: icebath.sessions.v1.TimelineRequest
-	(*TimelineEntry)(nil),          // 46: icebath.sessions.v1.TimelineEntry
-	(*TimelineResponse)(nil),       // 47: icebath.sessions.v1.TimelineResponse
-	(*JumpRequest)(nil),            // 48: icebath.sessions.v1.JumpRequest
-	(*JumpResponse)(nil),           // 49: icebath.sessions.v1.JumpResponse
-	(*StoredRequest)(nil),          // 50: icebath.sessions.v1.StoredRequest
-	(*StoredResponse)(nil),         // 51: icebath.sessions.v1.StoredResponse
-	(*ExportRequest)(nil),          // 52: icebath.sessions.v1.ExportRequest
-	(*Transcript)(nil),             // 53: icebath.sessions.v1.Transcript
-	(*ExportResponse)(nil),         // 54: icebath.sessions.v1.ExportResponse
-	(*ImportRequest)(nil),          // 55: icebath.sessions.v1.ImportRequest
-	(*ImportResponse)(nil),         // 56: icebath.sessions.v1.ImportResponse
-	(*ImportProblem)(nil),          // 57: icebath.sessions.v1.ImportProblem
-	(*ImportErrors)(nil),           // 58: icebath.sessions.v1.ImportErrors
-	(*SaveRequest)(nil),            // 59: icebath.sessions.v1.SaveRequest
-	(*SaveResponse)(nil),           // 60: icebath.sessions.v1.SaveResponse
-	(*RestoreRequest)(nil),         // 61: icebath.sessions.v1.RestoreRequest
-	(*RestoreResponse)(nil),        // 62: icebath.sessions.v1.RestoreResponse
-	(*ImportersRequest)(nil),       // 63: icebath.sessions.v1.ImportersRequest
-	(*Importer)(nil),               // 64: icebath.sessions.v1.Importer
-	(*ImportersResponse)(nil),      // 65: icebath.sessions.v1.ImportersResponse
-	(*ImportableRequest)(nil),      // 66: icebath.sessions.v1.ImportableRequest
-	(*Importable)(nil),             // 67: icebath.sessions.v1.Importable
-	(*ImportableResponse)(nil),     // 68: icebath.sessions.v1.ImportableResponse
-	(*AdoptRequest)(nil),           // 69: icebath.sessions.v1.AdoptRequest
-	(*AdoptResponse)(nil),          // 70: icebath.sessions.v1.AdoptResponse
-	(*PruneRequest)(nil),           // 71: icebath.sessions.v1.PruneRequest
-	(*PruneEstimate)(nil),          // 72: icebath.sessions.v1.PruneEstimate
-	(*PruneCounts)(nil),            // 73: icebath.sessions.v1.PruneCounts
-	(*SweepRequest)(nil),           // 74: icebath.sessions.v1.SweepRequest
-	(*SweepResponse)(nil),          // 75: icebath.sessions.v1.SweepResponse
-	(*PruneResponse)(nil),          // 76: icebath.sessions.v1.PruneResponse
-	(*ArchiveRequest)(nil),         // 77: icebath.sessions.v1.ArchiveRequest
-	(*ArchiveResponse)(nil),        // 78: icebath.sessions.v1.ArchiveResponse
-	(*StatsRequest)(nil),           // 79: icebath.sessions.v1.StatsRequest
-	(*SourceCount)(nil),            // 80: icebath.sessions.v1.SourceCount
-	(*StatsResponse)(nil),          // 81: icebath.sessions.v1.StatsResponse
-	(*Rebuild)(nil),                // 82: icebath.sessions.v1.Rebuild
-	(*Indexing)(nil),               // 83: icebath.sessions.v1.Indexing
-	(*Capabilities)(nil),           // 84: icebath.sessions.v1.Capabilities
-	(*Probe)(nil),                  // 85: icebath.sessions.v1.Probe
-	(*Refusal)(nil),                // 86: icebath.sessions.v1.Refusal
-	(*MaintainRequest)(nil),        // 87: icebath.sessions.v1.MaintainRequest
-	(*MaintainResponse)(nil),       // 88: icebath.sessions.v1.MaintainResponse
-	(*DiagnoseRequest)(nil),        // 89: icebath.sessions.v1.DiagnoseRequest
-	(*StoreHolder)(nil),            // 90: icebath.sessions.v1.StoreHolder
-	(*Diagnosis)(nil),              // 91: icebath.sessions.v1.Diagnosis
-	(*RefreshPromptsRequest)(nil),  // 92: icebath.sessions.v1.RefreshPromptsRequest
-	(*RefreshPromptsResponse)(nil), // 93: icebath.sessions.v1.RefreshPromptsResponse
-	(*PromptFinding)(nil),          // 94: icebath.sessions.v1.PromptFinding
-	(*RepairPromptsRequest)(nil),   // 95: icebath.sessions.v1.RepairPromptsRequest
-	(*RepairPromptsResponse)(nil),  // 96: icebath.sessions.v1.RepairPromptsResponse
-	(*Admission)(nil),              // 97: icebath.sessions.v1.Admission
-	(*LostRequest)(nil),            // 98: icebath.sessions.v1.LostRequest
-	(*LostResponse)(nil),           // 99: icebath.sessions.v1.LostResponse
-	(*DiscardRequest)(nil),         // 100: icebath.sessions.v1.DiscardRequest
-	(*DiscardResponse)(nil),        // 101: icebath.sessions.v1.DiscardResponse
-	(*WatchRequest)(nil),           // 102: icebath.sessions.v1.WatchRequest
-	(*WatchResponse)(nil),          // 103: icebath.sessions.v1.WatchResponse
-	(*NoticesRequest)(nil),         // 104: icebath.sessions.v1.NoticesRequest
-	(*NoticesResponse)(nil),        // 105: icebath.sessions.v1.NoticesResponse
-	(*InsightsRequest)(nil),        // 106: icebath.sessions.v1.InsightsRequest
-	(*Tally)(nil),                  // 107: icebath.sessions.v1.Tally
-	(*ModelInsight)(nil),           // 108: icebath.sessions.v1.ModelInsight
-	(*SkillInsight)(nil),           // 109: icebath.sessions.v1.SkillInsight
-	(*UnusedSkill)(nil),            // 110: icebath.sessions.v1.UnusedSkill
-	(*SkillsInsight)(nil),          // 111: icebath.sessions.v1.SkillsInsight
-	(*NotableSession)(nil),         // 112: icebath.sessions.v1.NotableSession
-	(*InsightsResponse)(nil),       // 113: icebath.sessions.v1.InsightsResponse
-	(*AnalyticsRequest)(nil),       // 114: icebath.sessions.v1.AnalyticsRequest
-	(*UsageRow)(nil),               // 115: icebath.sessions.v1.UsageRow
-	(*AnalyticsResponse)(nil),      // 116: icebath.sessions.v1.AnalyticsResponse
-	(*Owner)(nil),                  // 117: icebath.sessions.v1.Owner
-	nil,                            // 118: icebath.sessions.v1.Session.HelpersEntry
-	nil,                            // 119: icebath.sessions.v1.Message.CarriersEntry
-	nil,                            // 120: icebath.sessions.v1.ClientEnv.ValuesEntry
-	(*timestamppb.Timestamp)(nil),  // 121: google.protobuf.Timestamp
+	(*Author)(nil),                 // 14: icebath.sessions.v1.Author
+	(*Filter)(nil),                 // 15: icebath.sessions.v1.Filter
+	(*CreateRequest)(nil),          // 16: icebath.sessions.v1.CreateRequest
+	(*ClientEnv)(nil),              // 17: icebath.sessions.v1.ClientEnv
+	(*CreateResponse)(nil),         // 18: icebath.sessions.v1.CreateResponse
+	(*ListRequest)(nil),            // 19: icebath.sessions.v1.ListRequest
+	(*ListResponse)(nil),           // 20: icebath.sessions.v1.ListResponse
+	(*GetRequest)(nil),             // 21: icebath.sessions.v1.GetRequest
+	(*GetResponse)(nil),            // 22: icebath.sessions.v1.GetResponse
+	(*ResolveRequest)(nil),         // 23: icebath.sessions.v1.ResolveRequest
+	(*ResolveResponse)(nil),        // 24: icebath.sessions.v1.ResolveResponse
+	(*RenameRequest)(nil),          // 25: icebath.sessions.v1.RenameRequest
+	(*RenameResponse)(nil),         // 26: icebath.sessions.v1.RenameResponse
+	(*DeleteRequest)(nil),          // 27: icebath.sessions.v1.DeleteRequest
+	(*DeleteResponse)(nil),         // 28: icebath.sessions.v1.DeleteResponse
+	(*MarkRequest)(nil),            // 29: icebath.sessions.v1.MarkRequest
+	(*MarkResponse)(nil),           // 30: icebath.sessions.v1.MarkResponse
+	(*BranchRequest)(nil),          // 31: icebath.sessions.v1.BranchRequest
+	(*BranchResponse)(nil),         // 32: icebath.sessions.v1.BranchResponse
+	(*SearchRequest)(nil),          // 33: icebath.sessions.v1.SearchRequest
+	(*SessionScope)(nil),           // 34: icebath.sessions.v1.SessionScope
+	(*SourceScope)(nil),            // 35: icebath.sessions.v1.SourceScope
+	(*Hit)(nil),                    // 36: icebath.sessions.v1.Hit
+	(*Neighbour)(nil),              // 37: icebath.sessions.v1.Neighbour
+	(*SearchResponse)(nil),         // 38: icebath.sessions.v1.SearchResponse
+	(*PromptsRequest)(nil),         // 39: icebath.sessions.v1.PromptsRequest
+	(*Prompt)(nil),                 // 40: icebath.sessions.v1.Prompt
+	(*PromptsResponse)(nil),        // 41: icebath.sessions.v1.PromptsResponse
+	(*PageRequest)(nil),            // 42: icebath.sessions.v1.PageRequest
+	(*PageResponse)(nil),           // 43: icebath.sessions.v1.PageResponse
+	(*ExpandRequest)(nil),          // 44: icebath.sessions.v1.ExpandRequest
+	(*ExpandResponse)(nil),         // 45: icebath.sessions.v1.ExpandResponse
+	(*TimelineRequest)(nil),        // 46: icebath.sessions.v1.TimelineRequest
+	(*TimelineEntry)(nil),          // 47: icebath.sessions.v1.TimelineEntry
+	(*TimelineResponse)(nil),       // 48: icebath.sessions.v1.TimelineResponse
+	(*JumpRequest)(nil),            // 49: icebath.sessions.v1.JumpRequest
+	(*JumpResponse)(nil),           // 50: icebath.sessions.v1.JumpResponse
+	(*StoredRequest)(nil),          // 51: icebath.sessions.v1.StoredRequest
+	(*StoredResponse)(nil),         // 52: icebath.sessions.v1.StoredResponse
+	(*ExportRequest)(nil),          // 53: icebath.sessions.v1.ExportRequest
+	(*Transcript)(nil),             // 54: icebath.sessions.v1.Transcript
+	(*ExportResponse)(nil),         // 55: icebath.sessions.v1.ExportResponse
+	(*ImportRequest)(nil),          // 56: icebath.sessions.v1.ImportRequest
+	(*ImportResponse)(nil),         // 57: icebath.sessions.v1.ImportResponse
+	(*ImportProblem)(nil),          // 58: icebath.sessions.v1.ImportProblem
+	(*ImportErrors)(nil),           // 59: icebath.sessions.v1.ImportErrors
+	(*SaveRequest)(nil),            // 60: icebath.sessions.v1.SaveRequest
+	(*SaveResponse)(nil),           // 61: icebath.sessions.v1.SaveResponse
+	(*RestoreRequest)(nil),         // 62: icebath.sessions.v1.RestoreRequest
+	(*RestoreResponse)(nil),        // 63: icebath.sessions.v1.RestoreResponse
+	(*ImportersRequest)(nil),       // 64: icebath.sessions.v1.ImportersRequest
+	(*Importer)(nil),               // 65: icebath.sessions.v1.Importer
+	(*ImportersResponse)(nil),      // 66: icebath.sessions.v1.ImportersResponse
+	(*ImportableRequest)(nil),      // 67: icebath.sessions.v1.ImportableRequest
+	(*Importable)(nil),             // 68: icebath.sessions.v1.Importable
+	(*ImportableResponse)(nil),     // 69: icebath.sessions.v1.ImportableResponse
+	(*AdoptRequest)(nil),           // 70: icebath.sessions.v1.AdoptRequest
+	(*AdoptResponse)(nil),          // 71: icebath.sessions.v1.AdoptResponse
+	(*PruneRequest)(nil),           // 72: icebath.sessions.v1.PruneRequest
+	(*PruneEstimate)(nil),          // 73: icebath.sessions.v1.PruneEstimate
+	(*PruneCounts)(nil),            // 74: icebath.sessions.v1.PruneCounts
+	(*SweepRequest)(nil),           // 75: icebath.sessions.v1.SweepRequest
+	(*SweepResponse)(nil),          // 76: icebath.sessions.v1.SweepResponse
+	(*PruneResponse)(nil),          // 77: icebath.sessions.v1.PruneResponse
+	(*ArchiveRequest)(nil),         // 78: icebath.sessions.v1.ArchiveRequest
+	(*ArchiveResponse)(nil),        // 79: icebath.sessions.v1.ArchiveResponse
+	(*StatsRequest)(nil),           // 80: icebath.sessions.v1.StatsRequest
+	(*SourceCount)(nil),            // 81: icebath.sessions.v1.SourceCount
+	(*StatsResponse)(nil),          // 82: icebath.sessions.v1.StatsResponse
+	(*Rebuild)(nil),                // 83: icebath.sessions.v1.Rebuild
+	(*Indexing)(nil),               // 84: icebath.sessions.v1.Indexing
+	(*Capabilities)(nil),           // 85: icebath.sessions.v1.Capabilities
+	(*Probe)(nil),                  // 86: icebath.sessions.v1.Probe
+	(*Refusal)(nil),                // 87: icebath.sessions.v1.Refusal
+	(*MaintainRequest)(nil),        // 88: icebath.sessions.v1.MaintainRequest
+	(*MaintainResponse)(nil),       // 89: icebath.sessions.v1.MaintainResponse
+	(*DiagnoseRequest)(nil),        // 90: icebath.sessions.v1.DiagnoseRequest
+	(*StoreHolder)(nil),            // 91: icebath.sessions.v1.StoreHolder
+	(*Diagnosis)(nil),              // 92: icebath.sessions.v1.Diagnosis
+	(*RefreshPromptsRequest)(nil),  // 93: icebath.sessions.v1.RefreshPromptsRequest
+	(*RefreshPromptsResponse)(nil), // 94: icebath.sessions.v1.RefreshPromptsResponse
+	(*PromptFinding)(nil),          // 95: icebath.sessions.v1.PromptFinding
+	(*RepairPromptsRequest)(nil),   // 96: icebath.sessions.v1.RepairPromptsRequest
+	(*RepairPromptsResponse)(nil),  // 97: icebath.sessions.v1.RepairPromptsResponse
+	(*Admission)(nil),              // 98: icebath.sessions.v1.Admission
+	(*LostRequest)(nil),            // 99: icebath.sessions.v1.LostRequest
+	(*LostResponse)(nil),           // 100: icebath.sessions.v1.LostResponse
+	(*DiscardRequest)(nil),         // 101: icebath.sessions.v1.DiscardRequest
+	(*DiscardResponse)(nil),        // 102: icebath.sessions.v1.DiscardResponse
+	(*WatchRequest)(nil),           // 103: icebath.sessions.v1.WatchRequest
+	(*WatchResponse)(nil),          // 104: icebath.sessions.v1.WatchResponse
+	(*NoticesRequest)(nil),         // 105: icebath.sessions.v1.NoticesRequest
+	(*NoticesResponse)(nil),        // 106: icebath.sessions.v1.NoticesResponse
+	(*InsightsRequest)(nil),        // 107: icebath.sessions.v1.InsightsRequest
+	(*Tally)(nil),                  // 108: icebath.sessions.v1.Tally
+	(*ModelInsight)(nil),           // 109: icebath.sessions.v1.ModelInsight
+	(*SkillInsight)(nil),           // 110: icebath.sessions.v1.SkillInsight
+	(*UnusedSkill)(nil),            // 111: icebath.sessions.v1.UnusedSkill
+	(*SkillsInsight)(nil),          // 112: icebath.sessions.v1.SkillsInsight
+	(*NotableSession)(nil),         // 113: icebath.sessions.v1.NotableSession
+	(*InsightsResponse)(nil),       // 114: icebath.sessions.v1.InsightsResponse
+	(*AnalyticsRequest)(nil),       // 115: icebath.sessions.v1.AnalyticsRequest
+	(*UsageRow)(nil),               // 116: icebath.sessions.v1.UsageRow
+	(*AnalyticsResponse)(nil),      // 117: icebath.sessions.v1.AnalyticsResponse
+	(*Owner)(nil),                  // 118: icebath.sessions.v1.Owner
+	nil,                            // 119: icebath.sessions.v1.Session.HelpersEntry
+	nil,                            // 120: icebath.sessions.v1.Message.CarriersEntry
+	nil,                            // 121: icebath.sessions.v1.ClientEnv.ValuesEntry
+	(*timestamppb.Timestamp)(nil),  // 122: google.protobuf.Timestamp
 }
 var file_icebath_sessions_v1_sessions_proto_depIdxs = []int32{
-	121, // 0: icebath.sessions.v1.Session.created:type_name -> google.protobuf.Timestamp
-	121, // 1: icebath.sessions.v1.Session.updated:type_name -> google.protobuf.Timestamp
-	121, // 2: icebath.sessions.v1.Session.ended:type_name -> google.protobuf.Timestamp
+	122, // 0: icebath.sessions.v1.Session.created:type_name -> google.protobuf.Timestamp
+	122, // 1: icebath.sessions.v1.Session.updated:type_name -> google.protobuf.Timestamp
+	122, // 2: icebath.sessions.v1.Session.ended:type_name -> google.protobuf.Timestamp
 	3,   // 3: icebath.sessions.v1.Session.usage:type_name -> icebath.sessions.v1.Usage
-	121, // 4: icebath.sessions.v1.Session.read:type_name -> google.protobuf.Timestamp
+	122, // 4: icebath.sessions.v1.Session.read:type_name -> google.protobuf.Timestamp
 	4,   // 5: icebath.sessions.v1.Session.peer:type_name -> icebath.sessions.v1.Peer
-	118, // 6: icebath.sessions.v1.Session.helpers:type_name -> icebath.sessions.v1.Session.HelpersEntry
-	117, // 7: icebath.sessions.v1.Session.owner:type_name -> icebath.sessions.v1.Owner
+	119, // 6: icebath.sessions.v1.Session.helpers:type_name -> icebath.sessions.v1.Session.HelpersEntry
+	118, // 7: icebath.sessions.v1.Session.owner:type_name -> icebath.sessions.v1.Owner
 	0,   // 8: icebath.sessions.v1.Message.role:type_name -> icebath.sessions.v1.Role
 	6,   // 9: icebath.sessions.v1.Message.tool_calls:type_name -> icebath.sessions.v1.ToolCall
-	119, // 10: icebath.sessions.v1.Message.carriers:type_name -> icebath.sessions.v1.Message.CarriersEntry
+	120, // 10: icebath.sessions.v1.Message.carriers:type_name -> icebath.sessions.v1.Message.CarriersEntry
 	9,   // 11: icebath.sessions.v1.Message.media:type_name -> icebath.sessions.v1.Media
-	121, // 12: icebath.sessions.v1.Message.time:type_name -> google.protobuf.Timestamp
+	122, // 12: icebath.sessions.v1.Message.time:type_name -> google.protobuf.Timestamp
 	10,  // 13: icebath.sessions.v1.Message.attachments:type_name -> icebath.sessions.v1.Attachment
 	3,   // 14: icebath.sessions.v1.Message.spent:type_name -> icebath.sessions.v1.Usage
 	8,   // 15: icebath.sessions.v1.Message.injections:type_name -> icebath.sessions.v1.Injection
 	11,  // 16: icebath.sessions.v1.Message.reactions:type_name -> icebath.sessions.v1.Reaction
 	13,  // 17: icebath.sessions.v1.Message.retired:type_name -> icebath.sessions.v1.Retired
-	121, // 18: icebath.sessions.v1.Reaction.at:type_name -> google.protobuf.Timestamp
+	122, // 18: icebath.sessions.v1.Reaction.at:type_name -> google.protobuf.Timestamp
 	0,   // 19: icebath.sessions.v1.Reacted.role:type_name -> icebath.sessions.v1.Role
 	0,   // 20: icebath.sessions.v1.Retired.role:type_name -> icebath.sessions.v1.Role
-	121, // 21: icebath.sessions.v1.Filter.active_before:type_name -> google.protobuf.Timestamp
-	121, // 22: icebath.sessions.v1.Filter.active_after:type_name -> google.protobuf.Timestamp
-	121, // 23: icebath.sessions.v1.Filter.started_before:type_name -> google.protobuf.Timestamp
-	121, // 24: icebath.sessions.v1.Filter.started_after:type_name -> google.protobuf.Timestamp
-	16,  // 25: icebath.sessions.v1.CreateRequest.client_env:type_name -> icebath.sessions.v1.ClientEnv
-	120, // 26: icebath.sessions.v1.ClientEnv.values:type_name -> icebath.sessions.v1.ClientEnv.ValuesEntry
+	122, // 21: icebath.sessions.v1.Filter.active_before:type_name -> google.protobuf.Timestamp
+	122, // 22: icebath.sessions.v1.Filter.active_after:type_name -> google.protobuf.Timestamp
+	122, // 23: icebath.sessions.v1.Filter.started_before:type_name -> google.protobuf.Timestamp
+	122, // 24: icebath.sessions.v1.Filter.started_after:type_name -> google.protobuf.Timestamp
+	17,  // 25: icebath.sessions.v1.CreateRequest.client_env:type_name -> icebath.sessions.v1.ClientEnv
+	121, // 26: icebath.sessions.v1.ClientEnv.values:type_name -> icebath.sessions.v1.ClientEnv.ValuesEntry
 	5,   // 27: icebath.sessions.v1.CreateResponse.session:type_name -> icebath.sessions.v1.Session
-	14,  // 28: icebath.sessions.v1.ListRequest.filter:type_name -> icebath.sessions.v1.Filter
+	15,  // 28: icebath.sessions.v1.ListRequest.filter:type_name -> icebath.sessions.v1.Filter
 	5,   // 29: icebath.sessions.v1.ListResponse.sessions:type_name -> icebath.sessions.v1.Session
 	5,   // 30: icebath.sessions.v1.GetResponse.session:type_name -> icebath.sessions.v1.Session
 	7,   // 31: icebath.sessions.v1.GetResponse.messages:type_name -> icebath.sessions.v1.Message
 	5,   // 32: icebath.sessions.v1.ResolveResponse.session:type_name -> icebath.sessions.v1.Session
 	5,   // 33: icebath.sessions.v1.MarkResponse.session:type_name -> icebath.sessions.v1.Session
 	5,   // 34: icebath.sessions.v1.BranchResponse.session:type_name -> icebath.sessions.v1.Session
-	121, // 35: icebath.sessions.v1.SearchRequest.after:type_name -> google.protobuf.Timestamp
-	121, // 36: icebath.sessions.v1.SearchRequest.before:type_name -> google.protobuf.Timestamp
-	33,  // 37: icebath.sessions.v1.SearchRequest.sessions:type_name -> icebath.sessions.v1.SessionScope
-	34,  // 38: icebath.sessions.v1.SearchRequest.source_scope:type_name -> icebath.sessions.v1.SourceScope
+	122, // 35: icebath.sessions.v1.SearchRequest.after:type_name -> google.protobuf.Timestamp
+	122, // 36: icebath.sessions.v1.SearchRequest.before:type_name -> google.protobuf.Timestamp
+	34,  // 37: icebath.sessions.v1.SearchRequest.sessions:type_name -> icebath.sessions.v1.SessionScope
+	35,  // 38: icebath.sessions.v1.SearchRequest.source_scope:type_name -> icebath.sessions.v1.SourceScope
 	0,   // 39: icebath.sessions.v1.Hit.role:type_name -> icebath.sessions.v1.Role
-	121, // 40: icebath.sessions.v1.Hit.time:type_name -> google.protobuf.Timestamp
-	121, // 41: icebath.sessions.v1.Hit.session_started:type_name -> google.protobuf.Timestamp
-	36,  // 42: icebath.sessions.v1.Hit.context:type_name -> icebath.sessions.v1.Neighbour
+	122, // 40: icebath.sessions.v1.Hit.time:type_name -> google.protobuf.Timestamp
+	122, // 41: icebath.sessions.v1.Hit.session_started:type_name -> google.protobuf.Timestamp
+	37,  // 42: icebath.sessions.v1.Hit.context:type_name -> icebath.sessions.v1.Neighbour
 	0,   // 43: icebath.sessions.v1.Neighbour.role:type_name -> icebath.sessions.v1.Role
-	35,  // 44: icebath.sessions.v1.SearchResponse.hits:type_name -> icebath.sessions.v1.Hit
-	121, // 45: icebath.sessions.v1.Prompt.time:type_name -> google.protobuf.Timestamp
-	39,  // 46: icebath.sessions.v1.PromptsResponse.prompts:type_name -> icebath.sessions.v1.Prompt
+	36,  // 44: icebath.sessions.v1.SearchResponse.hits:type_name -> icebath.sessions.v1.Hit
+	122, // 45: icebath.sessions.v1.Prompt.time:type_name -> google.protobuf.Timestamp
+	40,  // 46: icebath.sessions.v1.PromptsResponse.prompts:type_name -> icebath.sessions.v1.Prompt
 	7,   // 47: icebath.sessions.v1.PageResponse.messages:type_name -> icebath.sessions.v1.Message
 	7,   // 48: icebath.sessions.v1.ExpandResponse.message:type_name -> icebath.sessions.v1.Message
 	0,   // 49: icebath.sessions.v1.TimelineEntry.role:type_name -> icebath.sessions.v1.Role
-	121, // 50: icebath.sessions.v1.TimelineEntry.time:type_name -> google.protobuf.Timestamp
-	46,  // 51: icebath.sessions.v1.TimelineResponse.entries:type_name -> icebath.sessions.v1.TimelineEntry
+	122, // 50: icebath.sessions.v1.TimelineEntry.time:type_name -> google.protobuf.Timestamp
+	47,  // 51: icebath.sessions.v1.TimelineResponse.entries:type_name -> icebath.sessions.v1.TimelineEntry
 	7,   // 52: icebath.sessions.v1.JumpResponse.messages:type_name -> icebath.sessions.v1.Message
 	7,   // 53: icebath.sessions.v1.StoredResponse.messages:type_name -> icebath.sessions.v1.Message
-	14,  // 54: icebath.sessions.v1.ExportRequest.filter:type_name -> icebath.sessions.v1.Filter
+	15,  // 54: icebath.sessions.v1.ExportRequest.filter:type_name -> icebath.sessions.v1.Filter
 	5,   // 55: icebath.sessions.v1.Transcript.session:type_name -> icebath.sessions.v1.Session
 	7,   // 56: icebath.sessions.v1.Transcript.messages:type_name -> icebath.sessions.v1.Message
-	53,  // 57: icebath.sessions.v1.ExportResponse.transcripts:type_name -> icebath.sessions.v1.Transcript
-	53,  // 58: icebath.sessions.v1.ImportRequest.transcripts:type_name -> icebath.sessions.v1.Transcript
-	57,  // 59: icebath.sessions.v1.ImportErrors.problems:type_name -> icebath.sessions.v1.ImportProblem
-	14,  // 60: icebath.sessions.v1.SaveRequest.filter:type_name -> icebath.sessions.v1.Filter
+	54,  // 57: icebath.sessions.v1.ExportResponse.transcripts:type_name -> icebath.sessions.v1.Transcript
+	54,  // 58: icebath.sessions.v1.ImportRequest.transcripts:type_name -> icebath.sessions.v1.Transcript
+	58,  // 59: icebath.sessions.v1.ImportErrors.problems:type_name -> icebath.sessions.v1.ImportProblem
+	15,  // 60: icebath.sessions.v1.SaveRequest.filter:type_name -> icebath.sessions.v1.Filter
 	2,   // 61: icebath.sessions.v1.SaveResponse.tone:type_name -> icebath.sessions.v1.Tone
 	5,   // 62: icebath.sessions.v1.SaveResponse.matches:type_name -> icebath.sessions.v1.Session
 	2,   // 63: icebath.sessions.v1.RestoreResponse.tone:type_name -> icebath.sessions.v1.Tone
-	64,  // 64: icebath.sessions.v1.ImportersResponse.importers:type_name -> icebath.sessions.v1.Importer
-	121, // 65: icebath.sessions.v1.Importable.modified:type_name -> google.protobuf.Timestamp
-	67,  // 66: icebath.sessions.v1.ImportableResponse.sessions:type_name -> icebath.sessions.v1.Importable
-	64,  // 67: icebath.sessions.v1.AdoptResponse.choices:type_name -> icebath.sessions.v1.Importer
-	14,  // 68: icebath.sessions.v1.PruneRequest.filter:type_name -> icebath.sessions.v1.Filter
+	65,  // 64: icebath.sessions.v1.ImportersResponse.importers:type_name -> icebath.sessions.v1.Importer
+	122, // 65: icebath.sessions.v1.Importable.modified:type_name -> google.protobuf.Timestamp
+	68,  // 66: icebath.sessions.v1.ImportableResponse.sessions:type_name -> icebath.sessions.v1.Importable
+	65,  // 67: icebath.sessions.v1.AdoptResponse.choices:type_name -> icebath.sessions.v1.Importer
+	15,  // 68: icebath.sessions.v1.PruneRequest.filter:type_name -> icebath.sessions.v1.Filter
 	5,   // 69: icebath.sessions.v1.PruneResponse.sessions:type_name -> icebath.sessions.v1.Session
-	72,  // 70: icebath.sessions.v1.PruneResponse.estimate:type_name -> icebath.sessions.v1.PruneEstimate
-	73,  // 71: icebath.sessions.v1.PruneResponse.counts:type_name -> icebath.sessions.v1.PruneCounts
-	14,  // 72: icebath.sessions.v1.ArchiveRequest.filter:type_name -> icebath.sessions.v1.Filter
+	73,  // 70: icebath.sessions.v1.PruneResponse.estimate:type_name -> icebath.sessions.v1.PruneEstimate
+	74,  // 71: icebath.sessions.v1.PruneResponse.counts:type_name -> icebath.sessions.v1.PruneCounts
+	15,  // 72: icebath.sessions.v1.ArchiveRequest.filter:type_name -> icebath.sessions.v1.Filter
 	5,   // 73: icebath.sessions.v1.ArchiveResponse.sessions:type_name -> icebath.sessions.v1.Session
-	80,  // 74: icebath.sessions.v1.StatsResponse.sources:type_name -> icebath.sessions.v1.SourceCount
-	83,  // 75: icebath.sessions.v1.StatsResponse.indexing:type_name -> icebath.sessions.v1.Indexing
-	84,  // 76: icebath.sessions.v1.StatsResponse.capabilities:type_name -> icebath.sessions.v1.Capabilities
-	85,  // 77: icebath.sessions.v1.StatsResponse.health:type_name -> icebath.sessions.v1.Probe
-	82,  // 78: icebath.sessions.v1.StatsResponse.rebuild:type_name -> icebath.sessions.v1.Rebuild
+	81,  // 74: icebath.sessions.v1.StatsResponse.sources:type_name -> icebath.sessions.v1.SourceCount
+	84,  // 75: icebath.sessions.v1.StatsResponse.indexing:type_name -> icebath.sessions.v1.Indexing
+	85,  // 76: icebath.sessions.v1.StatsResponse.capabilities:type_name -> icebath.sessions.v1.Capabilities
+	86,  // 77: icebath.sessions.v1.StatsResponse.health:type_name -> icebath.sessions.v1.Probe
+	83,  // 78: icebath.sessions.v1.StatsResponse.rebuild:type_name -> icebath.sessions.v1.Rebuild
 	1,   // 79: icebath.sessions.v1.MaintainRequest.task:type_name -> icebath.sessions.v1.Task
 	2,   // 80: icebath.sessions.v1.MaintainResponse.tone:type_name -> icebath.sessions.v1.Tone
-	90,  // 81: icebath.sessions.v1.Diagnosis.holders:type_name -> icebath.sessions.v1.StoreHolder
-	90,  // 82: icebath.sessions.v1.Diagnosis.deleted_sidecars:type_name -> icebath.sessions.v1.StoreHolder
-	94,  // 83: icebath.sessions.v1.RepairPromptsResponse.findings:type_name -> icebath.sessions.v1.PromptFinding
-	94,  // 84: icebath.sessions.v1.RepairPromptsResponse.unverifiable:type_name -> icebath.sessions.v1.PromptFinding
-	121, // 85: icebath.sessions.v1.Admission.created:type_name -> google.protobuf.Timestamp
-	121, // 86: icebath.sessions.v1.Admission.started:type_name -> google.protobuf.Timestamp
-	97,  // 87: icebath.sessions.v1.LostResponse.admissions:type_name -> icebath.sessions.v1.Admission
-	121, // 88: icebath.sessions.v1.SkillInsight.last:type_name -> google.protobuf.Timestamp
-	121, // 89: icebath.sessions.v1.UnusedSkill.last:type_name -> google.protobuf.Timestamp
-	109, // 90: icebath.sessions.v1.SkillsInsight.used:type_name -> icebath.sessions.v1.SkillInsight
-	110, // 91: icebath.sessions.v1.SkillsInsight.unused:type_name -> icebath.sessions.v1.UnusedSkill
+	91,  // 81: icebath.sessions.v1.Diagnosis.holders:type_name -> icebath.sessions.v1.StoreHolder
+	91,  // 82: icebath.sessions.v1.Diagnosis.deleted_sidecars:type_name -> icebath.sessions.v1.StoreHolder
+	95,  // 83: icebath.sessions.v1.RepairPromptsResponse.findings:type_name -> icebath.sessions.v1.PromptFinding
+	95,  // 84: icebath.sessions.v1.RepairPromptsResponse.unverifiable:type_name -> icebath.sessions.v1.PromptFinding
+	122, // 85: icebath.sessions.v1.Admission.created:type_name -> google.protobuf.Timestamp
+	122, // 86: icebath.sessions.v1.Admission.started:type_name -> google.protobuf.Timestamp
+	98,  // 87: icebath.sessions.v1.LostResponse.admissions:type_name -> icebath.sessions.v1.Admission
+	122, // 88: icebath.sessions.v1.SkillInsight.last:type_name -> google.protobuf.Timestamp
+	122, // 89: icebath.sessions.v1.UnusedSkill.last:type_name -> google.protobuf.Timestamp
+	110, // 90: icebath.sessions.v1.SkillsInsight.used:type_name -> icebath.sessions.v1.SkillInsight
+	111, // 91: icebath.sessions.v1.SkillsInsight.unused:type_name -> icebath.sessions.v1.UnusedSkill
 	5,   // 92: icebath.sessions.v1.NotableSession.session:type_name -> icebath.sessions.v1.Session
-	108, // 93: icebath.sessions.v1.InsightsResponse.models:type_name -> icebath.sessions.v1.ModelInsight
-	107, // 94: icebath.sessions.v1.InsightsResponse.sources:type_name -> icebath.sessions.v1.Tally
-	107, // 95: icebath.sessions.v1.InsightsResponse.tools:type_name -> icebath.sessions.v1.Tally
-	107, // 96: icebath.sessions.v1.InsightsResponse.directories:type_name -> icebath.sessions.v1.Tally
-	107, // 97: icebath.sessions.v1.InsightsResponse.per_day:type_name -> icebath.sessions.v1.Tally
+	109, // 93: icebath.sessions.v1.InsightsResponse.models:type_name -> icebath.sessions.v1.ModelInsight
+	108, // 94: icebath.sessions.v1.InsightsResponse.sources:type_name -> icebath.sessions.v1.Tally
+	108, // 95: icebath.sessions.v1.InsightsResponse.tools:type_name -> icebath.sessions.v1.Tally
+	108, // 96: icebath.sessions.v1.InsightsResponse.directories:type_name -> icebath.sessions.v1.Tally
+	108, // 97: icebath.sessions.v1.InsightsResponse.per_day:type_name -> icebath.sessions.v1.Tally
 	5,   // 98: icebath.sessions.v1.InsightsResponse.longest:type_name -> icebath.sessions.v1.Session
-	112, // 99: icebath.sessions.v1.InsightsResponse.notable:type_name -> icebath.sessions.v1.NotableSession
-	111, // 100: icebath.sessions.v1.InsightsResponse.skills:type_name -> icebath.sessions.v1.SkillsInsight
-	107, // 101: icebath.sessions.v1.InsightsResponse.tool_results:type_name -> icebath.sessions.v1.Tally
-	121, // 102: icebath.sessions.v1.AnalyticsRequest.after:type_name -> google.protobuf.Timestamp
-	121, // 103: icebath.sessions.v1.UsageRow.last_used:type_name -> google.protobuf.Timestamp
-	115, // 104: icebath.sessions.v1.AnalyticsResponse.daily:type_name -> icebath.sessions.v1.UsageRow
-	115, // 105: icebath.sessions.v1.AnalyticsResponse.models:type_name -> icebath.sessions.v1.UsageRow
-	115, // 106: icebath.sessions.v1.AnalyticsResponse.totals:type_name -> icebath.sessions.v1.UsageRow
-	115, // 107: icebath.sessions.v1.AnalyticsResponse.routes:type_name -> icebath.sessions.v1.UsageRow
-	115, // 108: icebath.sessions.v1.AnalyticsResponse.route_tool_calls:type_name -> icebath.sessions.v1.UsageRow
-	115, // 109: icebath.sessions.v1.AnalyticsResponse.call_routes:type_name -> icebath.sessions.v1.UsageRow
-	115, // 110: icebath.sessions.v1.AnalyticsResponse.tasks:type_name -> icebath.sessions.v1.UsageRow
-	121, // 111: icebath.sessions.v1.Owner.since:type_name -> google.protobuf.Timestamp
+	113, // 99: icebath.sessions.v1.InsightsResponse.notable:type_name -> icebath.sessions.v1.NotableSession
+	112, // 100: icebath.sessions.v1.InsightsResponse.skills:type_name -> icebath.sessions.v1.SkillsInsight
+	108, // 101: icebath.sessions.v1.InsightsResponse.tool_results:type_name -> icebath.sessions.v1.Tally
+	122, // 102: icebath.sessions.v1.AnalyticsRequest.after:type_name -> google.protobuf.Timestamp
+	122, // 103: icebath.sessions.v1.UsageRow.last_used:type_name -> google.protobuf.Timestamp
+	116, // 104: icebath.sessions.v1.AnalyticsResponse.daily:type_name -> icebath.sessions.v1.UsageRow
+	116, // 105: icebath.sessions.v1.AnalyticsResponse.models:type_name -> icebath.sessions.v1.UsageRow
+	116, // 106: icebath.sessions.v1.AnalyticsResponse.totals:type_name -> icebath.sessions.v1.UsageRow
+	116, // 107: icebath.sessions.v1.AnalyticsResponse.routes:type_name -> icebath.sessions.v1.UsageRow
+	116, // 108: icebath.sessions.v1.AnalyticsResponse.route_tool_calls:type_name -> icebath.sessions.v1.UsageRow
+	116, // 109: icebath.sessions.v1.AnalyticsResponse.call_routes:type_name -> icebath.sessions.v1.UsageRow
+	116, // 110: icebath.sessions.v1.AnalyticsResponse.tasks:type_name -> icebath.sessions.v1.UsageRow
+	122, // 111: icebath.sessions.v1.Owner.since:type_name -> google.protobuf.Timestamp
 	3,   // 112: icebath.sessions.v1.Session.HelpersEntry.value:type_name -> icebath.sessions.v1.Usage
-	15,  // 113: icebath.sessions.v1.SessionService.Create:input_type -> icebath.sessions.v1.CreateRequest
-	18,  // 114: icebath.sessions.v1.SessionService.List:input_type -> icebath.sessions.v1.ListRequest
-	20,  // 115: icebath.sessions.v1.SessionService.Get:input_type -> icebath.sessions.v1.GetRequest
-	22,  // 116: icebath.sessions.v1.SessionService.Resolve:input_type -> icebath.sessions.v1.ResolveRequest
-	24,  // 117: icebath.sessions.v1.SessionService.Rename:input_type -> icebath.sessions.v1.RenameRequest
-	26,  // 118: icebath.sessions.v1.SessionService.Delete:input_type -> icebath.sessions.v1.DeleteRequest
-	28,  // 119: icebath.sessions.v1.SessionService.Mark:input_type -> icebath.sessions.v1.MarkRequest
-	30,  // 120: icebath.sessions.v1.SessionService.Branch:input_type -> icebath.sessions.v1.BranchRequest
-	32,  // 121: icebath.sessions.v1.SessionService.Search:input_type -> icebath.sessions.v1.SearchRequest
-	38,  // 122: icebath.sessions.v1.SessionService.Prompts:input_type -> icebath.sessions.v1.PromptsRequest
-	41,  // 123: icebath.sessions.v1.SessionService.Page:input_type -> icebath.sessions.v1.PageRequest
-	43,  // 124: icebath.sessions.v1.SessionService.Expand:input_type -> icebath.sessions.v1.ExpandRequest
-	45,  // 125: icebath.sessions.v1.SessionService.Timeline:input_type -> icebath.sessions.v1.TimelineRequest
-	48,  // 126: icebath.sessions.v1.SessionService.Jump:input_type -> icebath.sessions.v1.JumpRequest
-	50,  // 127: icebath.sessions.v1.SessionService.Stored:input_type -> icebath.sessions.v1.StoredRequest
-	52,  // 128: icebath.sessions.v1.SessionService.Export:input_type -> icebath.sessions.v1.ExportRequest
-	55,  // 129: icebath.sessions.v1.SessionService.Import:input_type -> icebath.sessions.v1.ImportRequest
-	59,  // 130: icebath.sessions.v1.SessionService.Save:input_type -> icebath.sessions.v1.SaveRequest
-	61,  // 131: icebath.sessions.v1.SessionService.Restore:input_type -> icebath.sessions.v1.RestoreRequest
-	63,  // 132: icebath.sessions.v1.SessionService.Importers:input_type -> icebath.sessions.v1.ImportersRequest
-	66,  // 133: icebath.sessions.v1.SessionService.Importable:input_type -> icebath.sessions.v1.ImportableRequest
-	69,  // 134: icebath.sessions.v1.SessionService.Adopt:input_type -> icebath.sessions.v1.AdoptRequest
-	71,  // 135: icebath.sessions.v1.SessionService.Prune:input_type -> icebath.sessions.v1.PruneRequest
-	77,  // 136: icebath.sessions.v1.SessionService.Archive:input_type -> icebath.sessions.v1.ArchiveRequest
-	79,  // 137: icebath.sessions.v1.SessionService.Stats:input_type -> icebath.sessions.v1.StatsRequest
-	87,  // 138: icebath.sessions.v1.SessionService.Maintain:input_type -> icebath.sessions.v1.MaintainRequest
-	92,  // 139: icebath.sessions.v1.SessionService.RefreshPrompts:input_type -> icebath.sessions.v1.RefreshPromptsRequest
-	95,  // 140: icebath.sessions.v1.SessionService.RepairPrompts:input_type -> icebath.sessions.v1.RepairPromptsRequest
-	98,  // 141: icebath.sessions.v1.SessionService.Lost:input_type -> icebath.sessions.v1.LostRequest
-	100, // 142: icebath.sessions.v1.SessionService.Discard:input_type -> icebath.sessions.v1.DiscardRequest
-	102, // 143: icebath.sessions.v1.SessionService.Watch:input_type -> icebath.sessions.v1.WatchRequest
-	104, // 144: icebath.sessions.v1.SessionService.Notices:input_type -> icebath.sessions.v1.NoticesRequest
-	106, // 145: icebath.sessions.v1.SessionService.Insights:input_type -> icebath.sessions.v1.InsightsRequest
-	114, // 146: icebath.sessions.v1.SessionService.Analytics:input_type -> icebath.sessions.v1.AnalyticsRequest
-	17,  // 147: icebath.sessions.v1.SessionService.Create:output_type -> icebath.sessions.v1.CreateResponse
-	19,  // 148: icebath.sessions.v1.SessionService.List:output_type -> icebath.sessions.v1.ListResponse
-	21,  // 149: icebath.sessions.v1.SessionService.Get:output_type -> icebath.sessions.v1.GetResponse
-	23,  // 150: icebath.sessions.v1.SessionService.Resolve:output_type -> icebath.sessions.v1.ResolveResponse
-	25,  // 151: icebath.sessions.v1.SessionService.Rename:output_type -> icebath.sessions.v1.RenameResponse
-	27,  // 152: icebath.sessions.v1.SessionService.Delete:output_type -> icebath.sessions.v1.DeleteResponse
-	29,  // 153: icebath.sessions.v1.SessionService.Mark:output_type -> icebath.sessions.v1.MarkResponse
-	31,  // 154: icebath.sessions.v1.SessionService.Branch:output_type -> icebath.sessions.v1.BranchResponse
-	37,  // 155: icebath.sessions.v1.SessionService.Search:output_type -> icebath.sessions.v1.SearchResponse
-	40,  // 156: icebath.sessions.v1.SessionService.Prompts:output_type -> icebath.sessions.v1.PromptsResponse
-	42,  // 157: icebath.sessions.v1.SessionService.Page:output_type -> icebath.sessions.v1.PageResponse
-	44,  // 158: icebath.sessions.v1.SessionService.Expand:output_type -> icebath.sessions.v1.ExpandResponse
-	47,  // 159: icebath.sessions.v1.SessionService.Timeline:output_type -> icebath.sessions.v1.TimelineResponse
-	49,  // 160: icebath.sessions.v1.SessionService.Jump:output_type -> icebath.sessions.v1.JumpResponse
-	51,  // 161: icebath.sessions.v1.SessionService.Stored:output_type -> icebath.sessions.v1.StoredResponse
-	54,  // 162: icebath.sessions.v1.SessionService.Export:output_type -> icebath.sessions.v1.ExportResponse
-	56,  // 163: icebath.sessions.v1.SessionService.Import:output_type -> icebath.sessions.v1.ImportResponse
-	60,  // 164: icebath.sessions.v1.SessionService.Save:output_type -> icebath.sessions.v1.SaveResponse
-	62,  // 165: icebath.sessions.v1.SessionService.Restore:output_type -> icebath.sessions.v1.RestoreResponse
-	65,  // 166: icebath.sessions.v1.SessionService.Importers:output_type -> icebath.sessions.v1.ImportersResponse
-	68,  // 167: icebath.sessions.v1.SessionService.Importable:output_type -> icebath.sessions.v1.ImportableResponse
-	70,  // 168: icebath.sessions.v1.SessionService.Adopt:output_type -> icebath.sessions.v1.AdoptResponse
-	76,  // 169: icebath.sessions.v1.SessionService.Prune:output_type -> icebath.sessions.v1.PruneResponse
-	78,  // 170: icebath.sessions.v1.SessionService.Archive:output_type -> icebath.sessions.v1.ArchiveResponse
-	81,  // 171: icebath.sessions.v1.SessionService.Stats:output_type -> icebath.sessions.v1.StatsResponse
-	88,  // 172: icebath.sessions.v1.SessionService.Maintain:output_type -> icebath.sessions.v1.MaintainResponse
-	93,  // 173: icebath.sessions.v1.SessionService.RefreshPrompts:output_type -> icebath.sessions.v1.RefreshPromptsResponse
-	96,  // 174: icebath.sessions.v1.SessionService.RepairPrompts:output_type -> icebath.sessions.v1.RepairPromptsResponse
-	99,  // 175: icebath.sessions.v1.SessionService.Lost:output_type -> icebath.sessions.v1.LostResponse
-	101, // 176: icebath.sessions.v1.SessionService.Discard:output_type -> icebath.sessions.v1.DiscardResponse
-	103, // 177: icebath.sessions.v1.SessionService.Watch:output_type -> icebath.sessions.v1.WatchResponse
-	105, // 178: icebath.sessions.v1.SessionService.Notices:output_type -> icebath.sessions.v1.NoticesResponse
-	113, // 179: icebath.sessions.v1.SessionService.Insights:output_type -> icebath.sessions.v1.InsightsResponse
-	116, // 180: icebath.sessions.v1.SessionService.Analytics:output_type -> icebath.sessions.v1.AnalyticsResponse
+	16,  // 113: icebath.sessions.v1.SessionService.Create:input_type -> icebath.sessions.v1.CreateRequest
+	19,  // 114: icebath.sessions.v1.SessionService.List:input_type -> icebath.sessions.v1.ListRequest
+	21,  // 115: icebath.sessions.v1.SessionService.Get:input_type -> icebath.sessions.v1.GetRequest
+	23,  // 116: icebath.sessions.v1.SessionService.Resolve:input_type -> icebath.sessions.v1.ResolveRequest
+	25,  // 117: icebath.sessions.v1.SessionService.Rename:input_type -> icebath.sessions.v1.RenameRequest
+	27,  // 118: icebath.sessions.v1.SessionService.Delete:input_type -> icebath.sessions.v1.DeleteRequest
+	29,  // 119: icebath.sessions.v1.SessionService.Mark:input_type -> icebath.sessions.v1.MarkRequest
+	31,  // 120: icebath.sessions.v1.SessionService.Branch:input_type -> icebath.sessions.v1.BranchRequest
+	33,  // 121: icebath.sessions.v1.SessionService.Search:input_type -> icebath.sessions.v1.SearchRequest
+	39,  // 122: icebath.sessions.v1.SessionService.Prompts:input_type -> icebath.sessions.v1.PromptsRequest
+	42,  // 123: icebath.sessions.v1.SessionService.Page:input_type -> icebath.sessions.v1.PageRequest
+	44,  // 124: icebath.sessions.v1.SessionService.Expand:input_type -> icebath.sessions.v1.ExpandRequest
+	46,  // 125: icebath.sessions.v1.SessionService.Timeline:input_type -> icebath.sessions.v1.TimelineRequest
+	49,  // 126: icebath.sessions.v1.SessionService.Jump:input_type -> icebath.sessions.v1.JumpRequest
+	51,  // 127: icebath.sessions.v1.SessionService.Stored:input_type -> icebath.sessions.v1.StoredRequest
+	53,  // 128: icebath.sessions.v1.SessionService.Export:input_type -> icebath.sessions.v1.ExportRequest
+	56,  // 129: icebath.sessions.v1.SessionService.Import:input_type -> icebath.sessions.v1.ImportRequest
+	60,  // 130: icebath.sessions.v1.SessionService.Save:input_type -> icebath.sessions.v1.SaveRequest
+	62,  // 131: icebath.sessions.v1.SessionService.Restore:input_type -> icebath.sessions.v1.RestoreRequest
+	64,  // 132: icebath.sessions.v1.SessionService.Importers:input_type -> icebath.sessions.v1.ImportersRequest
+	67,  // 133: icebath.sessions.v1.SessionService.Importable:input_type -> icebath.sessions.v1.ImportableRequest
+	70,  // 134: icebath.sessions.v1.SessionService.Adopt:input_type -> icebath.sessions.v1.AdoptRequest
+	72,  // 135: icebath.sessions.v1.SessionService.Prune:input_type -> icebath.sessions.v1.PruneRequest
+	78,  // 136: icebath.sessions.v1.SessionService.Archive:input_type -> icebath.sessions.v1.ArchiveRequest
+	80,  // 137: icebath.sessions.v1.SessionService.Stats:input_type -> icebath.sessions.v1.StatsRequest
+	88,  // 138: icebath.sessions.v1.SessionService.Maintain:input_type -> icebath.sessions.v1.MaintainRequest
+	93,  // 139: icebath.sessions.v1.SessionService.RefreshPrompts:input_type -> icebath.sessions.v1.RefreshPromptsRequest
+	96,  // 140: icebath.sessions.v1.SessionService.RepairPrompts:input_type -> icebath.sessions.v1.RepairPromptsRequest
+	99,  // 141: icebath.sessions.v1.SessionService.Lost:input_type -> icebath.sessions.v1.LostRequest
+	101, // 142: icebath.sessions.v1.SessionService.Discard:input_type -> icebath.sessions.v1.DiscardRequest
+	103, // 143: icebath.sessions.v1.SessionService.Watch:input_type -> icebath.sessions.v1.WatchRequest
+	105, // 144: icebath.sessions.v1.SessionService.Notices:input_type -> icebath.sessions.v1.NoticesRequest
+	107, // 145: icebath.sessions.v1.SessionService.Insights:input_type -> icebath.sessions.v1.InsightsRequest
+	115, // 146: icebath.sessions.v1.SessionService.Analytics:input_type -> icebath.sessions.v1.AnalyticsRequest
+	18,  // 147: icebath.sessions.v1.SessionService.Create:output_type -> icebath.sessions.v1.CreateResponse
+	20,  // 148: icebath.sessions.v1.SessionService.List:output_type -> icebath.sessions.v1.ListResponse
+	22,  // 149: icebath.sessions.v1.SessionService.Get:output_type -> icebath.sessions.v1.GetResponse
+	24,  // 150: icebath.sessions.v1.SessionService.Resolve:output_type -> icebath.sessions.v1.ResolveResponse
+	26,  // 151: icebath.sessions.v1.SessionService.Rename:output_type -> icebath.sessions.v1.RenameResponse
+	28,  // 152: icebath.sessions.v1.SessionService.Delete:output_type -> icebath.sessions.v1.DeleteResponse
+	30,  // 153: icebath.sessions.v1.SessionService.Mark:output_type -> icebath.sessions.v1.MarkResponse
+	32,  // 154: icebath.sessions.v1.SessionService.Branch:output_type -> icebath.sessions.v1.BranchResponse
+	38,  // 155: icebath.sessions.v1.SessionService.Search:output_type -> icebath.sessions.v1.SearchResponse
+	41,  // 156: icebath.sessions.v1.SessionService.Prompts:output_type -> icebath.sessions.v1.PromptsResponse
+	43,  // 157: icebath.sessions.v1.SessionService.Page:output_type -> icebath.sessions.v1.PageResponse
+	45,  // 158: icebath.sessions.v1.SessionService.Expand:output_type -> icebath.sessions.v1.ExpandResponse
+	48,  // 159: icebath.sessions.v1.SessionService.Timeline:output_type -> icebath.sessions.v1.TimelineResponse
+	50,  // 160: icebath.sessions.v1.SessionService.Jump:output_type -> icebath.sessions.v1.JumpResponse
+	52,  // 161: icebath.sessions.v1.SessionService.Stored:output_type -> icebath.sessions.v1.StoredResponse
+	55,  // 162: icebath.sessions.v1.SessionService.Export:output_type -> icebath.sessions.v1.ExportResponse
+	57,  // 163: icebath.sessions.v1.SessionService.Import:output_type -> icebath.sessions.v1.ImportResponse
+	61,  // 164: icebath.sessions.v1.SessionService.Save:output_type -> icebath.sessions.v1.SaveResponse
+	63,  // 165: icebath.sessions.v1.SessionService.Restore:output_type -> icebath.sessions.v1.RestoreResponse
+	66,  // 166: icebath.sessions.v1.SessionService.Importers:output_type -> icebath.sessions.v1.ImportersResponse
+	69,  // 167: icebath.sessions.v1.SessionService.Importable:output_type -> icebath.sessions.v1.ImportableResponse
+	71,  // 168: icebath.sessions.v1.SessionService.Adopt:output_type -> icebath.sessions.v1.AdoptResponse
+	77,  // 169: icebath.sessions.v1.SessionService.Prune:output_type -> icebath.sessions.v1.PruneResponse
+	79,  // 170: icebath.sessions.v1.SessionService.Archive:output_type -> icebath.sessions.v1.ArchiveResponse
+	82,  // 171: icebath.sessions.v1.SessionService.Stats:output_type -> icebath.sessions.v1.StatsResponse
+	89,  // 172: icebath.sessions.v1.SessionService.Maintain:output_type -> icebath.sessions.v1.MaintainResponse
+	94,  // 173: icebath.sessions.v1.SessionService.RefreshPrompts:output_type -> icebath.sessions.v1.RefreshPromptsResponse
+	97,  // 174: icebath.sessions.v1.SessionService.RepairPrompts:output_type -> icebath.sessions.v1.RepairPromptsResponse
+	100, // 175: icebath.sessions.v1.SessionService.Lost:output_type -> icebath.sessions.v1.LostResponse
+	102, // 176: icebath.sessions.v1.SessionService.Discard:output_type -> icebath.sessions.v1.DiscardResponse
+	104, // 177: icebath.sessions.v1.SessionService.Watch:output_type -> icebath.sessions.v1.WatchResponse
+	106, // 178: icebath.sessions.v1.SessionService.Notices:output_type -> icebath.sessions.v1.NoticesResponse
+	114, // 179: icebath.sessions.v1.SessionService.Insights:output_type -> icebath.sessions.v1.InsightsResponse
+	117, // 180: icebath.sessions.v1.SessionService.Analytics:output_type -> icebath.sessions.v1.AnalyticsResponse
 	147, // [147:181] is the sub-list for method output_type
 	113, // [113:147] is the sub-list for method input_type
 	113, // [113:113] is the sub-list for extension type_name
@@ -12121,27 +12265,27 @@ func file_icebath_sessions_v1_sessions_proto_init() {
 	if File_icebath_sessions_v1_sessions_proto != nil {
 		return
 	}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[11].OneofWrappers = []any{}
 	file_icebath_sessions_v1_sessions_proto_msgTypes[12].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[21].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[23].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[25].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[27].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[38].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[68].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[13].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[22].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[24].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[26].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[28].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[39].OneofWrappers = []any{}
 	file_icebath_sessions_v1_sessions_proto_msgTypes[69].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[74].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[78].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[70].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[75].OneofWrappers = []any{}
 	file_icebath_sessions_v1_sessions_proto_msgTypes[79].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[84].OneofWrappers = []any{}
-	file_icebath_sessions_v1_sessions_proto_msgTypes[112].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[80].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[85].OneofWrappers = []any{}
+	file_icebath_sessions_v1_sessions_proto_msgTypes[113].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_sessions_v1_sessions_proto_rawDesc), len(file_icebath_sessions_v1_sessions_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   118,
+			NumMessages:   119,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

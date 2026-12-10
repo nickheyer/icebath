@@ -152,6 +152,7 @@ var lexicon = [][3]string{
 // A word matches whole words of a row's text, tool name and tool call JSON in any role, without regard to case or Latin accents, and an
 // underscore splits words
 func TestSearchMatchesWholeWordsOfTextToolNamesAndCalls(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	lex := f.rows("lex", 1, lexicon)
@@ -176,6 +177,7 @@ func TestSearchMatchesWholeWordsOfTextToolNamesAndCalls(t *testing.T) {
 // Phrases, prefixes and the operators bind as the syntax says, punctuated words are phrases, and the characters the index refuses are
 // spaces
 func TestSearchQuerySyntax(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	lex := f.rows("lex", 1, lexicon)
@@ -193,6 +195,7 @@ func TestSearchQuerySyntax(t *testing.T) {
 
 // Blank text, text the sanitizer leaves empty and text the index syntax still refuses match nothing, with no retry
 func TestSearchOfNothingSearchableMatchesNothing(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	f.rows("lex", 1, append(slices.Clone(lexicon), [3]string{"user", "or not and"}))
@@ -209,6 +212,7 @@ func TestSearchOfNothingSearchableMatchesNothing(t *testing.T) {
 // sessions, when every word has three characters or more, and then an implicit AND query is tried with its words joined by OR. An explicit
 // OR or NOT is never loosened
 func TestSearchMissRetriesPartsOfWordsThenAnyWord(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	lex := f.rows("lex", 1, lexicon)
@@ -240,6 +244,7 @@ func TestSearchMissRetriesPartsOfWordsThenAnyWord(t *testing.T) {
 // A tool role filter scans the stored text: the words of an OR group must all appear without regard to ASCII case, NOT leaves out the next
 // word, and the whole tool result is read, newest first and by id at equal times. The snippet is the text around the first word, unmarked
 func TestToolRoleSearchScansTheStoredText(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("tools", "cli", searchStart)
 	long := "tool body " + strings.Repeat("y", 9000) + " deepneedle"
@@ -289,6 +294,7 @@ var cjkRows = [][3]string{{"user", "广西漓江的风景"}, {"user", "hello eng
 // Short CJK text matches any one word as plain text, newest first whatever the sort, operators ignored and tool rows included. A store
 // that pairs CJK letters finds the same rows for runs of two letters or more, in its own order
 func TestShortCJKMatchesAnyWordNewestFirst(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("cjk", "cli", searchStart)
 	rows := f.rows("cjk", 1, cjkRows)
@@ -315,6 +321,7 @@ func TestShortCJKMatchesAnyWordNewestFirst(t *testing.T) {
 // CJK words of three characters or more match parts of the rows the trigram index holds, with marked snippets. The index leaves out tool
 // rows and cron and subagent sessions, which a filter for them and shorter text still reach
 func TestLongCJKMatchesPartsOfIndexedRows(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("cjk", "cli", searchStart)
 	rows := f.rows("cjk", 1, cjkRows)
@@ -355,6 +362,7 @@ func TestLongCJKMatchesPartsOfIndexedRows(t *testing.T) {
 // Live and folded rows match, a row taken back only with include_inactive, and a row hidden from the person or one only the model reads
 // never
 func TestSearchVisibility(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("vis", "cli", searchStart)
 	live := f.add("vis", searchRow{role: "user", content: "visterm alpha live", at: searchStart + 1})
@@ -389,6 +397,7 @@ func TestSearchVisibility(t *testing.T) {
 // left its live transcript: folded rows and an original taken back while a copy with its uid holds other text, which the hit marks, also
 // once that copy is folded itself
 func TestSearchScopesAndRowsThatLeftASession(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("own", "cli", searchStart)
 	f.session("near", "telegram", searchStart)
@@ -445,6 +454,7 @@ func TestSearchScopesAndRowsThatLeftASession(t *testing.T) {
 // Sources keeps sessions of those sources, exclude_sources drops them, an empty role list filters nothing, after is inclusive and before
 // exclusive on the start of the session, and the profile keeps its own sessions
 func TestSearchFilters(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	found := map[string]int64{}
 	for i, source := range []string{"cron", "subagent", "telegram"} {
@@ -495,6 +505,7 @@ func TestSearchFilters(t *testing.T) {
 // negative offset is zero, equal times keep every hit once across pages, and an offset past the end of a smaller result reaches the next
 // retry
 func TestSearchSortLimitAndOffsortedIDs(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("order", "cli", searchStart)
 	var items [][3]string
@@ -551,6 +562,7 @@ func TestSearchSortLimitAndOffsortedIDs(t *testing.T) {
 // A hit carries the row's id, session, role, time and tool name, its session's source, model and start, and a snippet that marks each match
 // and marks cuts of long text
 func TestSearchHitFieldsAndSnippets(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	storeExec(t, f.st)(`INSERT INTO sessions (id, profile, source, started_at, model, title) VALUES ('lex', 'default', 'cli', ?, 'lex-model',
 		'The lexicon')`, searchStart-5)
@@ -597,6 +609,7 @@ func TestSearchHitFieldsAndSnippets(t *testing.T) {
 // characters, and the folded original of a pruned message sits at the place of the message, not at its late id, so it is the next row of
 // the message stored before the prune and the rows stored after the prune come after it
 func TestSearchContextIsTheShownNeighbours(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("ctx", "cli", searchStart)
 	media, err := proto.Marshal(&sessionsv1.Message{Media: []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1}}}})
@@ -652,6 +665,7 @@ func TestSearchContextIsTheShownNeighbours(t *testing.T) {
 
 // Fields projects each hit to the fields it names, and a name that is no hit field is refused before the query is read
 func TestSearchFieldsProjectTheHit(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	rows := f.rows("lex", 1, lexicon)
@@ -673,6 +687,7 @@ func TestSearchFieldsProjectTheHit(t *testing.T) {
 
 // Rows the store's own verbs write are found with the fields of their session (upstream test_public_transcript_writes_are_searchable)
 func TestSearchFindsWhatTheStoreVerbsWrote(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
 	if err := st.Append(t.Context(), id, plainMessage(sessionsv1.Role_ROLE_USER, "publicneedle body")); err != nil {
@@ -692,6 +707,7 @@ func TestSearchFindsWhatTheStoreVerbsWrote(t *testing.T) {
 // finds it is the index's own, so the store sets the indexes aside, answers from the stored rows, and keeps the file open for writes
 // (upstream test_fts_rank_corruption_scope.py)
 func TestRankedSearchOverADamagedIndexStaysIndexScoped(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("s", "cli", searchStart)
 	f.add("s", searchRow{role: "user", content: "orphanword survives in this row", at: searchStart + 1})
@@ -714,6 +730,7 @@ func TestRankedSearchOverADamagedIndexStaysIndexScoped(t *testing.T) {
 // While the indexes are set aside, a search scans the stored rows, and a miss of an implicit AND query is tried again with its words
 // joined by OR
 func TestStaleSearchRetriesAnyWord(t *testing.T) {
+	t.Parallel()
 	st := staleStore(t)
 	hits, err := st.Search(t.Context(), searchFor("kept zebra"))
 	if err != nil {
@@ -734,6 +751,7 @@ func TestStaleSearchRetriesAnyWord(t *testing.T) {
 // have yet to reach are scanned for beside them, so a part of a word finds what it found before: still no tool rows and no cron or
 // subagent sessions for the trigram index. Once the backfills are done the indexes answer the same
 func TestSearchFindsPartsOfWordsWhileTheTrigramIndexFills(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
@@ -770,6 +788,7 @@ func TestSearchFindsPartsOfWordsWhileTheTrigramIndexFills(t *testing.T) {
 // phrase of punctuation finds its literal text as a part of a word, while the same characters unquoted are cleaned away or refused by the
 // index syntax and match nothing (upstream test_search_quoted_prefix.py and the phrase cases of test_reference_message_parity.py)
 func TestSearchQuotedPrefixesAndPunctuationPhrases(t *testing.T) {
+	t.Parallel()
 	corpus := func(texts ...string) (*searchFixture, []int64) {
 		f := newSearchFixture(t)
 		f.session("q", "cli", searchStart)
@@ -821,6 +840,7 @@ func TestSearchQuotedPrefixesAndPunctuationPhrases(t *testing.T) {
 // time and never makes one character two, and its snippet marks the text as stored (upstream test_reference_message_parity.py: the CJK
 // substring, prefix, case and folding cases)
 func TestSearchCJKCaseFollowsItsRoute(t *testing.T) {
+	t.Parallel()
 	corpus := func(texts ...string) (*searchFixture, []int64) {
 		f := newSearchFixture(t)
 		f.session("cjk-case", "cli", searchStart)
@@ -904,6 +924,7 @@ func TestSearchCJKCaseFollowsItsRoute(t *testing.T) {
 // A row hidden from the person never matches, on the word route or the scan, with or without the rows taken back, and it stays the
 // neighbour it is in the context of the hit beside it (upstream test_search_excludes_hidden_candidates_but_keeps_context)
 func TestSearchHidesHiddenRowsButKeepsThemAsContext(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("hidden", "cli", searchStart)
 	f.add("hidden", searchRow{role: "user", content: "needle hidden", at: searchStart + 1, kind: "hidden"})
@@ -926,6 +947,7 @@ func TestSearchHidesHiddenRowsButKeepsThemAsContext(t *testing.T) {
 // old one after an edit, and nothing of it once it is taken back unless the request asks for rows taken back (upstream
 // test_search_observes_public_transcript_writes)
 func TestSearchFollowsTheWritesOfTheStoreVerbs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -977,6 +999,7 @@ func TestSearchFollowsTheWritesOfTheStoreVerbs(t *testing.T) {
 // No text a user types fails a search: every hit is a stored row, and a search that was refused or failed gives back its search permit
 // (upstream test_search_messages_never_raises_on_user_input and test_invalid_search_releases_admission)
 func TestSearchNeverFailsOnUserInput(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	stored := f.rows("lex", 1, lexicon)
@@ -1006,6 +1029,7 @@ func TestSearchNeverFailsOnUserInput(t *testing.T) {
 // search answers as before, and no backfill is left pending (upstream test_search.py: the race of two rebuilds, a rebuild denied by a live
 // holder of the lock, and a rebuild that leaves the other scopes untouched)
 func TestRebuildSearchContendersAndTheRebuildLock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)

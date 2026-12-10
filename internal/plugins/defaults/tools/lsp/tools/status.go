@@ -47,6 +47,9 @@ type ServerState struct {
 	Running, Failed, Skipped []string
 	// When a failed server is tried again, in words. Empty for not until icebath restarts
 	Retry string
+	// The server a native checker stands in for, whose Off turns it off too, and the folders whose project it handed back to that server
+	StandsInFor string
+	Declined    []string
 }
 
 // How the language servers of a profile stand: whether code is checked and how, every server it knows, the folders servers were kept out
@@ -113,13 +116,27 @@ func sortedKeys(keys []key) []key {
 	return keys
 }
 
+// Folders whose project each native checker handed back to the server it stands in for, by its id, each answer held to what it read
+func (s *service) handedBack() map[string][]string {
+	s.mu.Lock()
+	judged := slices.Collect(maps.Keys(s.verdicts))
+	s.mu.Unlock()
+	out := map[string][]string{}
+	for _, k := range sortedKeys(judged) {
+		if srv := s.byID(k.server); srv != nil && srv.declines != nil && !s.pinned(srv) && s.judged(srv, k.root) {
+			out[k.server] = append(out[k.server], k.root)
+		}
+	}
+	return out
+}
+
 // Servers the settings declare ahead of the built in ones
 func (s *service) known() []*server {
 	return append(slices.Clone(s.customs), builtins...)
 }
 
-// Program a server runs: for a declared one its command. Otherwise the command the settings give when it is there, the binary of its recipe
-// staged, in a Python environment or on PATH, then the names it goes by on PATH
+// Program a server runs, found in the order its start finds it: for a declared one its command. Otherwise the command the settings give
+// when it is there, the names it goes by on PATH, then the binary of its recipe staged, in a Python environment or on PATH
 func (l *look) locate(s *service, srv *server) (string, error) {
 	if srv.custom {
 		return l.which(fsx.ExpandHome(srv.program)), nil
@@ -127,11 +144,10 @@ func (l *look) locate(s *service, srv *server) (string, error) {
 	if command := s.settings.commands[srv.id]; len(command) > 0 && command[0] != "" && fsx.Exists(command[0]) {
 		return command[0], nil
 	}
-	found, err := l.existing(binOf(recipeKey(srv.id)))
-	if err != nil || found != "" {
-		return found, err
+	if found := l.which(srv.names...); found != "" {
+		return found, nil
 	}
-	return l.which(srv.names...), nil
+	return l.existing(binOf(recipeKey(srv.id)))
 }
 
 // Whether icebath installs the server by itself: a built in one whose recipe is not one to install by hand
@@ -172,14 +188,16 @@ func (s *service) advice(srv *server) string {
 // Words of the tool each way of installing runs
 var installers = map[string]string{npmInstall: "npm", goInstall: "Go", pipInstall: "pip"}
 
-// How one server stands, from what the service holds of it now and where the look found its program
-func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus, broken, untrusted [][2]string) (ServerState, error) {
+// How one server stands, from what the service holds of it now and where the look found its program. Declined holds the folders each
+// native checker handed back, by its id
+func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus, broken, untrusted [][2]string,
+	declined map[string][]string) (ServerState, error) {
 	path, err := l.locate(s, srv)
 	if err != nil {
 		return ServerState{}, err
 	}
 	st := ServerState{ID: srv.id, Description: srv.about, Extensions: slices.Clone(srv.extensions), Path: path, Added: srv.custom,
-		UntrustedSafe: untrustedSafe[srv.id]}
+		UntrustedSafe: untrustedSafe[srv.id], StandsInFor: srv.defersTo, Declined: slices.Clone(declined[srv.id])}
 	// A server a user added shows its command and file types as they wrote them
 	if srv.custom {
 		st.Command, st.Extensions = srv.shown.command, slices.Clone(srv.shown.types)
@@ -215,7 +233,7 @@ func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus
 		st.Retry = strs.Span(s.settings.retry)
 	}
 	switch {
-	case s.settings.disabled[srv.id]:
+	case s.settings.disabled[srv.id] || srv.defersTo != "" && s.settings.disabled[srv.defersTo]:
 		st.State = lspconfig.Off
 	case len(st.Failed) > 0 || errored:
 		st.State = lspconfig.Failed
@@ -249,18 +267,15 @@ func (m *Manager) Report(cfg *config.Config) (Report, error) {
 			report.Skipped = append(report.Skipped, pair[1])
 		}
 	}
+	declined := s.handedBack()
 	for _, srv := range s.known() {
-		st, err := m.stand(l, s, srv, report.Clients, report.Broken, report.Untrusted)
+		st, err := m.stand(l, s, srv, report.Clients, report.Broken, report.Untrusted, declined)
 		if err != nil {
 			return Report{}, err
 		}
 		report.Servers = append(report.Servers, st)
 	}
-	warnings, err := l.warnings()
-	if err != nil {
-		return Report{}, err
-	}
-	report.Warnings = warnings
+	report.Warnings = l.warnings(s)
 	return report, nil
 }
 

@@ -16,7 +16,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -24,6 +26,7 @@ import (
 type landers struct {
 	providers *provider.Registry
 	resolve   Resolve
+	guards    *tools.Registry
 }
 
 // Resolve returns the id that a provider's own listing gives for a model name written in another program's setup, and whether the provider
@@ -32,9 +35,9 @@ type Resolve func(ctx context.Context, cfg *config.Config, provider, written str
 
 // Register adds the landers for the parts of another agent's setup that the agent itself takes: its model and thinking effort, its helper
 // models, its identity in the profile's SOUL.md, and its instruction files in its working folders. resolve turns a model name written in the
-// setup into the id the provider lists.
-func Register(registry *migrate.Registry, providers *provider.Registry, resolve Resolve) {
-	l := landers{providers: providers, resolve: resolve}
+// setup into the id the provider lists. guards refuse an instruction file that leads where the tools may not read.
+func Register(registry *migrate.Registry, providers *provider.Registry, resolve Resolve, guards *tools.Registry) {
+	l := landers{providers: providers, resolve: resolve, guards: guards}
 	registry.Register(migrate.Landers{
 		{Kind: migrate.Model{}.Kind(), Plan: l.planModel, Land: l.landModel, Undo: l.undoModel},
 		{Kind: migrate.Identity{}.Kind(), Plan: l.planIdentity, Land: l.landIdentity, Undo: l.undoFile},
@@ -422,7 +425,7 @@ func (l landers) planIdentity(_ context.Context, cfg *config.Config, thing migra
 
 func (l landers) landIdentity(_ context.Context, cfg *config.Config, thing migrate.Thing, settle migrate.Settle) (migrate.Landed, error) {
 	v, _ := thing.Value.(migrate.Identity)
-	return write(soul(cfg), identityText(v), settle, 0o600, "SOUL.md")
+	return write(soul(cfg), soul(cfg), identityText(v), settle, 0o600, "SOUL.md")
 }
 
 // Path of an instruction file in its folder
@@ -430,7 +433,17 @@ func instructions(v migrate.Instructions) string {
 	return filepath.Join(fsx.ExpandHome(v.Folder), filepath.Base(v.Name))
 }
 
-func (l landers) planInstructions(_ context.Context, _ *config.Config, thing migrate.Thing) migrate.Fit {
+// The target of the instruction file there, its links followed, and whether the import may read it and write in its place: nothing is
+// there, or the target lies in the folder's project and no guard of the tools refuses reading it
+func (l landers) admitted(cfg *config.Config, v migrate.Instructions) (string, bool) {
+	path := instructions(v)
+	if !fsx.Lexists(path) {
+		return path, true
+	}
+	return agentprompt.Admitted(cfg, l.guards, fsx.ExpandHome(v.Folder), path)
+}
+
+func (l landers) planInstructions(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Instructions)
 	if strings.TrimSpace(v.Folder) == "" {
 		return migrate.Fit{State: migrate.Refused, Why: "Give a target folder to import it."}
@@ -439,7 +452,12 @@ func (l landers) planInstructions(_ context.Context, _ *config.Config, thing mig
 		return migrate.Fit{State: migrate.Refused, Why: "There is no folder " + v.Folder + "."}
 	}
 	path := instructions(v)
-	held, there := read(path)
+	target, ok := l.admitted(cfg, v)
+	if !ok {
+		return migrate.Fit{State: migrate.Refused, To: fsx.Tilde(path), Why: v.Name + " there leads outside the project or to a file the tools " +
+			"may not read, so the import leaves it alone."}
+	}
+	held, there := read(target)
 	fit := migrate.Fit{To: fsx.Tilde(path), Digest: migrate.Digest(held)}
 	switch {
 	case there && strings.TrimSpace(held) == strings.TrimSpace(v.Text):
@@ -453,14 +471,20 @@ func (l landers) planInstructions(_ context.Context, _ *config.Config, thing mig
 	return fit
 }
 
-func (l landers) landInstructions(_ context.Context, _ *config.Config, thing migrate.Thing, settle migrate.Settle) (migrate.Landed, error) {
+func (l landers) landInstructions(_ context.Context, cfg *config.Config, thing migrate.Thing, settle migrate.Settle) (migrate.Landed, error) {
 	v, _ := thing.Value.(migrate.Instructions)
-	return write(instructions(v), strings.TrimSpace(v.Text)+"\n", settle, 0o644, v.Name)
+	target, ok := l.admitted(cfg, v)
+	if !ok {
+		return migrate.Landed{}, errors.New(v.Name + " in " + v.Folder + " leads outside the project or to a file the tools may not read, so " +
+			"the import left it alone.")
+	}
+	return write(instructions(v), target, strings.TrimSpace(v.Text)+"\n", settle, 0o644, v.Name)
 }
 
-// Writes a file of text in place of what it held, or after it to merge, keeping what it held for an undo
-func write(path, text string, settle migrate.Settle, perm os.FileMode, name string) (migrate.Landed, error) {
-	held, there := read(path)
+// Writes a file of text in place of what it held, or after it to merge, keeping what it held for an undo. From is where what it held is
+// read, the path itself or the target of its links
+func write(path, from, text string, settle migrate.Settle, perm os.FileMode, name string) (migrate.Landed, error) {
+	held, there := read(from)
 	landed := migrate.Landed{Did: migrate.Added, Name: path}
 	if there {
 		landed.Did, landed.Before = migrate.Replaced, held

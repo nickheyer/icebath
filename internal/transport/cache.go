@@ -10,14 +10,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Scaffolds kept for cache boundaries, and the characters they may hold together
@@ -74,7 +73,7 @@ func (s *scaffolds) find(content string) string {
 }
 
 // Caching describes how a request prompt is cached: whether the request carries cache markers, whether the markers go on content blocks in
-// the Anthropic Messages API layout, how long the provider keeps the cache, the part of the system prompt that stays the same, and where
+// the Anthropic Messages API layout, how long the provider keeps the cache, the parts of the system prompt that stay the same, and where
 // markers may go.
 type Caching struct {
 	On     bool
@@ -82,9 +81,11 @@ type Caching struct {
 	TTL    string
 	// Start of the system prompt that stays the same from session to session, marked on its own
 	Static string
-	// Tool results may carry markers on their parts, which a LiteLLM proxy refuses
+	// System prompt the session built before its own overlay, whose end takes a marker of its own when the plan has one to spare
+	Session string
+	// Tool results may carry markers on their parts, until the provider refused a marker there
 	ToolParts bool
-	// The tool list and the latest completed exchanges carry the markers, the way the Anthropic API itself accepts them
+	// The tool list and the latest completed exchanges carry the markers, as the API at the route's address takes them
 	DirectTools bool
 	scaffolds   *scaffolds
 }
@@ -96,15 +97,44 @@ var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", 
 // cacheOff lists the cache time setting values that turn caching off.
 var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "none"}
 
-// Caching returns how the request to the route is cached. Caching is off when the setting turns it off, when the API does not take markers,
-// after the provider refused the markers for the model, and when a source reports that the model caches nothing. Markers go on the request
-// when a source reports that the model caches. When no source knows, markers go on the Anthropic Messages API at any address, and on chat
-// completions at any address except a server on this machine. The Anthropic Messages API places the markers on content blocks in the
-// Anthropic layout, and chat completions place them on the OpenAI message shape. The cache counts in the reply, or a marker refusal from
-// the provider, then teach icebath whether the model caches. The cache lasts the longer time when the setting asks for that time, until the
-// provider refuses the longer lifetime for the model, and never past the longest time the route's provider may keep a prompt cached.
+// OneShot reports whether no later request can read a cache of the request back: a helper request of no session turn, such as a title or a
+// summary asked of a model, that sends no tools, no reply or tool result, and one user message at most. A cache marker there pays for a
+// write that nothing reads. The tools are those the request goes with
+func OneShot(request *provider.Request, tools []map[string]any) bool {
+	if request == nil || request.Session != nil || len(tools) > 0 {
+		return false
+	}
+	users := 0
+	for _, m := range request.Messages {
+		switch m.GetRole() {
+		case sessionsv1.Role_ROLE_USER:
+			users++
+		case sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_TOOL:
+			return false
+		}
+	}
+	return users <= 1
+}
+
+// Caching returns how the request to the route is cached. Caching is off when the setting turns it off, for a helper request of no session
+// turn that no later request reads back, when the API does not take markers, after the provider refused the markers for the model, and when
+// a source reports that the model caches nothing. On chat completions what a source says of the model's markers decides first: the models
+// listing of a kind that prices cache writes, or what the cache was seen to read back. Otherwise markers go on the request when a source
+// reports that the model caches. When no source knows, markers go on the Anthropic Messages API at any address, and on chat completions at
+// any address except a server on this machine. The Anthropic Messages API places the markers on content blocks in the Anthropic layout, and
+// chat completions place them on the OpenAI message shape. The cache counts in the reply, or a marker refusal from the provider, then teach
+// icebath whether the model caches. The cache lasts as long as CacheTime says, the shorter time once the provider refused the longer
+// lifetime for the model.
 func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route provider.Route, facts provider.Facts) Caching {
-	ttl := cacheTime(cfg, request, route)
+	if OneShot(request, request.Tools) {
+		return Caching{}
+	}
+	return r.caching(cfg, request, route, facts)
+}
+
+// caching is Caching for a request whatever its shape
+func (r *Registry) caching(cfg *config.Config, request *provider.Request, route provider.Route, facts provider.Facts) Caching {
+	ttl := r.CacheTime(cfg, request, route)
 	if ttl == "" {
 		return Caching{}
 	}
@@ -115,65 +145,173 @@ func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route 
 	if !anthropic && route.Mode != provider.ModeChatCompletions || !facts.Sends(FieldCacheMarkers) {
 		return Caching{}
 	}
-	c := Caching{TTL: ttl, Static: request.StaticSystemPrefix, ToolParts: !litellmRoute(route), Native: anthropic,
-		DirectTools: anthropic && httpx.BaseHost(route.BaseURL) == "api.anthropic.com", scaffolds: r.shared().scaffolds}
-	switch facts.Caching {
-	case provider.Yes:
+	c := Caching{TTL: ttl, Static: request.StaticSystemPrefix, Session: request.SessionSystem, Native: anthropic,
+		ToolParts: facts.Sends(provider.FieldToolPartMarkers), DirectTools: anthropic && r.toolCache(route), scaffolds: r.shared().scaffolds}
+	switch {
+	case !anthropic && facts.Markers != provider.Unknown:
+		c.On = facts.Markers == provider.Yes
+	case facts.Caching == provider.Yes:
 		c.On = true
-	case provider.Unknown:
+	case facts.Caching == provider.Unknown:
 		c.On = anthropic || !route.Local
 	}
 	return c
 }
 
-// cacheTime returns how long the request's prompt is cached as the cache duration setting asks: the longer time, or the shorter one for a
-// session run at a machine's pace when the setting is automatic, the shorter one too when the route's provider may keep a prompt no longer.
-// Empty when the setting turns caching off.
-func cacheTime(cfg *config.Config, request *provider.Request, route provider.Route) string {
-	ttl := strings.ToLower(strings.TrimSpace(cfg.GetString(transportconfig.PromptCacheTTL)))
+// CachesPrompts reports whether a session turn of the source on the route carries cache markers, as what is known of the route's model
+// decides, so the requests that follow it read its prompt from the provider's cache
+func (r *Registry) CachesPrompts(ctx context.Context, host Knower, cfg *config.Config, route provider.Route, source string) bool {
+	request := &provider.Request{Model: route.Model, Source: source, Config: cfg}
+	return r.caching(cfg, request, route, Know(ctx, host, cfg, route, "").Facts).On
+}
+
+// CacheTime returns how long the request's prompt is cached on the route, as the cache duration setting asks. Under the automatic setting it
+// is the tier the prompt cache lifecycle picked for the session, otherwise the shorter time for a session run at a machine's pace and the
+// longer one for the rest, never past the automatic tier the route's kind declares. It is the shorter time whenever the route's ceiling
+// keeps a prompt no longer. Empty when the setting turns caching off. A nil registry reads the kind the route resolved to alone.
+func (r *Registry) CacheTime(cfg *config.Config, request *provider.Request, route provider.Route) string {
+	ttl := transportconfig.CacheAuto
+	if cfg != nil {
+		ttl = strings.ToLower(strings.TrimSpace(cfg.GetString(transportconfig.PromptCacheTTL)))
+	}
 	if slices.Contains(cacheOff, ttl) {
 		return ""
 	}
 	if ttl == transportconfig.CacheAuto {
-		source := strings.ToLower(strings.TrimSpace(request.Source))
-		if source == "" && cronRun.MatchString(cmp.Or(request.CacheScope, request.SessionID)) {
-			source = "cron"
-		}
-		ttl = transportconfig.CacheLong
-		if slices.Contains(machinePaced, source) {
-			ttl = transportconfig.CacheShort
+		ttl = autoTier(request)
+		if bound := r.declared(route, func(spec provider.Spec) string { return cacheTier(spec.AutoTier) }); tierRank(bound) < tierRank(ttl) {
+			ttl = bound
 		}
 	}
-	if ttl != transportconfig.CacheLong || cacheCeiling(cfg, route) == transportconfig.CacheShort {
+	if ttl != transportconfig.CacheLong || r.Ceiling(cfg, route) == transportconfig.CacheShort {
 		return transportconfig.CacheShort
 	}
 	return ttl
 }
 
-// cacheCeiling returns the longest time the route's provider may keep a prompt cached, as its prompt_cache_max_ttl says: 5m or 1h, empty
-// for no limit beyond the time picked
-func cacheCeiling(cfg *config.Config, route provider.Route) string {
-	if strings.TrimSpace(route.Provider) == "" {
+// autoTier returns the time the automatic setting asks for the request: the tier the prompt cache lifecycle picked for its session, else the
+// shorter time for a session run at a machine's pace, a cron run's scope counting as a cron session, and the longer time for the rest
+func autoTier(request *provider.Request) string {
+	if request == nil {
+		return transportconfig.CacheLong
+	}
+	if tier := cacheTier(request.CacheTier); tier != "" {
+		return tier
+	}
+	source := strings.ToLower(strings.TrimSpace(request.Source))
+	if source == "" && cronRun.MatchString(cmp.Or(request.CacheScope, request.SessionID)) {
+		source = "cron"
+	}
+	if slices.Contains(machinePaced, source) {
+		return transportconfig.CacheShort
+	}
+	return transportconfig.CacheLong
+}
+
+// Ceiling returns the longest time the route's provider keeps a prompt cached, 5m or 1h: the provider's own prompt_cache_max_ttl setting
+// when it names one, else the ceiling the route's kind declares, else the ceiling of the kind that claims the route's address. Empty for no
+// ceiling. A nil registry reads the kind the route resolved to alone.
+func (r *Registry) Ceiling(cfg *config.Config, route provider.Route) string {
+	if cfg != nil && strings.TrimSpace(route.Provider) != "" {
+		if set := cfg.View(providerconfig.Key).View(route.Provider).GetString(providerconfig.PromptCacheMaxTTL); strings.TrimSpace(set) != "" {
+			return cacheTier(set)
+		}
+	}
+	return r.declared(route, func(spec provider.Spec) string { return cacheTier(spec.CacheCeiling) })
+}
+
+// cacheTier returns the cache time the value names, 5m or 1h, empty for any other value
+func cacheTier(value string) string {
+	switch value = strings.ToLower(strings.TrimSpace(value)); value {
+	case transportconfig.CacheShort, transportconfig.CacheLong:
+		return value
+	}
+	return ""
+}
+
+// tierRank orders the cache times the way provider.WriteTiers lists them, an empty or unknown one after every known one
+func tierRank(tier string) int {
+	if i := slices.Index(provider.WriteTiers[:], tier); i >= 0 {
+		return i
+	}
+	return len(provider.WriteTiers)
+}
+
+// declared returns the first value the field gives of the kinds of the route: the kind the route is of, then the kind that claims the
+// route's address
+func (r *Registry) declared(route provider.Route, field func(spec provider.Spec) string) string {
+	if spec, ok := r.kindOf(route); ok {
+		if value := field(spec); value != "" {
+			return value
+		}
+	}
+	if providers := r.kinds(); providers != nil {
+		if spec, ok := providers.ByHost(route.BaseURL); ok {
+			return field(spec)
+		}
+	}
+	return ""
+}
+
+// kindOf returns the kind the route is of: the kind it resolved to, else the one the host's kinds name it by
+func (r *Registry) kindOf(route provider.Route) (provider.Spec, bool) {
+	if route.Resolved != nil {
+		return *route.Resolved, true
+	}
+	if providers := r.kinds(); providers != nil {
+		return providers.RouteSpec(route)
+	}
+	return provider.Spec{}, false
+}
+
+// kinds returns the kinds of provider the host describes, nil for no registry or a registry of no host
+func (r *Registry) kinds() *provider.Registry {
+	if r == nil || r.host == nil {
+		return nil
+	}
+	return r.host.providers
+}
+
+// toolCache reports whether the API at the route's address is a kind's own API that takes cache markers on the tool list and on completed
+// exchanges: the route's kind at an address of its own, or the kind that claims the address
+func (r *Registry) toolCache(route provider.Route) bool {
+	if spec, ok := r.kindOf(route); ok && spec.ToolCache && !spec.Own() && spec.Owns(route.BaseURL) {
+		return true
+	}
+	if providers := r.kinds(); providers != nil {
+		spec, ok := providers.ByHost(route.BaseURL)
+		return ok && spec.ToolCache
+	}
+	return false
+}
+
+// SlotKeyed returns the header that pins the route's prompt cache to one server slot for each conversation, empty for a route whose cache
+// has no slots: the header the route's kind or the kind claiming its address declares, or, on an aggregator, the one the kind of the model's
+// maker declares. Two diverging conversations under one key evict each other's slot there, so a scope that subagents share is not used and a
+// fork that compacted keys its own
+func (r *Registry) SlotKeyed(route provider.Route, facts provider.Facts) string {
+	if slot := r.declared(route, func(spec provider.Spec) string { return spec.CacheSlot }); slot != "" {
+		return slot
+	}
+	vendor := strings.ToLower(strings.TrimSpace(facts.Vendor))
+	providers := r.kinds()
+	if vendor == "" || providers == nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(cfg.View(providerconfig.Key).View(route.Provider).GetString(providerconfig.PromptCacheMaxTTL)))
-}
-
-// LongCache reports whether the cache duration setting asks for the longer cache for the request to the route, which its provider may keep
-// that long. A wire uses it for a provider that sets the cache lifetime in a separate field.
-func LongCache(cfg *config.Config, request *provider.Request, route provider.Route) bool {
-	return cacheTime(cfg, request, route) == transportconfig.CacheLong
-}
-
-// litellmRoute reports whether a route is a LiteLLM proxy, by a whole litellm token in the provider name or the host
-func litellmRoute(route provider.Route) bool {
-	return litellmToken(strings.ToLower(route.Provider), ":-_/") || litellmToken(httpx.BaseHost(route.BaseURL), ".-")
-}
-
-func litellmToken(value, delimiters string) bool {
-	return slices.Contains(strings.FieldsFunc(value, func(r rune) bool {
-		return strings.ContainsRune(delimiters, r) || r >= 0x1c && r <= 0x1f || unicode.IsSpace(r)
-	}), "litellm")
+	aggregator := false
+	if spec, ok := r.kindOf(route); ok {
+		aggregator = spec.Aggregator
+	}
+	if spec, ok := providers.ByHost(route.BaseURL); !aggregator && ok {
+		aggregator = spec.Aggregator
+	}
+	if !aggregator {
+		return ""
+	}
+	if spec, ok := providers.Spec(vendor); ok {
+		return spec.CacheSlot
+	}
+	return ""
 }
 
 // marker returns the cache marker for the cache lifetime, with a one hour TTL for the longer time
@@ -185,9 +323,9 @@ func (c Caching) marker() map[string]any {
 }
 
 // Plan returns copies of the request messages and tools, in the OpenAI shape, with cache markers placed: on the static start of the system
-// prompt and on the rest of that prompt, then on the last messages that can take a marker, four markers in all. With direct tools, the
-// markers go on the static start of the system prompt, the end of the tool list and the last two completed exchanges instead. A request
-// that is not cached gets copies without markers.
+// prompt, on the end of the session's own prompt when fewer than two messages can take a marker, and on the rest of that prompt, then on
+// the last messages that can take a marker, four markers in all. With direct tools, the markers go on the static start of the system
+// prompt, the end of the tool list and the last two completed exchanges instead. A request that is not cached gets copies without markers.
 func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map[string]any) {
 	planned := make([]map[string]any, len(tools))
 	for i, tool := range tools {
@@ -206,7 +344,7 @@ func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map
 	marker := c.marker()
 	if c.DirectTools && len(planned) > 0 {
 		if len(out) > 0 && out[0]["role"] == "system" {
-			c.markSystem(out[0], marker, false, false)
+			c.markSystem(out[0], marker, false, false, false)
 		}
 		planned[len(planned)-1]["cache_control"] = deepCopy(marker)
 		ends := c.exchanges(out)
@@ -219,15 +357,16 @@ func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map
 		c.splitScaffolds(out)
 		return out, planned
 	}
-	used := 0
-	if len(out) > 0 && out[0]["role"] == "system" {
-		used = c.markSystem(out[0], marker, true, true)
-	}
 	var carriers []int
 	for i, message := range out {
 		if message["role"] != "system" && c.carries(message) {
 			carriers = append(carriers, i)
 		}
+	}
+	used := 0
+	if len(out) > 0 && out[0]["role"] == "system" {
+		// A first request has one message to mark, so the end of the session's prompt takes the marker it leaves
+		used = c.markSystem(out[0], marker, true, true, len(carriers) < 2)
 	}
 	if budget := max(4-used, 0); len(carriers) > budget {
 		carriers = carriers[len(carriers)-budget:]
@@ -239,12 +378,26 @@ func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map
 	return out, planned
 }
 
-// markSystem marks the static start of the system prompt and, when rest is set, the rest of that prompt. It marks the full prompt instead
-// when only whitespace follows the static start, or when the prompt has no static start and fallback is set. It returns the number of
-// markers it placed.
-func (c Caching) markSystem(message, marker map[string]any, rest, fallback bool) int {
+// markSystem marks the static start of the system prompt and, when rest is set, the rest of that prompt. When rest is set and the prompt
+// holds the session's own prompt and more after it, the prompt goes in three parts: the static start, the rest of the session's prompt,
+// marked when end is set, and what follows, marked. It marks the full prompt instead when only whitespace follows the static start, or when
+// the prompt has no static start and fallback is set. It returns the number of markers it placed.
+func (c Caching) markSystem(message, marker map[string]any, rest, fallback, end bool) int {
 	content, text := message["content"].(string)
 	if c.Static != "" && text && strings.HasPrefix(content, c.Static) {
+		if rest && len(c.Session) > len(c.Static) && strings.HasPrefix(content, c.Session) &&
+			strings.TrimSpace(c.Session[len(c.Static):]) != "" && strings.TrimSpace(content[len(c.Session):]) != "" {
+			var middle map[string]any
+			if end {
+				middle = marker
+			}
+			message["content"] = []any{textPart(c.Static, marker), textPart(c.Session[len(c.Static):], middle),
+				textPart(content[len(c.Session):], marker)}
+			if end {
+				return 3
+			}
+			return 2
+		}
 		if suffix := content[len(c.Static):]; strings.TrimSpace(suffix) != "" {
 			var tail map[string]any
 			if rest {
@@ -382,7 +535,8 @@ func (c Caching) splitScaffolds(messages []map[string]any) {
 }
 
 // stripMarkers removes the markers from every message and restores the shape each message had before a plan split it. It joins plain text
-// parts again when the plan made them, and it undoes a scaffold split.
+// parts again when the plan made them: one part, a system prompt in two parts, a system prompt in three parts whose first part was marked,
+// as only the plan's own split marks it, and a scaffold split.
 func stripMarkers(messages []map[string]any, known *scaffolds) {
 	for _, message := range messages {
 		delete(message, "cache_control")
@@ -391,6 +545,12 @@ func stripMarkers(messages []map[string]any, known *scaffolds) {
 			continue
 		}
 		role, _ := message["role"].(string)
+		firstSystem := false
+		if role == "system" && len(parts) > 0 {
+			if first, ok := parts[0].(map[string]any); ok {
+				_, firstSystem = first["cache_control"]
+			}
+		}
 		pair := role == "user" && len(parts) == 2
 		firstMarked := false
 		if pair {
@@ -429,7 +589,7 @@ func stripMarkers(messages []map[string]any, known *scaffolds) {
 			prefix := known.find(joined.String())
 			split = prefix != "" && prefix == first["text"]
 		}
-		if len(parts) == 1 || role == "system" && len(parts) == 2 || split {
+		if len(parts) == 1 || role == "system" && (len(parts) == 2 || len(parts) == 3 && firstSystem) || split {
 			message["content"] = joined.String()
 		}
 	}
@@ -465,6 +625,39 @@ func deepCopy(v any) any {
 		return string(t)
 	}
 	return v
+}
+
+// What starts the scope the subagents of one session share, and what joins a fork's tag to the scope it came from. Two colons, so a scope
+// that already holds a colon never reads as a fork's
+const (
+	siblingScope = "sub_"
+	forkScope    = "::"
+)
+
+// Sibling returns the provider cache scope that every subagent of a session shares: sub_ and a hash of the session's scope. A provider that
+// caches on its own matches only inside the scope the request sends, so children that share the prefix of their tools and prompt read one
+// another's cache, while a scope that is not the parent's own keeps the tree out of the parent's. Empty for an empty scope
+func Sibling(scope string) string {
+	if scope == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(scope))
+	return siblingScope + hex.EncodeToString(sum[:])[:24]
+}
+
+// IsSibling reports whether the scope is the one the subagents of a session share
+func IsSibling(scope string) bool {
+	return strings.HasPrefix(scope, siblingScope)
+}
+
+// Forked returns the provider cache scope of a fork with the tag: the scope it came from, two colons and the tag. A fork on a route whose
+// cache keeps one server slot for each conversation takes it once its own compaction rewrote its prompt, so it no longer evicts the slot of
+// the session it came from. The scope as it is for an empty scope or tag
+func Forked(scope, tag string) string {
+	if scope == "" || tag == "" {
+		return scope
+	}
+	return scope + forkScope + tag
 }
 
 var cronRun = regexp.MustCompile(`^(cron_.+)_\d{8}_\d{6}$`)

@@ -137,7 +137,9 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 	if session != "" && used != (provider.Usage{}) {
 		store, err := h.sessions.Of(asker.Config)
 		if err == nil {
-			err = store.AuxiliaryUsage(context.WithoutCancel(ctx), session, name, spent)
+			kept, cancel := context.WithTimeout(context.WithoutCancel(ctx), auxiliary.KeepWait)
+			err = store.AuxiliaryUsage(kept, session, name, spent)
+			cancel()
 		}
 		if err != nil {
 			log.Debug().Str("session", session).Str("extension", asker.Title()).Err(err).Msg("Token persistence failed")

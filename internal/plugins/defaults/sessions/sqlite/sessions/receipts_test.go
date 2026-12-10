@@ -224,6 +224,7 @@ func streamHeard(changes <-chan []string) []string {
 // after the store let go of the file and opened it again and when the payload is spaced another way, and a resend with another payload
 // is admission_conflict and writes nothing. The next place takes the next write
 func TestReceiptAnswersEachSequenceOnceAcrossReopen(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	first := r.wrote("test.note", `{"text":"durable"}`, r.at(1))
 	if first != `{"value":"durable"}` {
@@ -255,6 +256,7 @@ func TestReceiptAnswersEachSequenceOnceAcrossReopen(t *testing.T) {
 // workers.MaxPayload bytes are invalid_params, ahead of a stale epoch. In the store a write must follow the last one by exactly 1, and
 // an operation that refuses takes back what it wrote and leaves its place free
 func TestReceiptRefusesBeforeTheStoreAndLeavesNoGaps(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	stale := r.at(1)
 	stale.Epoch = 99
@@ -289,6 +291,7 @@ func TestReceiptRefusesBeforeTheStoreAndLeavesNoGaps(t *testing.T) {
 // stale_epoch, and so is a caller on the live epoch while another epoch still owns the execution. Only an adoption moves the execution,
 // after which the write lands under the new epoch
 func TestReceiptFencesTheEpochBothWays(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := newStreamRig(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -326,6 +329,7 @@ func TestReceiptFencesTheEpochBothWays(t *testing.T) {
 // resend too, as is a write that names the new generation for the execution of the earlier one. The earlier execution keeps the
 // conversation until it ends, and then the execution of the new turn registers and writes
 func TestReceiptFencesTheTurnGeneration(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	ctx := t.Context()
 	r.wrote("test.note", `{"text":"early"}`, r.at(1))
@@ -355,6 +359,7 @@ func TestReceiptFencesTheTurnGeneration(t *testing.T) {
 // The assignment answers before the owner epoch and before the receipt: a missing execution is not_found, one on another session is
 // permission_denied and another generation is stale_generation, also while another epoch owns the execution
 func TestReceiptAssignmentAnswersBeforeTheOwnerEpoch(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	elsewhere := authoritySession(t, r.st)
 	assigned := func(epoch authority.Epoch) {
@@ -379,6 +384,7 @@ func TestReceiptAssignmentAnswersBeforeTheOwnerEpoch(t *testing.T) {
 // After the execution.finish of an execution its mutation receipts still replay, a changed resend still conflicts and every new write
 // is stale_generation. The finish itself replays its stored answer, and takes no payload but an empty object
 func TestReceiptReplayPrecedesTheTerminalRefusal(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	first := r.wrote("test.note", `{"text":"kept"}`, r.at(1))
 	r.refused(fault.ReasonInvalidParams, workers.OpFinish, `{"x":1}`, r.at(2))
@@ -418,6 +424,7 @@ func TestReceiptReplayPrecedesTheTerminalRefusal(t *testing.T) {
 // stays and a changed resend still conflicts and the mutation receipts replay. Every live descendant of the execution ends with it and
 // has its read receipts retired, so its late write is refused, and an execution whose id only starts like the finished one is untouched
 func TestFinishRetiresReadReceiptsAndLiveDescendants(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	child, sibling := streamExecution+workers.ChildSeparator+"aa", streamExecution+"0"
 	childSession, siblingSession := authoritySession(t, r.st), authoritySession(t, r.st)
@@ -459,6 +466,7 @@ func TestFinishRetiresReadReceiptsAndLiveDescendants(t *testing.T) {
 // The revision of the session moves only when the operation changed a row: a read leaves it, an update that matches no row leaves it, a
 // change moves it, an update that matches the row moves it with the values unchanged, the finish always moves it, and a replay leaves it
 func TestReceiptMovesTheRevisionOnlyWhenTheOperationWrote(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	start := r.revision(r.session)
 	steps := []struct {
@@ -488,6 +496,7 @@ func TestReceiptMovesTheRevisionOnlyWhenTheOperationWrote(t *testing.T) {
 // int and a float of the same value, the same payload under another operation, and a split surrogate pair and its character each are
 // two payloads. An escaped surrogate pair reads as its character
 func TestReceiptDigestTellsPayloadsApart(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	first := r.wrote("test.note", `{"text":"😀"}`, r.at(1))
 	r.refused(fault.ReasonAdmissionConflict, "test.note", "{\"text\":\"\xed\xa0\xbd\xed\xb8\x80\"}", r.at(1))
@@ -511,6 +520,7 @@ func TestReceiptDigestTellsPayloadsApart(t *testing.T) {
 // execution is on now and replays. Another payload addressed to the parent is checked against the parent, and the same payload sent to
 // the continuation is no replay. The revision that moves is the parent's, the session the publication addressed
 func TestReceiptResolvesOnlyAnExactPublicationResend(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	child := authoritySession(t, r.st)
 	payload := `{"child":"` + child + `"}`
@@ -562,6 +572,7 @@ func TestReceiptTellsTheWatchersWhatChanged(t *testing.T) {
 // Register checks its inputs before the store, even under a stale epoch, then fences the epoch, requires the session and its current
 // generation, and makes a registered execution at sequence 0 that keeps the digest of its secret
 func TestRegisterChecksInputsThenFences(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session := authoritySession(t, st)
@@ -623,6 +634,7 @@ func TestRegisterChecksInputsThenFences(t *testing.T) {
 // The lineage-wide reads probe one index per session: the live executions through the session and status index, and the inputs through
 // the pending index of the ledger
 func TestLineageReadsUseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	db := readDB(t, st)
 	listed := `'["s1","s2"]'`
@@ -664,6 +676,7 @@ func (l *lineageTrace) QueryRowContext(ctx context.Context, query string, args .
 // status index, also after the index was dropped from the file and the store opened the file again (upstream
 // test_worker_lineage_index.py:9)
 func TestLineageWorkerProbeIsOneIndexedRead(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	root := authoritySession(t, st)
@@ -702,6 +715,7 @@ func TestLineageWorkerProbeIsOneIndexedRead(t *testing.T) {
 // The exact registration sent again answers the row as it is, and any difference is admission_conflict: another kind, another secret,
 // another session, and the same registration under a newer epoch, which only an adoption reaches
 func TestRegisterReplaysExactDuplicatesAndConflictsOnAnyMismatch(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session, other := authoritySession(t, st), authoritySession(t, st)
@@ -742,6 +756,7 @@ func TestRegisterReplaysExactDuplicatesAndConflictsOnAnyMismatch(t *testing.T) {
 // conversation ran through reaches the conversation from the session, and the other way round, and a session whose conversation receipt
 // is torn has no lineage
 func TestRegisterHoldsOneLiveWorkerPerRuntimeLineage(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session := authoritySession(t, st)
@@ -841,6 +856,7 @@ func TestRegisterHoldsOneLiveWorkerPerRuntimeLineage(t *testing.T) {
 // lineageRounds sessions is read whole from either end and from its middle, and a chain one session longer is refused as
 // storage_unavailable from its first session while its middle is still read whole
 func TestRuntimeLineageWalksAtMostItsRounds(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	chain := func(prefix string, length int) {
@@ -870,6 +886,7 @@ func TestRuntimeLineageWalksAtMostItsRounds(t *testing.T) {
 // queued input. An input with an unknown outcome blocks every registration as unknown_execution, and an execution with an unknown
 // outcome holds the conversation like any live one
 func TestRegisterWaitsForIdleAndFailsClosedOnUnknownWork(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "idle")
@@ -902,6 +919,7 @@ func TestRegisterWaitsForIdleAndFailsClosedOnUnknownWork(t *testing.T) {
 // turn, which takeover left unknown, under the new epoch as running and started, and the execution writes there. A terminal execution
 // is stale_generation
 func TestAdoptMovesTheExecutionAndItsInputOnProof(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session, elsewhere := authoritySession(t, st), authoritySession(t, st)
@@ -962,6 +980,7 @@ func TestAdoptMovesTheExecutionAndItsInputOnProof(t *testing.T) {
 // An execution reserved for an input is adopted only under the epoch that reserved it, so a late handshake can't revive an input that
 // takeover left unknown, and an execution whose turn two inputs claim is admission_conflict with nothing moved
 func TestAdoptRefusesAReservedExecutionOfAnotherEpochAndTwoInputs(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	reservedOn, pairedOn, linkedFrom := authoritySession(t, st), authoritySession(t, st), authoritySession(t, st)
@@ -1011,6 +1030,7 @@ func TestAdoptRefusesAReservedExecutionOfAnotherEpochAndTwoInputs(t *testing.T) 
 // A reset ends every unknown execution on its sessions that no input reserved, with its descendants and its read receipts retired, and
 // leaves an unknown execution reserved for an input, a running one and one on another session as they are
 func TestDiscardOrphansEndsOnlyUnknownWorkWithoutAnInput(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session, other := authoritySession(t, st), authoritySession(t, st)
@@ -1047,6 +1067,7 @@ func TestDiscardOrphansEndsOnlyUnknownWorkWithoutAnInput(t *testing.T) {
 
 // The retired marker is read as JSON, so its spacing does not count, and any other object is a result
 func TestIsRetiredReadsTheMarkerAsJSON(t *testing.T) {
+	t.Parallel()
 	for result, want := range map[string]bool{
 		retiredReceipt:                   true,
 		`{ "retired" : true }`:           true,
@@ -1065,6 +1086,7 @@ func TestIsRetiredReadsTheMarkerAsJSON(t *testing.T) {
 // A stored answer that is not JSON text can be neither replayed nor told apart from the retired marker, so the exact resend at its place
 // is storage_unavailable and runs nothing, while a resend with another payload is admission_conflict, the digest coming first
 func TestReceiptRefusesAStoredResultThatIsNotJSON(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	payload := `{"text":"torn"}`
 	_, digest, err := receiptDigest(r.session, "test.note", json.RawMessage(payload))
@@ -1083,6 +1105,7 @@ func TestReceiptRefusesAStoredResultThatIsNotJSON(t *testing.T) {
 
 // A stored execution with a kind or status the contract does not have is refused as storage_unavailable, and never answered
 func TestExecutionRecordRefusesAStoredRowOutsideTheContract(t *testing.T) {
+	t.Parallel()
 	good := executionRow{ID: streamExecution, Session: "s", Kind: string(workers.KindChild), Status: string(workers.StatusTerminal), Sequence: 4}
 	if record, err := good.record(); err != nil || record.Kind != workers.KindChild || record.Sequence != 4 {
 		t.Fatalf("record() = %+v, %v", record, err)
@@ -1101,6 +1124,7 @@ func TestExecutionRecordRefusesAStoredRowOutsideTheContract(t *testing.T) {
 // the change of the operation, the place in the stream and the revision. The same write sent again then lands once and replays after a
 // reopen. A lone surrogate is part of the digest, so the text with the replacement character in its place is another payload
 func TestReceiptRollsBackTheOperationWithAFailedReceipt(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"once", "a\xed\xa0\x80b"} {
 		r := newStreamRig(t, t.TempDir())
 		payload := `{"text":"` + text + `"}`
@@ -1142,6 +1166,7 @@ func TestReceiptRollsBackTheOperationWithAFailedReceipt(t *testing.T) {
 // committed replays under the new one, and once the execution ended, a write under a later epoch is stale_epoch rather than
 // stale_generation while its adoption is stale_generation
 func TestReceiptOwnerEpochAnswersBeforeTheReplayAndTheEnd(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	ctx := t.Context()
 	facet := executions{r.st}
@@ -1188,6 +1213,7 @@ func TestReceiptOwnerEpochAnswersBeforeTheReplayAndTheEnd(t *testing.T) {
 // An adoption whose secret does not prove the execution is permission_denied and changes nothing: the exact registration sent again
 // still answers the execution as it was registered
 func TestAdoptWithAWrongSecretChangesNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session := authoritySession(t, st)
@@ -1212,6 +1238,7 @@ func TestAdoptWithAWrongSecretChangesNothing(t *testing.T) {
 // under the new epoch at its generation, the queue of the session claims nothing while it runs, the write of the execution lands, and the
 // settlement of the input ends the execution, after which its receipt replays with nothing written and a new write is stale_generation
 func TestAdoptionKeepsTheTurnThroughRecoveryAndSettlement(t *testing.T) {
+	t.Parallel()
 	for _, recoverFirst := range []bool{false, true} {
 		r := newStreamRig(t, t.TempDir())
 		ctx := t.Context()
@@ -1269,6 +1296,7 @@ func TestAdoptionKeepsTheTurnThroughRecoveryAndSettlement(t *testing.T) {
 // store let go of the file, the execution can't be adopted (stale_generation), its late write under the new epoch is stale_epoch and lands
 // nothing, and the queue claims the next input (upstream test_runtime_adoption.py:52)
 func TestUnknownResolutionEndsTheExecutionBeforeTheQueueMoves(t *testing.T) {
+	t.Parallel()
 	for _, refuseEnd := range []bool{false, true} {
 		st, l, epoch, session := admOpen(t)
 		ctx := t.Context()
@@ -1326,6 +1354,7 @@ func TestUnknownResolutionEndsTheExecutionBeforeTheQueueMoves(t *testing.T) {
 // earliest publication left, whatever session it is asked about and after a second publication too. Another execution, or an id no
 // receipt carries, answers the session it is asked about, and nothing is checked
 func TestClaimOriginFollowsTheEarliestPublication(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	child, grandchild := authoritySession(t, r.st), authoritySession(t, r.st)
 	if got := r.origin(streamExecution, r.session); got != r.session {
@@ -1359,6 +1388,7 @@ func TestClaimOriginFollowsTheEarliestPublication(t *testing.T) {
 // against the parent and refused as permission_denied, a request addressed to the session the execution is on resolves to it, and none
 // of the reads writes anything
 func TestPublicationTargetFollowsOnlyTheExactCommittedPublication(t *testing.T) {
+	t.Parallel()
 	r, child, publication := publishedRig(t)
 	parent, moved, sequence := r.revision(r.session), r.revision(child), r.sequence(streamExecution)
 	r.targeted(child, r.at(2), workers.OpCompressionPublish, publication)
@@ -1386,6 +1416,7 @@ func TestPublicationTargetFollowsOnlyTheExactCommittedPublication(t *testing.T) 
 // Every operation but compression.publish answers the session it addresses without a read: an execution no row has, a generation no
 // session has and a payload that is not JSON text change nothing
 func TestPublicationTargetAnswersOtherOperationsWithoutReading(t *testing.T) {
+	t.Parallel()
 	r, _, publication := publishedRig(t)
 	ghost := workers.Ident{Execution: "exec-other", Session: r.session, Generation: 9, Sequence: 2}
 	for _, operation := range []string{workers.OpMainUsage, "compression.lock", "", "test.publish"} {
@@ -1398,6 +1429,7 @@ func TestPublicationTargetAnswersOtherOperationsWithoutReading(t *testing.T) {
 // session it left resolves to the session the execution is on now. The first publication sent to the session it moved the execution to
 // is no replay: its digest covers the session it addresses, so it is checked there and refused
 func TestPublicationTargetKeepsTheOriginAndTheFirstReplay(t *testing.T) {
+	t.Parallel()
 	r, child, first := publishedRig(t)
 	grandchild := authoritySession(t, r.st)
 	second := `{"child":"` + grandchild + `"}`
@@ -1419,6 +1451,7 @@ func TestPublicationTargetKeepsTheOriginAndTheFirstReplay(t *testing.T) {
 // permission_denied. A payload that no receipt can hold, a list or one past workers.MaxPayload, is checked the same way, and text that is
 // not JSON is invalid_params
 func TestPublicationTargetBeforeAnyMoveIsTheAddressedAssignment(t *testing.T) {
+	t.Parallel()
 	r := newStreamRig(t, t.TempDir())
 	child := authoritySession(t, r.st)
 	publication := `{"child":"` + child + `"}`
@@ -1437,6 +1470,7 @@ func TestPublicationTargetBeforeAnyMoveIsTheAddressedAssignment(t *testing.T) {
 // payload addressed to the parent is permission_denied ahead of a stale generation, and the exact replay resolves onto the session the
 // execution is on before the generation is checked there
 func TestPublicationTargetResolutionOrder(t *testing.T) {
+	t.Parallel()
 	r, child, publication := publishedRig(t)
 	for _, execution := range []string{"exec-other", ""} {
 		at := r.at(2)

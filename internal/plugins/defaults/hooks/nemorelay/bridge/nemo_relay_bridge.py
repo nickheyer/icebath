@@ -760,9 +760,10 @@ class Bridge:
 
     async def mark(self, params):
         session = self.session(params)
+        schema = {"data_schema": params["data_schema"]} if params.get("data_schema") else {}
         with self.stack(session):
-            self.relay.scope.event(params.get("name") or "icebath.mark", handle=session.handle, data=params.get("data"),
-                                   metadata=self.metadata(), timestamp=when(params.get("at")))
+            self.relay.scope.event(params.get("name") or "icebath.mark", handle=self.parent(session, params.get("turn")),
+                                   data=params.get("data"), metadata=self.metadata(), timestamp=when(params.get("at")), **schema)
         return {}
 
     async def tool_execute(self, params):
@@ -778,6 +779,9 @@ class Bridge:
                 managed.failed = error
                 raise
             managed.raw = (answer or {}).get("result")
+            # The data use limits of what the tool read go with its result to whatever reads the call's metadata after it ran
+            if (answer or {}).get("data_use"):
+                metadata["data_use"] = sorted(set(metadata.get("data_use") or []) | set(answer["data_use"]))
             return self.relay.ToolExecutionResult(managed.raw)
 
         metadata = self.metadata(params.get("metadata"))

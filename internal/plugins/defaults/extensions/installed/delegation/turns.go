@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -54,17 +55,17 @@ func (c carrier) Holds(route provider.Route) bool {
 }
 
 // Has the extension compact the messages it keeps for the subagent's session, saying what came of it
-func (c carrier) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error) {
+func (c carrier) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (transport.Compaction, error) {
 	extension, key, ok := addressed(route.BaseURL)
 	if !ok {
-		return "", fmt.Errorf("The route of the subagent names no extension that runs it: %s", route.Shown())
+		return transport.Compaction{}, fmt.Errorf("The route of the subagent names no extension that runs it: %s", route.Shown())
 	}
 	at := site{extension: extension, key: key, from: route.Address.As}
 	var said protocolv1.Text
 	if err := c.subagents.call(ctx, cfg, at, &protocolv1.DelegationCompact{Route: key, Session: session}, &said, startLimit); err != nil {
-		return "", err
+		return transport.Compaction{}, err
 	}
-	return cmp.Or(strings.TrimSpace(said.GetText()), "The extension "+route.Address.As+" compacted the subagent's session."), nil
+	return transport.Compaction{Said: cmp.Or(strings.TrimSpace(said.GetText()), "The extension "+route.Address.As+" compacted the subagent's session.")}, nil
 }
 
 // Client of a route of a subagent an extension runs: each turn of the subagent is the extension's, followed as it goes
@@ -285,7 +286,8 @@ func (f *following) ended(events *protocolv1.DelegationEvents) (*provider.Respon
 			Message: "The subagent the extension " + f.route.Address.As + " runs failed: " + strs.Full(failure)}
 	}
 	out := &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: cmp.Or(events.GetAnswer(), f.held),
-		Reasoning: strings.TrimSpace(f.thought)}, FinishReason: "stop", Model: strings.TrimSpace(events.GetModel())}
+		Reasoning: strings.TrimSpace(f.thought)}, FinishReason: "stop", Model: strings.TrimSpace(events.GetModel()),
+		Compacted: events.GetCompacted()}
 	if usage := events.GetUsage(); usage != nil {
 		out.Usage = &provider.Usage{Input: usage.GetInput(), CacheRead: usage.GetCacheRead(), CacheWrite: usage.GetCacheWrite(),
 			Output: usage.GetOutput(), Reasoning: usage.GetReasoning()}

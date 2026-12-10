@@ -3,13 +3,19 @@ package skills
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"hash"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -26,10 +32,41 @@ const (
 // Tools of skills, whose presence offers the index
 var Tools = []string{ListTool, ViewTool, ManageTool}
 
-// What the index is built for besides the scope: categories listed by name only, and whether the session answers one query and ends
+// What the index is built for besides the scope: categories listed by name only, whether the session answers one query and ends, and the
+// offered tools whose definition sets Basic, in the order offered, which the index names as the first resort a skill still beats
 type IndexOptions struct {
 	Demoted map[string]bool
 	OneShot bool
+	Basic   []string
+}
+
+// Most indexes the host keeps, the least recently used dropped first
+const indexesKept = 32
+
+// The part of an index read from the skill folders: its list and the notes after it, none when no skill is listed
+type indexed struct {
+	block, note string
+	// Skills whose offering a fact of this machine decides, such as an app they require, with whether each could be offered then
+	gated []gate
+}
+
+type gate struct {
+	fm Frontmatter
+	ok bool
+}
+
+// Indexes the host built, by the mark of what each was read from, the least recently used first
+type indexMemo struct {
+	// Generation of the host the indexes were built in, so a Forget since drops them
+	generation uint64
+	order      []string
+	built      map[string]indexed
+}
+
+// SKILL.md files of a root the index reads, a trusted project's without those held back
+type rootFiles struct {
+	root
+	files []string
 }
 
 const oneShotGuidance = "## Skills\n" +
@@ -52,11 +89,9 @@ func indexCategory(rel string) string {
 	return "general"
 }
 
-// Entries of the index: every skill of every root resolved as a lookup resolves it, visible when it can be offered here, its
-// conditions let it show, it is not disabled by its folder's name and it is not kept for slash commands alone
-func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
-	width := IndexWidth(s.Config)
-	var scanned []Entry
+// The SKILL.md files of every root that exists, in precedence order
+func (s *Scope) indexFiles() []rootFiles {
+	var out []rootFiles
 	for _, r := range s.roots(true) {
 		if !fsx.Exists(r.dir) {
 			continue
@@ -65,7 +100,20 @@ func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
 		if r.tier == TierProject {
 			files = s.unquarantined(files)
 		}
-		for _, skillMD := range files {
+		out = append(out, rootFiles{r, files})
+	}
+	return out
+}
+
+// Entries of the index: every skill of the roots resolved as a lookup resolves it, visible when it can be offered here, its
+// conditions let it show, it is not disabled by its folder's name and it is not kept for slash commands alone. And the skills whose
+// offering a fact of this machine decides
+func (s *Scope) indexEntries(roots []rootFiles, disabled map[string]bool) ([]Entry, []gate) {
+	width := IndexWidth(s.Config)
+	var scanned []Entry
+	var gated []gate
+	for _, r := range roots {
+		for _, skillMD := range r.files {
 			rel, err := filepath.Rel(r.dir, skillMD)
 			if err != nil || !filepath.IsLocal(rel) {
 				continue
@@ -78,6 +126,9 @@ func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
 				fm = file.fm
 				description = clip(fm.Description(), width)
 				compatible = s.compatible(fm)
+				if len(list(fm["requires_apps"])) > 0 || len(list(fm["environments"])) > 0 {
+					gated = append(gated, gate{fm, compatible})
+				}
 			}
 			folder := filepath.Base(filepath.Dir(skillMD))
 			name := folder
@@ -97,7 +148,7 @@ func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
 			})
 		}
 	}
-	return s.resolveEntries(scanned)
+	return s.resolveEntries(scanned), gated
 }
 
 // Namespaced skills the index lists: enabled, offerable here, their conditions letting them show, not kept for slash commands alone
@@ -114,13 +165,144 @@ func (s *Scope) pluginRows(disabled map[string]bool) []row {
 	return out
 }
 
-// The skills index of the system prompt, none when no skill can be listed
+// The skills index of a turn's system prompt naming the basic tools given as the first resort a skill still beats, the profile's built in
+// skills synced first. None when no tool of skills is offered
+func (r *Registry) IndexNaming(ctx context.Context, env *prompt.Env, basic []string) (string, error) {
+	if !offering(env) {
+		return "", nil
+	}
+	s := r.Turn(env)
+	if err := s.Seed(ctx); err != nil {
+		return "", err
+	}
+	opts := options(env)
+	opts.Basic = basic
+	return s.Index(ctx, opts), nil
+}
+
+// The skills index of the system prompt, none when no skill can be listed. Its list is built once for what it is read from, kept by the
+// host until a skill file, a root, a setting, the surface, the tools or a namespaced skill it reads changes, or until a fact of this machine
+// that decides whether a skill can be offered does
 func (s *Scope) Index(ctx context.Context, opts IndexOptions) string {
 	disabled := s.Disabled()
+	roots := s.indexFiles()
+	plugins := s.pluginRows(disabled)
+	st := s.registry.shared()
+	mark, settled := s.indexMark(roots, disabled, opts.Demoted, plugins)
+	var built indexed
+	found, generation := false, uint64(0)
+	if settled {
+		built, found, generation = st.recallIndex(mark)
+	}
+	if !found || !s.gatesHold(built.gated) {
+		built = s.listIndex(roots, disabled, plugins, opts.Demoted)
+		if settled {
+			st.keepIndex(mark, generation, built)
+		}
+	}
+	return built.text(opts)
+}
+
+// Mark of what the index reads: the profile's folder, every root with the version of each skill file it holds, the width of a description,
+// the surface, the tools and toolsets offered, the disabled names, the categories listed by name only and the namespaced rows. false while
+// a skill file changed a moment ago, since a change right after may keep its version
+func (s *Scope) indexMark(roots []rootFiles, disabled, demoted map[string]bool, plugins []row) (string, bool) {
+	h := sha256.New()
+	field(h, "dir", s.Dir())
+	field(h, "width", strconv.Itoa(IndexWidth(s.Config)))
+	field(h, "platform", s.Platform)
+	for _, r := range roots {
+		field(h, "root", strconv.Itoa(r.tier), r.dir)
+		for _, file := range r.files {
+			version, settled := fsx.Settled(file)
+			if !settled {
+				return "", false
+			}
+			field(h, "file", file, version)
+		}
+	}
+	if s.Tools == nil && s.Toolsets == nil {
+		field(h, "tools unknown")
+	} else {
+		field(h, "tools", sorted(s.Tools)...)
+		field(h, "toolsets", sorted(s.Toolsets)...)
+	}
+	field(h, "disabled", sorted(disabled)...)
+	field(h, "demoted", sorted(demoted)...)
+	for _, r := range plugins {
+		field(h, "plugin", r.name, r.description)
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
+// Writes a field of a mark, each part by its length, so no text of one part reads as another
+func field(h hash.Hash, name string, parts ...string) {
+	fmt.Fprintf(h, "%d:%s;%d", len(name), name, len(parts))
+	for _, part := range parts {
+		fmt.Fprintf(h, ";%d:%s", len(part), part)
+	}
+	h.Write([]byte{'\n'})
+}
+
+// Whether every skill whose offering a fact of this machine decides can still be offered as it could when the index was built
+func (s *Scope) gatesHold(gated []gate) bool {
+	for _, g := range gated {
+		if s.compatible(g.fm) != g.ok {
+			return false
+		}
+	}
+	return true
+}
+
+// The index kept under the mark, and the generation a build that replaces it begins in. false when none is kept or the skill folders were
+// forgotten since it was built
+func (st *state) recallIndex(mark string) (indexed, bool, uint64) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	m := &st.indexes
+	if m.generation != st.generation {
+		*m = indexMemo{generation: st.generation}
+	}
+	built, ok := m.built[mark]
+	if ok {
+		m.order = append(slices.DeleteFunc(m.order, func(k string) bool { return k == mark }), mark)
+	}
+	return built, ok, st.generation
+}
+
+// Keeps an index built under its mark unless the skill folders were forgotten since the build began, the least recently used dropped
+// past indexesKept
+func (st *state) keepIndex(mark string, generation uint64, built indexed) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.generation != generation {
+		return
+	}
+	m := &st.indexes
+	if m.generation != st.generation {
+		*m = indexMemo{generation: st.generation}
+	}
+	if m.built == nil {
+		m.built = map[string]indexed{}
+	}
+	if _, ok := m.built[mark]; ok {
+		m.order = slices.DeleteFunc(m.order, func(k string) bool { return k == mark })
+	}
+	m.built[mark] = built
+	m.order = append(m.order, mark)
+	for len(m.order) > indexesKept {
+		delete(m.built, m.order[0])
+		m.order = slices.Delete(m.order, 0, 1)
+	}
+}
+
+// The list of the index and the notes after it, from the skills of the roots and the namespaced rows
+func (s *Scope) listIndex(roots []rootFiles, disabled map[string]bool, plugins []row, demoted map[string]bool) indexed {
+	entries, gated := s.indexEntries(roots, disabled)
 	byCategory := map[string][]row{}
 	listed := map[string]bool{}
 	var unloadable []string
-	for _, e := range s.indexEntries(disabled) {
+	for _, e := range entries {
 		if !e.Visible || e.Status == Shadowed || disabled[e.Name] || e.Load != "" && disabled[e.Load] {
 			continue
 		}
@@ -138,25 +320,27 @@ func (s *Scope) Index(ctx context.Context, opts IndexOptions) string {
 		byCategory[category] = append(byCategory[category], row{e.Load, description})
 		listed[e.Load] = true
 	}
-	for _, r := range s.pluginRows(disabled) {
+	for _, r := range plugins {
 		if !listed[r.name] {
 			listed[r.name] = true
 			byCategory["plugin"] = append(byCategory["plugin"], r)
 		}
 	}
 	slices.Sort(unloadable)
-	return s.render(byCategory, opts, unloadable)
+	block, note := render(byCategory, demoted, unloadable)
+	return indexed{block: block, note: note, gated: gated}
 }
 
-// The index text: each category's skills with their descriptions, a demoted category's by name only
-func (s *Scope) render(byCategory map[string][]row, opts IndexOptions, unloadable []string) string {
+// The list of the index, each category's skills with their descriptions, a demoted category's by name only, and the notes after it. None
+// when no skill is listed
+func render(byCategory map[string][]row, demotedTop map[string]bool, unloadable []string) (string, string) {
 	if len(byCategory) == 0 {
-		return ""
+		return "", ""
 	}
 	demoted := map[string]bool{}
 	for category := range byCategory {
 		top, _, _ := strings.Cut(category, "/")
-		if opts.Demoted[top] {
+		if demotedTop[top] {
 			demoted[category] = true
 		}
 	}
@@ -166,10 +350,6 @@ func (s *Scope) render(byCategory map[string][]row, opts IndexOptions, unloadabl
 	}
 	if len(unloadable) > 0 {
 		note += "\n(A copy of " + strings.Join(unloadable, ", ") + " is not listed: it shares both its name and its path with a different skill in the same skills directory tier (e.g. another external_dirs entry), so skill_view cannot load it. Rename one.)"
-	}
-	basic := "web_search or terminal"
-	if s.Tools != nil && !s.Tools["web_search"] {
-		basic = "terminal"
 	}
 	var lines []string
 	for _, category := range sorted(setOf(byCategory)) {
@@ -198,9 +378,21 @@ func (s *Scope) render(byCategory map[string][]row, opts IndexOptions, unloadabl
 			}
 		}
 	}
-	block := "<available_skills>\n" + strings.Join(lines, "\n") + "\n</available_skills>"
+	return "<available_skills>\n" + strings.Join(lines, "\n") + "\n</available_skills>", note
+}
+
+// The index text: the guidance to load skills around the list, naming the basic tools a skill still beats, or the shorter guidance of a
+// session that answers one query. None when no skill is listed
+func (b indexed) text(opts IndexOptions) string {
+	if b.block == "" {
+		return ""
+	}
 	if opts.OneShot {
-		return oneShotGuidance + "\n" + block + note
+		return oneShotGuidance + "\n" + b.block + b.note
+	}
+	basic := "basic tools"
+	if len(opts.Basic) > 0 {
+		basic += " like " + strings.Join(opts.Basic, " or ")
 	}
 	return "## Skills\n" +
 		"Before replying, scan the skills below. If a skill matches or is even partially relevant to your " +
@@ -208,14 +400,14 @@ func (s *Scope) render(byCategory map[string][]row, opts IndexOptions, unloadabl
 		"loading: extra context is always better than missing critical steps, pitfalls, " +
 		"or established workflows. Skills contain specialized knowledge (API endpoints, tool-specific " +
 		"commands, and proven workflows) that outperforms general-purpose approaches. Load the skill " +
-		"even if you think you could handle the task with basic tools like " + basic + ". " +
+		"even if you think you could handle the task with " + basic + ". " +
 		"Skills also encode the user's preferred approach, conventions, and quality standards for tasks like " +
 		"code review, planning, and testing. Load them even for tasks you already know how to do, because " +
 		"the skill defines how it should be done here.\n" +
 		"If a skill has issues, fix it with skill_manage(action='patch').\n" +
 		"After difficult/iterative tasks, offer to save as a skill. If a skill you loaded was missing steps, " +
 		"had wrong commands, or needed pitfalls you discovered, update it before finishing.\n\n" +
-		block + "\n\nOnly proceed without loading a skill if genuinely none are relevant to the task." + note
+		b.block + "\n\nOnly proceed without loading a skill if genuinely none are relevant to the task." + b.note
 }
 
 // Keys of a map as a set

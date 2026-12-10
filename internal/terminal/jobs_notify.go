@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -38,6 +40,16 @@ const (
 	heartbeatChars = 2000
 	// Completions arriving this close together are delivered as one batch
 	batchWindow = 500 * time.Millisecond
+	// Output a completion carries of a job a subagent started or handed over, whose whole output belongs to the delegation rather than
+	// to the agent that hears of it
+	attributedChars = 600
+)
+
+// Kinds of the notices of jobs, as tools.Notice names them: an end, a heartbeat, and any other word from the machinery
+const (
+	kindCompletion = "process_complete"
+	kindHeartbeat  = "heartbeat"
+	kindInternal   = "internal_notification"
 )
 
 // Watch match rate of every job together, tripped by a flood
@@ -54,11 +66,43 @@ type notices struct {
 	mu         sync.Mutex
 	pending    map[string]*batch
 	deliverers map[string]Deliver
+	// Each session's notices are delivered one at a time under its lane, so they reach its agent in the order they were sent
+	lanes map[string]*lane
 }
 
 type batch struct {
 	completions []*Job
 	timer       *time.Timer
+}
+
+// Turn of one session's deliveries, and how many deliveries hold or wait on it
+type lane struct {
+	mu    sync.Mutex
+	users int
+}
+
+// Waits for the session's lane and holds it, until leave
+func (n *notices) enter(session string) *lane {
+	n.mu.Lock()
+	l := n.lanes[session]
+	if l == nil {
+		l = &lane{}
+		n.lanes[session] = l
+	}
+	l.users++
+	n.mu.Unlock()
+	l.mu.Lock()
+	return l
+}
+
+// Lets the next delivery of the session go, the lane dropped once nobody holds or waits on it
+func (n *notices) leave(session string, l *lane) {
+	l.mu.Unlock()
+	n.mu.Lock()
+	if l.users--; l.users == 0 && n.lanes[session] == l {
+		delete(n.lanes, session)
+	}
+	n.mu.Unlock()
 }
 
 // Keeps where the session's notices go, for jobs recovered after a restart that came with none
@@ -73,12 +117,23 @@ func (n *notices) remember(session string, deliver Deliver) {
 
 // Where the job's notices go, nil when nobody can be told
 func (r *Jobs) target(j *Job) Deliver {
-	if j.deliver != nil {
-		return j.deliver
+	j.mu.Lock()
+	deliver := j.deliver
+	j.mu.Unlock()
+	if deliver != nil {
+		return deliver
 	}
+	session := r.sessionOf(j)
 	r.notes.mu.Lock()
 	defer r.notes.mu.Unlock()
-	return r.notes.deliverers[j.Session]
+	return r.notes.deliverers[session]
+}
+
+// Session the job belongs to now, which a handover changes
+func (r *Jobs) sessionOf(j *Job) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return j.Session
 }
 
 // Output of a background process as the transform_terminal_output hooks hand it on, before it is masked: its exit code nil while it runs,
@@ -87,11 +142,15 @@ func (r *Jobs) Transform(ctx context.Context, cfg *config.Config, j *Job, output
 	if output == "" {
 		return output
 	}
-	task := ""
+	task, uses := "", hooks.TurnOf(ctx).DataUse
 	if j != nil {
 		task = j.Task
+		uses = slices.Concat(uses, j.DataUse)
+		slices.Sort(uses)
+		uses = slices.Compact(uses)
 	}
-	return r.t.hooks.TransformTerminal(ctx, cfg, hooks.TerminalOutput{Command: command, Output: output, ReturnCode: code, Task: task, ID: call})
+	return r.t.hooks.TransformTerminal(ctx, cfg, hooks.TerminalOutput{Command: command, Output: output, ReturnCode: code, Task: task, ID: call,
+		DataUse: uses})
 }
 
 // How much of background processes the profile's user and agent are told
@@ -99,18 +158,28 @@ func mode(j *Job) string {
 	return j.Config.GetString(terminalconfig.Notifications)
 }
 
-// Delivers one notice of the job at once
-func (r *Jobs) send(j *Job, text, title string) {
+// Delivers one notice of the job at once. The completions of its session waiting in their batch go first, so no notice overtakes the end
+// of a process that came before it
+func (r *Jobs) send(j *Job, notice tools.Notice) {
+	session := r.sessionOf(j)
+	l := r.notes.enter(session)
+	defer r.notes.leave(session, l)
+	r.release(session, nil)
+	r.tell(j, notice)
+}
+
+// Hands one notice of the job to where its notices go, the session's lane held
+func (r *Jobs) tell(j *Job, notice tools.Notice) {
 	if r.closing.Load() || mode(j) == terminalconfig.NotifyOff {
 		return
 	}
 	deliver := r.target(j)
 	if deliver == nil {
-		log.Debug().Str("session_id", j.ID).Str("session", j.Session).Msg("Background process notice has nowhere to go")
+		log.Debug().Str("session_id", j.ID).Str("session", r.sessionOf(j)).Msg("Background process notice has nowhere to go")
 		return
 	}
-	if err := deliver(text, title); err != nil {
-		log.Warn().Str("session_id", j.ID).Str("session", j.Session).Err(err).Msg("Background process notice could not reach its session")
+	if err := deliver(notice); err != nil {
+		log.Warn().Str("session_id", j.ID).Str("session", r.sessionOf(j)).Err(err).Msg("Background process notice could not reach its session")
 	}
 }
 
@@ -122,26 +191,42 @@ func (r *Jobs) completion(j *Job) {
 	if !notify || mode(j) == terminalconfig.NotifyOff {
 		return
 	}
+	session := r.sessionOf(j)
 	r.notes.mu.Lock()
 	defer r.notes.mu.Unlock()
-	b := r.notes.pending[j.Session]
+	b := r.notes.pending[session]
 	if b == nil {
-		b = &batch{}
-		r.notes.pending[j.Session] = b
-		b.timer = time.AfterFunc(batchWindow, func() { r.flush(j.Session) })
+		fresh := &batch{}
+		fresh.timer = time.AfterFunc(batchWindow, func() {
+			l := r.notes.enter(session)
+			defer r.notes.leave(session, l)
+			r.release(session, fresh)
+		})
+		b = fresh
+		r.notes.pending[session] = b
 	}
 	b.completions = append(b.completions, j)
 }
 
-// Delivers the session's batch of completions, those whose output the agent already read left out
+// Delivers the session's batch of completions now, whatever is left of its window
 func (r *Jobs) flush(session string) {
+	l := r.notes.enter(session)
+	defer r.notes.leave(session, l)
+	r.release(session, nil)
+}
+
+// Delivers the session's batch of completions, those whose output the agent already read left out, the session's lane held. Given a batch,
+// only while that one still waits
+func (r *Jobs) release(session string, only *batch) {
 	r.notes.mu.Lock()
 	b := r.notes.pending[session]
-	delete(r.notes.pending, session)
-	r.notes.mu.Unlock()
-	if b == nil {
+	if b == nil || only != nil && b != only {
+		r.notes.mu.Unlock()
 		return
 	}
+	delete(r.notes.pending, session)
+	r.notes.mu.Unlock()
+	b.timer.Stop()
 	var live []*Job
 	for _, j := range b.completions {
 		if !r.Consumed(j.ID) {
@@ -176,7 +261,7 @@ func (r *Jobs) flush(session string) {
 			title = completionReport(failed)
 		}
 	}
-	r.send(first, text, title)
+	r.tell(first, tools.Notice{Text: text, Title: title, Kind: kindCompletion, Resumes: true})
 }
 
 // Whether the job ended badly
@@ -199,15 +284,38 @@ func completionReport(jobs []*Job) string {
 		if len(jobs) > 1 {
 			parts = append(parts, "`"+shortCommand(RedactCommand(j.Config, j.Command, false))+"`")
 		}
-		parts = append(parts, "```\n"+tail+"\n```")
+		// The fence is longer than any run of backticks the output holds, so nothing it printed closes it
+		fence := strings.Repeat("`", max(3, longestRun(tail, '`')+1))
+		parts = append(parts, fence+"\n"+tail+"\n"+fence)
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-// shortCommand returns the whole command on one line.
-func shortCommand(command string) string {
-	return strs.Line(command)
+// Length of the longest run of the rune in the text
+func longestRun(text string, mark rune) int {
+	longest, run := 0, 0
+	for _, r := range text {
+		if r != mark {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	return longest
 }
+
+// shortCommand returns the command on one line, one longer than shownCommand characters cut to its start
+func shortCommand(command string) string {
+	line := strs.Line(command)
+	if utf8.RuneCountInString(line) > shownCommand {
+		return strs.Head(line, shownCommand-3) + "..."
+	}
+	return line
+}
+
+// Most characters of a command a title shows
+const shownCommand = 80
 
 // Short title of one or more completions, as the user sees them
 func CompletionTitle(jobs []*Job) string {
@@ -259,7 +367,7 @@ func completionStatus(reason, source, exit string) string {
 func (r *Jobs) completionText(j *Job) string {
 	j.mu.Lock()
 	output, cut := j.completionLocked()
-	reason, source, code, handoff := j.reason, j.source, j.code, j.handoff
+	reason, source, code, attribution := j.reason, j.source, j.code, j.attributionLocked()
 	j.mu.Unlock()
 	output = r.Transform(context.Background(), j.Config, j, output, j.Command, code, j.Call)
 	exit := "?"
@@ -270,24 +378,45 @@ func (r *Jobs) completionText(j *Job) string {
 	if exit == "-15" || exit == "143" {
 		signal = ", SIGTERM"
 	}
-	attribution := ""
-	if handoff != "" {
-		attribution = "Handed off to you by a subagent before it finished. Purpose: " + handoff + "\n"
-	}
 	output = Redact(j.Config, output, j.Command, false)
-	if cut > 0 {
-		output = fmt.Sprintf("...(first %d characters cut. process_manage(action=\"log\", session_id=\"%s\") has the full output)\n%s", cut, j.ID, output)
+	switch {
+	case attribution != "" && utf8.RuneCountInString(output) > attributedChars:
+		output = fmt.Sprintf("...(output trimmed to its last %d characters: a subagent started this process, and the live transcript of its "+
+			"delegation shows that work. %s)\n%s", attributedChars, r.fullOutput(j), strs.Tail(output, attributedChars))
+	case cut > 0:
+		output = fmt.Sprintf("...(first %d characters cut. %s)\n%s", cut, r.fullOutput(j), output)
+	}
+	if attribution != "" {
+		attribution += "\n"
 	}
 	return fmt.Sprintf("[IMPORTANT: Background process %s %s (exit code %s%s).\n%sCommand: %s\nOutput:\n%s]",
 		j.ID, completionStatus(reason, source, exit), exit, signal, attribution, RedactCommand(j.Config, j.Command, false), output)
 }
 
-// Delivers a notice of the job with a title for the modes that show running jobs to the user
-func (r *Jobs) progress(j *Job, text, title string) {
-	if mode(j) == terminalconfig.NotifyError {
-		title = ""
+// Where the whole output of the job is read: the log action of the tool the plugin offering it named, as a call the model can make
+func (r *Jobs) fullOutput(j *Job) string {
+	if tool := r.t.logging(); tool != "" {
+		return fmt.Sprintf("%s(action=\"log\", session_id=\"%s\") has the full output", tool, j.ID)
 	}
-	r.send(j, text, title)
+	return "The log action of the process tool has the full output of " + j.ID
+}
+
+// Line saying who started the job when the agent hearing of it did not: the purpose a subagent handed it over with, otherwise the subagent
+// that started it, the secrets of what the subagent wrote masked as the job's command is. Empty for a job of the session's own agent, read
+// under the job's lock
+func (j *Job) attributionLocked() string {
+	if j.handoff != "" {
+		return "Handed off to you by a subagent before it finished. Purpose: " + strs.Line(RedactCommand(j.Config, j.handoff, false))
+	}
+	return RedactCommand(j.Config, j.Attribution, false)
+}
+
+// Delivers a notice of the job while it runs, its title kept only for the modes that show running jobs to the user
+func (r *Jobs) progress(j *Job, notice tools.Notice) {
+	if mode(j) == terminalconfig.NotifyError {
+		notice.Title = ""
+	}
+	r.send(j, notice)
 }
 
 // Arms periodic notices of the job's new output, answering the interval used
@@ -346,7 +475,7 @@ func (r *Jobs) beat(j *Job, now time.Time) {
 		return
 	}
 	j.beatSeq++
-	seq, interval := j.beatSeq, j.heartbeat
+	seq, interval, attribution := j.beatSeq, j.heartbeat, j.attributionLocked()
 	j.mu.Unlock()
 	// A heartbeat is model-facing: heartbeatChars is its context budget, and the text says how many earlier characters it left out.
 	omitted := 0
@@ -354,18 +483,14 @@ func (r *Jobs) beat(j *Job, now time.Time) {
 		omitted, output = n-heartbeatChars, strs.Tail(output, heartbeatChars)
 	}
 	output = r.Transform(context.Background(), j.Config, j, term.StripANSI(output), j.Command, nil, j.Call)
-	output = Redact(j.Config, output, j.Command, false)
-	if omitted > 0 {
-		output = fmt.Sprintf("...(%d earlier characters omitted)\n%s", omitted, output)
+	command := RedactCommand(j.Config, j.Command, false)
+	beat := tools.Beat{Process: j.ID, Command: command, Seq: seq, Interval: interval, Elapsed: now.Sub(j.StartedAt),
+		Output: Redact(j.Config, output, j.Command, false), Omitted: omitted, Attribution: attribution}
+	title := "Background process output after " + strs.Span(beat.Elapsed.Truncate(time.Second))
+	if short := shortCommand(command); short != "" {
+		title += ": " + short
 	}
-	age := strs.Span(now.Sub(j.StartedAt).Truncate(time.Second))
-	text := fmt.Sprintf("[Background process %s heartbeat #%d: still running after %s (next in %ds when there is new output, and you will also be "+
-		"told when it exits).\nCommand: %s\nOutput since last heartbeat:\n%s]", j.ID, seq, age, interval, RedactCommand(j.Config, j.Command, false), output)
-	title := "Background process output after " + age
-	if command := shortCommand(RedactCommand(j.Config, j.Command, false)); command != "" {
-		title += ": " + command
-	}
-	r.progress(j, text, title)
+	r.progress(j, tools.Notice{Text: beat.Text(beat.Attribution), Title: title, Kind: kindHeartbeat, Key: kindHeartbeat + ":" + j.ID, Beat: &beat})
 }
 
 // matchPatterns scans new output for the job's watch patterns and delivers rate-limited notices for the matching lines.
@@ -424,6 +549,7 @@ func (r *Jobs) matchPatterns(j *Job, text string) {
 	if exhausted {
 		j.watchOff, j.notify = true, true
 	}
+	attribution := j.attributionLocked()
 	j.mu.Unlock()
 	if r.admit(j, now) {
 		// A watch match is model-facing: 20 lines and 2000 characters are its context budget, and the text says when it was truncated.
@@ -432,8 +558,11 @@ func (r *Jobs) matchPatterns(j *Job, text string) {
 		if utf8.RuneCountInString(output) > 2000 || len(lines) > 20 {
 			output = strs.Head(output, 2000) + "\n...(truncated)"
 		}
-		text := fmt.Sprintf("[IMPORTANT: Background process %s matched watch pattern \"%s\".\nCommand: %s\nMatched output:\n%s", j.ID, pattern,
-			RedactCommand(j.Config, j.Command, false), output)
+		if attribution != "" {
+			attribution += "\n"
+		}
+		text := fmt.Sprintf("[IMPORTANT: Background process %s matched watch pattern \"%s\".\n%sCommand: %s\nMatched output:\n%s", j.ID, pattern,
+			attribution, RedactCommand(j.Config, j.Command, false), output)
 		if suppressed > 0 {
 			text += fmt.Sprintf("\n(%d earlier matches were suppressed by rate limit)", suppressed)
 		}
@@ -441,7 +570,7 @@ func (r *Jobs) matchPatterns(j *Job, text string) {
 		if command := shortCommand(RedactCommand(j.Config, j.Command, false)); command != "" {
 			title += ": " + command
 		}
-		r.progress(j, text+"]", title)
+		r.progress(j, tools.Notice{Text: text + "]", Title: title, Kind: kindInternal})
 	}
 	if exhausted {
 		r.watchDisabled(j, 0, fmt.Sprintf("It reached the lifetime cap of %d delivered matches. ", watchLifetime))
@@ -452,7 +581,12 @@ func (r *Jobs) watchDisabled(j *Job, suppressed int, why string) {
 	message := fmt.Sprintf("Watch patterns disabled for process %s. %sFalling back to notify_on_complete semantics, so you'll get exactly one "+
 		"notification when the process exits.", j.ID, why)
 	log.Debug().Str("session_id", j.ID).Int("suppressed", suppressed).Msg("Watch patterns disabled")
-	r.progress(j, "[IMPORTANT: "+message+"]", "")
+	r.progress(j, warning(message))
+}
+
+// Notice of the watch machinery about a job rather than its output, an early warning a surface that hides warnings runs without showing
+func warning(message string) tools.Notice {
+	return tools.Notice{Text: "[IMPORTANT: " + message + "]", Kind: kindInternal, Diagnostic: true}
 }
 
 // Whether a watch match may pass the breaker of every job together, the breaker's trip and release told to the job's session
@@ -485,7 +619,7 @@ func (r *Jobs) admit(j *Job, now time.Time) bool {
 	}
 	r.watch.mu.Unlock()
 	for _, message := range messages {
-		r.progress(j, "[IMPORTANT: "+message+"]", "")
+		r.progress(j, warning(message))
 	}
 	return admit
 }

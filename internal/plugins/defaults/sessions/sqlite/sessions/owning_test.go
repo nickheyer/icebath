@@ -14,6 +14,7 @@ func owningIs(t *testing.T, st *store, session, want, what string) {
 // unknown, its queued input waits in the ledger for whoever runs the session next, its other sessions are released with its epoch, a late
 // write with that epoch is stale_epoch, and the session belongs to the process that took it
 func TestOwnSettlesWhatADeadOwnerLeft(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	first, firstSelf := openTestStore(t, dir)
@@ -46,6 +47,7 @@ func TestOwnSettlesWhatADeadOwnerLeft(t *testing.T) {
 // A dead owner that never began an epoch left no turn to settle, so Own releases only the session it takes, and each other session of that
 // owner keeps its key until a write to it meets the dead owner
 func TestOwnReleasesOnlyTheSessionOfAnOwnerWithoutAnEpoch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	first, firstSelf := openTestStore(t, dir)

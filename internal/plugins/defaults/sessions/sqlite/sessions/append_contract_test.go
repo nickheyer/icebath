@@ -41,6 +41,7 @@ func messagesContractModel(t *testing.T, st *store, id string) []*sessionsv1.Mes
 // out of order included (upstream test_append_returns_distinct_ids_identifying_rows_in_insertion_order and
 // test_readback_is_insertion_order_with_timestamps_stored_as_given)
 func TestAppendKeepsInsertOrderAndTheGivenTimes(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	seconds := []int{50, 10, 30, 20}
 	var given []*sessionsv1.Message
@@ -72,6 +73,7 @@ func TestAppendKeepsInsertOrderAndTheGivenTimes(t *testing.T) {
 // A stored row reads back with the role, text, tool calls, tool name and call id it was written with, active, and with nothing it was not
 // written with (upstream test_append_field_round_trip)
 func TestAppendRoundTripsTheFields(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	calls := messagesContractCalls(2, "rt")
 	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "calling tools", ToolCalls: calls, Time: timestamppb.New(messagesContractAt(0))}
@@ -107,6 +109,7 @@ func TestAppendRoundTripsTheFields(t *testing.T) {
 // The store keeps its own copy of what a write took: changing the text or a tool call of a message after Append or AppendBatch stored it
 // leaves the stored row as written (upstream test_changing_a_written_message_afterwards_changes_nothing_stored, the append and batch arms)
 func TestAppendKeepsItsOwnCopyOfTheMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, batch := range []bool{false, true} {
 		st, id := pruneOwned(t)
@@ -129,6 +132,7 @@ func TestAppendKeepsItsOwnCopyOfTheMessage(t *testing.T) {
 
 // The session counts every row an append stores and every tool call those rows make (upstream test_totals_count_rows_and_tool_call_entries)
 func TestAppendCountsRowsAndToolCalls(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	if err := st.Append(t.Context(), id,
 		plainMessage(sessionsv1.Role_ROLE_USER, "plain 1"),
@@ -148,6 +152,7 @@ func TestAppendCountsRowsAndToolCalls(t *testing.T) {
 // counts. An empty batch stores and counts nothing (upstream test_batch_lands_after_prior_rows_in_batch_order_and_bumps_totals and
 // test_empty_batch_is_a_no_op)
 func TestAppendBatchLandsAfterThePriorRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "pre-batch"))
 	calls := messagesContractCalls(2, "b")
@@ -191,6 +196,7 @@ func TestAppendBatchLandsAfterThePriorRows(t *testing.T) {
 // catch up at the next replacement, which leaves them where Icebath's already are (upstream
 // test_owned_repair_leaves_totals_until_a_recounting_write)
 func TestAppendBatchRepairCountsTheRowsAgain(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	first, err := st.AppendBatch(ctx, id, 0, []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "ask"),
@@ -226,6 +232,7 @@ func TestAppendBatchRepairCountsTheRowsAgain(t *testing.T) {
 // Appends from many goroutines at once all land: every append succeeds with an id of its own, and the counts and the rows are exactly what
 // was appended (upstream test_concurrent_append_storm_exact_totals_and_distinct_ids)
 func TestAppendStormStoresEveryMessageOnce(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	const actors, rounds = 8, 20
 	var mu sync.Mutex
@@ -280,6 +287,7 @@ func TestAppendStormStoresEveryMessageOnce(t *testing.T) {
 // test_a_result_row_appended_alone_does_not_store_a_given_tool_call_uid, their uid values; the dict key order of their replay is the
 // order of a Python dict, which the proto message has no counterpart of)
 func TestAppendStoresTheCallUIDOfAResult(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	call := callMessage("c1", "{}")
 	st, id := pruneOwned(t, call)
@@ -313,6 +321,7 @@ func TestAppendStoresTheCallUIDOfAResult(t *testing.T) {
 // A live summary lock another writer holds never fences an append or a batch: both land, and the lock stays with its holder (upstream
 // test_an_append_is_not_fenced_by_a_live_compression_lock)
 func TestAppendIsNotFencedByASummaryLock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	if won, err := st.Coordination().TryCompressionLock(ctx, id, "compressor", time.Minute); err != nil || !won {

@@ -296,7 +296,11 @@ func toolLine(tool, preview string) string {
 	return tool + apart + preview
 }
 
-var subagentStatuses = []string{"completed", "error", "failed", "interrupted", "queued", "running", "timeout"}
+var subagentStatuses = []string{"completed", "error", "failed", "interrupted", "queued", "running", "timeout", subagentWaiting}
+
+// subagentWaiting is the status of a subagent that stopped and waits to resume by itself, which the server's listing of the session's
+// subagents gives apart from the running ones (waitingRows)
+const subagentWaiting = "waiting_to_resume"
 
 func statusOf(status, fallback string) string {
 	if lowered := strings.ToLower(status); slices.Contains(subagentStatuses, lowered) {
@@ -333,6 +337,8 @@ func statusWord(status string) string {
 		return "ran out of time"
 	case "interrupted":
 		return "stopped"
+	case subagentWaiting:
+		return "waiting to resume"
 	}
 	// A status of another kind is shown as a saved tree or the server wrote it
 	return safeLine(status)
@@ -345,11 +351,11 @@ type spawnNode struct {
 	agg      spawnAggregate
 }
 
-// spawnAggregate has the counts rolled up over a subtree
+// spawnAggregate has the counts rolled up over a subtree: waiting counts the subagents that wait to resume
 type spawnAggregate struct {
-	active, descendants, depth, tools int
-	input, output                     int64
-	duration                          time.Duration
+	active, waiting, descendants, depth, tools int
+	input, output                              int64
+	duration                                   time.Duration
 }
 
 func (a *spawnAggregate) add(child spawnAggregate) {
@@ -357,6 +363,7 @@ func (a *spawnAggregate) add(child spawnAggregate) {
 	a.duration += child.duration
 	a.descendants += child.descendants + 1
 	a.active += child.active
+	a.waiting += child.waiting
 	a.depth = max(a.depth, child.depth+1)
 	a.input += child.input
 	a.output += child.output
@@ -389,8 +396,11 @@ func spawnTree(agents []*agentv1.Subagent) []*spawnNode {
 		node := &spawnNode{agent: a}
 		node.agg = spawnAggregate{tools: int(a.GetToolCount()), duration: time.Duration(a.GetDurationSeconds() * float64(time.Second)),
 			input: a.GetInputTokens(), output: a.GetOutputTokens()}
-		if inFlight(a.GetStatus()) {
+		switch status := a.GetStatus(); {
+		case inFlight(status):
 			node.agg.active = 1
+		case status == subagentWaiting:
+			node.agg.waiting = 1
 		}
 		for _, kid := range byParent[a.GetId()] {
 			if !path[kid.GetId()] {
@@ -499,8 +509,9 @@ func activeWidths(tree []*spawnNode) ([]int, int) {
 
 // spawnHUD returns the subagent readout for the status line. It reports whether new subagents are held back, the nesting depth (against
 // the depth cap when nesting is on), and the subagent count at the widest active level against the concurrency cap, and how many more
-// subagents work outside that level. Without depth or concurrency figures it reports the subagent count. The readout starts with "at the
-// limit" only when the active subagents reach a cap. It is empty when the session has no subagent and nothing is held back
+// subagents work outside that level. Without depth or concurrency figures it reports the subagent count. Then it reports how many
+// subagents wait to resume by themselves. The readout starts with "at the limit" only when the active subagents reach a cap. It is empty
+// when the session has no subagent and nothing is held back
 func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) string {
 	paused := limits.GetPaused()
 	tree := spawnTree(agents)
@@ -508,6 +519,7 @@ func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) str
 	if totals.descendants == 0 && !paused {
 		return ""
 	}
+	others := totals.descendants - totals.waiting
 	maxDepth, maxWidth := int(limits.GetMaxSpawnDepth()), int(limits.GetMaxConcurrentChildren())
 	activeLevels, activeDepth := activeWidths(tree)
 	widest := 0
@@ -519,7 +531,7 @@ func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) str
 		pieces = append(pieces, "new subagents held back")
 	}
 	full := false
-	if totals.descendants > 0 {
+	if others > 0 {
 		shownDepth := max(0, totals.depth)
 		if totals.active > 0 {
 			shownDepth = activeDepth
@@ -550,8 +562,11 @@ func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) str
 		if len(sub) > 0 {
 			pieces = append(pieces, "subagents "+strings.Join(sub, ", "))
 		} else {
-			pieces = append(pieces, strs.Count(totals.descendants, "subagent"))
+			pieces = append(pieces, strs.Count(others, "subagent"))
 		}
+	}
+	if totals.waiting > 0 {
+		pieces = append(pieces, strs.Count(totals.waiting, "subagent")+" waiting to resume")
 	}
 	text := strings.Join(pieces, ", ")
 	if full {
@@ -560,9 +575,27 @@ func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) str
 	return text
 }
 
-// delegationLimits reads the session delegation caps and pause state for the status line when a fan-out starts
+// relists reports whether a subagent event changes what the session's delegation state says: the first subagent the window hears of, which
+// the status line compares with the caps, one that ended and may wait to resume now, and one the listing shows waiting that resumed
+func (c *chat) relists(event *agentv1.Subagent) bool {
+	switch kind := event.GetKind(); {
+	case len(c.spawn.agents) == 0, kind == "complete":
+		return true
+	case kind == "start", kind == "spawn_requested":
+		return c.waitsToResume(cmp.Or(event.GetId(), fmt.Sprintf("%s:%d", event.GetDelegationId(), event.GetTaskIndex()))) != nil
+	}
+	return false
+}
+
+// delegationLimits reads the session's delegation state: its caps and pause for the status line, and the subagents that wait to resume for
+// the list of subagents. A read asked for while one runs is made again once that one answers, so the window never keeps a state older than
+// the change that asked for it. Every card draws again once the state is in (tui.Async)
 func (c *chat) delegationLimits() tea.Cmd {
-	if c.id == "" || c.limiting {
+	if c.id == "" {
+		return nil
+	}
+	if c.limiting {
+		c.relimit = true
 		return nil
 	}
 	c.limiting = true
@@ -571,8 +604,14 @@ func (c *chat) delegationLimits() tea.Cmd {
 		response, err := c.desk.agents.Subagents(kit.Env.Ctx, &agentv1.SubagentsRequest{SessionId: session, Profile: on})
 		return func() tea.Cmd {
 			c.limiting = false
-			if err == nil {
+			again := c.relimit
+			c.relimit = false
+			if err == nil && c.id == session {
 				c.limits = response
+				c.tree.refresh()
+			}
+			if again {
+				return c.delegationLimits()
 			}
 			return nil
 		}
@@ -583,7 +622,8 @@ func (c *chat) delegationLimits() tea.Cmd {
 // dropped stream missed their events in the meantime, and a window opened during a fan-out missed its start. Every subagent that the server
 // runs takes its state, model, tool count and newest tool from the server, including a subagent new to the window. Every subagent that the
 // window shows as working and the server no longer runs takes its session's last reply status, read off the UI loop, so no
-// subagent shows as working with a growing running time after it ended (I4).
+// subagent shows as working with a growing running time after it ended (I4). The subagents that wait to resume come with the same
+// listing, also for an idle session, as they wait across restarts of icebath.
 func (c *chat) reconcile() tea.Cmd {
 	if c.id == "" {
 		return nil
@@ -593,9 +633,6 @@ func (c *chat) reconcile() tea.Cmd {
 		if inFlight(a.GetStatus()) {
 			known[a.GetId()] = a.GetSessionId()
 		}
-	}
-	if len(known) == 0 && !c.log.busy && !c.agentsWorking() {
-		return nil
 	}
 	kit, id, on := c.kit, c.id, c.on()
 	return tui.AsyncTo(c, func() func() tea.Cmd {
@@ -712,7 +749,8 @@ func (c *chat) agentsWorking() bool {
 	return slices.ContainsFunc(c.subagents(), func(a *agentv1.Subagent) bool { return inFlight(a.GetStatus()) })
 }
 
-// spawnSummary writes the totals on one line: the subagent count, how deep they go, tool calls, time, tokens and how many work now
+// spawnSummary writes the totals on one line: the subagent count, how deep they go, tool calls, time, tokens, how many work now and how
+// many wait to resume
 func spawnSummary(totals spawnAggregate) string {
 	pieces := []string{strs.Count(totals.descendants, "subagent"), strs.Count(max(0, totals.depth), "level") + " deep"}
 	if totals.tools > 0 {
@@ -727,6 +765,9 @@ func spawnSummary(totals spawnAggregate) string {
 	if totals.active > 0 {
 		pieces = append(pieces, strconv.Itoa(totals.active)+" working")
 	}
+	if totals.waiting > 0 {
+		pieces = append(pieces, strconv.Itoa(totals.waiting)+" waiting to resume")
+	}
 	return strings.Join(pieces, " · ")
 }
 
@@ -737,6 +778,8 @@ func statusGlyph(status string, t theme.Theme) string {
 		return render.Cool(t.Glyphs.Live, t)
 	case "queued":
 		return render.Dim(t.Glyphs.Hollow, t)
+	case subagentWaiting:
+		return render.Warm(t.Glyphs.Hollow, t)
 	case "completed":
 		return render.Good(t.Glyphs.Done, t)
 	case "interrupted", "timeout":
@@ -757,8 +800,74 @@ func (s *spawnState) live() []*agentv1.Subagent {
 
 // subagents returns the single subagent list that every view reads: first the subagents from the session stream, then the subagent
 // sessions that the server runs under this session and the stream did not report, for example subagents that keep working after their
-// turn ended
+// turn ended, then the subagents that wait to resume by themselves (waitingRows)
 func (c *chat) subagents() []*agentv1.Subagent {
+	agents := c.reported()
+	for _, wait := range c.waitingRows() {
+		switch at := slices.IndexFunc(agents, func(a *agentv1.Subagent) bool { return a.GetId() == wait.GetId() }); {
+		case at < 0:
+			agents = append(agents, wait)
+		case !inFlight(agents[at].GetStatus()):
+			// The listing is newer than the stream's last word of a subagent that ended, which now waits to resume. One the stream shows
+			// working has resumed since the listing was read
+			kept := proto.Clone(agents[at]).(*agentv1.Subagent)
+			kept.Status = subagentWaiting
+			agents[at] = kept
+		}
+	}
+	return agents
+}
+
+// waitingRows returns the subagents the session's last listing shows waiting to resume, as rows of the list of subagents. They are made
+// again only once a newer listing came, which moves agentsVersion
+func (c *chat) waitingRows() []*agentv1.Subagent {
+	if c.limits != c.listed {
+		c.listed, c.relisted, c.waitRows = c.limits, c.relisted+1, nil
+		for _, w := range c.limits.GetWaiting() {
+			c.waitRows = append(c.waitRows, &agentv1.Subagent{Id: w.GetId(), Goal: w.GetGoal(), Model: w.GetModel(), Status: subagentWaiting})
+		}
+	}
+	return c.waitRows
+}
+
+// waitsToResume returns the entry of the session's last listing for the subagent that waits to resume, nil for one that does not wait
+func (c *chat) waitsToResume(id string) *agentv1.WaitingSubagent {
+	for _, w := range c.limits.GetWaiting() {
+		if w.GetId() == id {
+			return w
+		}
+	}
+	return nil
+}
+
+// waitingLine says when a subagent that waits to resume tries again, on this computer's clock or once icebath is back up, how many times it
+// tried by itself so far, and when it gives up. The listing's own words stand in for an entry without the moment it tries again or gives
+// up. Empty for no entry
+func waitingLine(w *agentv1.WaitingSubagent, now time.Time) string {
+	if w == nil {
+		return ""
+	}
+	next, timed := knownTime(w.GetNextAttempt())
+	ends, ending := knownTime(w.GetGivesUp())
+	if note := strs.Line(w.GetNote()); !timed && !ending && note != "" {
+		return safeLine(note)
+	}
+	parts := []string{"tries again once icebath is back up"}
+	if timed {
+		parts[0] = "tries again at " + clockAt(next, now)
+	}
+	if tried := int(w.GetAttempts()); tried > 0 {
+		parts = append(parts, "tried "+times(tried)+" so far")
+	}
+	if ending {
+		parts = append(parts, "gives up at "+clockAt(ends, now))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// reported returns the subagents the session stream reported, then the subagent sessions that the server runs under this session and the
+// stream did not report
+func (c *chat) reported() []*agentv1.Subagent {
 	agents := c.spawn.live()
 	sessions := c.desk.registry.subagentsOf(c)
 	// ran maps each session ID to the ID for the subagent that runs in that session, so a subagent in a child session gets its parent
@@ -799,9 +908,12 @@ func (c *chat) subagents() []*agentv1.Subagent {
 	return agents
 }
 
-// agentsVersion returns a count that moves whenever the session subagents may have changed. The cached subagent rows compare it to know
-// when to draw again
-func (c *chat) agentsVersion() int { return c.spawn.version + int(c.desk.registry.version) }
+// agentsVersion returns a count that moves whenever the session subagents may have changed, a newer listing of those that wait to resume
+// included. The cached subagent rows compare it to know when to draw again
+func (c *chat) agentsVersion() int {
+	c.waitingRows()
+	return c.spawn.version + int(c.desk.registry.version) + c.relisted
+}
 
 // spawnDrawing has the running fan-out's last drawn rows and their inputs: the subagents, the width, the look, the fold, the density and,
 // while a subagent still works, the second that its running time reached.
@@ -909,7 +1021,15 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open, roomy bool) [
 		for _, text := range hanging(nest+markCell(statusGlyph(a.GetStatus(), t)), line, w, nil) {
 			rows = append(rows, row{text: text})
 		}
-		if detail := strs.Line(cmp.Or(c.spawn.latest(a.GetId()), toolLine(a.GetTool(), a.GetPreview()))); detail != "" && inFlight(a.GetStatus()) {
+		// A working subagent's newest step, or when a waiting one tries again and gives up
+		detail := ""
+		switch {
+		case inFlight(a.GetStatus()):
+			detail = strs.Line(cmp.Or(c.spawn.latest(a.GetId()), toolLine(a.GetTool(), a.GetPreview())))
+		case a.GetStatus() == subagentWaiting:
+			detail = waitingLine(c.waitsToResume(a.GetId()), now)
+		}
+		if detail != "" {
 			for _, text := range hanging(nest+indent, "↳ "+detail, w, dim) {
 				rows = append(rows, row{text: text})
 			}

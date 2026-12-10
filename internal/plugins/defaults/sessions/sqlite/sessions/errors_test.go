@@ -142,6 +142,7 @@ func sqliteIndexCorrupt(t *testing.T) (string, error) {
 // Each failure SQLite raises crosses the store boundary as its own kind, the SQLite error still in its chain and a sentence that names
 // the database, and only structural damage latches the file
 func TestTranslateGivesEachSQLiteFailureItsKind(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		make    func(*testing.T) (string, error)
@@ -202,6 +203,7 @@ func TestTranslateGivesEachSQLiteFailureItsKind(t *testing.T) {
 
 // Contention carries the busy reason and is a transient failure, and a full disk is transient too, while damage is not
 func TestTranslatedKindsKeepTheirFamily(t *testing.T) {
+	t.Parallel()
 	path, busy := sqliteBusy(t)
 	err := translate(path, busy)
 	if stored, _ := errors.AsType[*fault.StoreError](err); stored == nil || stored.Reason != fault.ReasonBusy {
@@ -224,6 +226,7 @@ func TestTranslatedKindsKeepTheirFamily(t *testing.T) {
 // A search index that loses the race for its own settings while it connects keeps SQLITE_BUSY and says only that its constructor failed,
 // and the code decides: a wait for another writer, never damage (upstream test_write_lock_patience, the vtable constructor case)
 func TestBusyIndexConstructorIsContention(t *testing.T) {
+	t.Parallel()
 	path := scratch(t, `PRAGMA journal_mode = DELETE`, `CREATE VIRTUAL TABLE messages_fts USING fts5(content)`)
 	reader := openDB(t, "file:"+path+"?_pragma=busy_timeout(50)")
 	reader.SetMaxOpenConns(1)
@@ -255,6 +258,7 @@ func TestBusyIndexConstructorIsContention(t *testing.T) {
 
 // An error SQLite did not raise, and nil, pass through translate unchanged
 func TestTranslateLeavesOtherErrors(t *testing.T) {
+	t.Parallel()
 	plain := errors.New("bad input")
 	if got := translate("/a/b.db", plain); got != plain {
 		t.Errorf("translate changed an error SQLite did not raise: %v", got)
@@ -267,6 +271,7 @@ func TestTranslateLeavesOtherErrors(t *testing.T) {
 // A declared cause answers first, then a known result code, then the words in the upstream order: corruption before the disk words,
 // because a report of a malformed image holds the word disk
 func TestClassifyFollowsTheOrder(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		err  error
 		want fault.Cause
@@ -319,6 +324,7 @@ func TestClassifyFollowsTheOrder(t *testing.T) {
 
 // The words of a full disk, a quota and SQLITE_FULL count, and words of other failures do not
 func TestDiskFullWords(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"database or disk is full", "disk full: session storage could not be written", "ENOSPC writing state.db",
 		"This is often a full disk, free some space", "Disk quota exceeded"} {
 		if !diskFull(errors.New(text)) {
@@ -338,6 +344,7 @@ func TestDiskFullWords(t *testing.T) {
 // The sentence of every kind with a cause, read as plain text, keeps the bucket of its kind, and so does every sentence the store writes
 // for a kind, so an error that crossed a process boundary as words is placed the way the error itself is
 func TestEveryStoreSentenceKeepsItsBucket(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []*fault.Kind{fault.ErrRowMissing, fault.ErrCompressionClosed, fault.ErrCompressionBusy, fault.ErrCompressionInProgress,
 		fault.ErrTurnLeaseLost, fault.ErrTransient, fault.ErrContention, fault.ErrDiskFull, fault.ErrCorrupt, fault.ErrQuarantined,
 		fault.ErrMalformedSchema, fault.ErrIndexCorrupt, fault.ErrReplaced, fault.ErrDeletedWAL} {
@@ -372,6 +379,7 @@ func TestEveryStoreSentenceKeepsItsBucket(t *testing.T) {
 // The errors that stop writes on a replaced file or a lost log generation match ErrHalted and their kinds, so the agent sets its
 // unsaved messages aside on both, and the lost log names the database
 func TestHaltingErrorsMatchTheirKinds(t *testing.T) {
+	t.Parallel()
 	gone := replaced()
 	if !errors.Is(gone, sessions.ErrHalted) || !errors.Is(gone, fault.ErrReplaced) || classify(gone) != fault.CauseReplaced {
 		t.Errorf("a replaced file stops writes with %v", gone)

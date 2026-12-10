@@ -61,6 +61,7 @@ func messagesContractCompact(t *testing.T, st *store, id, holder, text string) e
 // it in place, so an edit of a message a compaction stored is saved (upstream
 // test_compact_hands_out_ownership_versions_a_later_edit_rewrites_with)
 func TestCompactHandsOutTheVersionALaterEditRewritesWith(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	first := plainMessage(sessionsv1.Role_ROLE_USER, "m0")
 	st, id := pruneOwned(t, first)
@@ -85,6 +86,7 @@ func TestCompactHandsOutTheVersionALaterEditRewritesWith(t *testing.T) {
 // keeps the time of the message's row, and the display shows the message once (upstream
 // test_compact_stores_the_exact_epoch_timestamp_a_replacement_row_carries)
 func TestCompactKeepsTheExactTimeOfACopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const exact = 1791234649.8550882
 	turn := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "one logical turn", Time: timestamppb.New(fromSeconds(exact))}
@@ -113,6 +115,7 @@ func TestCompactKeepsTheExactTimeOfACopy(t *testing.T) {
 // A compaction with a message the store can't store fails whole: the rows, their states and the counts stay as they were (upstream
 // test_a_compaction_with_a_row_that_cannot_be_stored_changes_nothing)
 func TestCompactWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "old-assistant", ToolCalls: messagesContractCalls(1, "old")}
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "old-user"), reply)
@@ -131,6 +134,7 @@ func TestCompactWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
 // A compaction folds the active rows: the model reads the summary alone, every row stays stored, the folded rows show before the summary,
 // and the counts are those of the summary (upstream test_compact_archives_active_rows_and_inserts_replacement)
 func TestCompactFoldsTheActiveRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seeded := []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "m0"), plainMessage(sessionsv1.Role_ROLE_USER, "m1"),
 		plainMessage(sessionsv1.Role_ROLE_USER, "m2")}
@@ -158,6 +162,7 @@ func TestCompactFoldsTheActiveRows(t *testing.T) {
 // The counts after a compaction are those of the messages it stored, the tool calls of the folded rows left out (upstream
 // test_compact_totals_recomputed_from_replacement_set)
 func TestCompactCountsTheMessagesItStored(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	first := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "m0", ToolCalls: messagesContractCalls(3, "pre")}
 	st, id := pruneOwned(t, first)
@@ -176,6 +181,7 @@ func TestCompactCountsTheMessagesItStored(t *testing.T) {
 // keep their place before the summary in the display, where upstream shows them after it (upstream
 // test_compact_watermark_preserves_concurrent_tail_as_fresh_rows)
 func TestCompactMovesTheRowsPastTheWatermark(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "m0"), plainMessage(sessionsv1.Role_ROLE_USER, "m1"),
 		plainMessage(sessionsv1.Role_ROLE_USER, "m2"))
@@ -211,6 +217,7 @@ func TestCompactMovesTheRowsPastTheWatermark(t *testing.T) {
 // folding, so the message shows once: the copy, at the place of the row (ruling 3.31a; upstream
 // test_compact_carried_tail_originals_get_rewind_visibility)
 func TestCompactTakesTheRowOfAKeptTailOutOfView(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seeded := []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "m0"), plainMessage(sessionsv1.Role_ROLE_USER, "m1"),
 		plainMessage(sessionsv1.Role_ROLE_USER, "m2"), plainMessage(sessionsv1.Role_ROLE_USER, "m3")}
@@ -238,6 +245,7 @@ func TestCompactTakesTheRowOfAKeptTailOutOfView(t *testing.T) {
 // A watermark read from an empty transcript is 0, and every row stored after it follows the summary (upstream
 // test_watermark_captured_on_empty_transcript_preserves_everything_after)
 func TestCompactFromAnEmptyWatermarkKeepsEveryLaterRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	watermark, err := st.Watermark(ctx, id)
@@ -261,6 +269,7 @@ func TestCompactFromAnEmptyWatermarkKeepsEveryLaterRow(t *testing.T) {
 // and a compaction without a lock is not fenced (upstream test_compact_with_expired_lease_token_refuses_without_publishing and
 // test_compact_token_for_foreign_resource_refuses)
 func TestCompactUnderASummaryLockNeedsTheLiveLockOfTheSession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "user turn 0"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "assistant turn 0"))
 	locks := st.Coordination()

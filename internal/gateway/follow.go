@@ -48,6 +48,8 @@ type follow struct {
 	work     *work
 	thought  string
 	standing Standing
+	// Runs once the follow ended, such as the start of the chat's next session (outgrown). nil for nothing
+	after func()
 }
 
 // Follows the session of the chat when nothing follows it yet. Asked to hold, the agent takes the session up for it, which a message about
@@ -127,6 +129,9 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 		// What the session wrote that the listener missed, having fallen behind or been let go, is read from its transcript
 		if link.ctx.Err() == nil {
 			g.catchUp(link.ctx, link, r)
+		}
+		if f.after != nil {
+			f.after()
 		}
 	})
 }
@@ -222,6 +227,10 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 			g.tell(ctx, f.link, f.route, event.Notice)
 		}
 	case event.Taken != "":
+		// What is still read aloud of a response a correction stopped stops with it, as the reply goes on from the correction
+		if event.Taken == TakenRedirected {
+			g.readEnd(f, true)
+		}
 		g.parted(ctx, f)
 		g.acked(ctx, f, event.Taken, event.Tip)
 	case event.Standing != nil:
@@ -261,6 +270,8 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		}
 	case event.Continued != "":
 		g.moved(ctx, f, event.Continued)
+	case event.Exhausted:
+		g.exhausted(f)
 	case event.Prompted:
 		if len(event.Approvals) > 0 {
 			g.parted(ctx, f)
@@ -443,6 +454,106 @@ func (g *Gateway) moved(ctx context.Context, f *follow, session string) {
 	if err := g.save(ctx, f.link.Config, r); err != nil {
 		f.link.Log().Warn().Str("session", session).Err(err).Msg("A chat's session could not be kept")
 	}
+}
+
+// What a chat is told, after the failure, of the new session it went on in
+const (
+	outgrownAgain   = "🔄 This chat goes on in a new session, which answers your last message again, and /resume goes back to the one before."
+	outgrownCarried = "🔄 This chat goes on in a new session with the messages you sent since, and /resume goes back to the one before."
+	outgrownNext    = "🔄 This chat goes on in a new session from your next message, and /resume goes back to the one before."
+)
+
+func outgrownNote(grown Outgrowth) string {
+	switch {
+	case grown.Again:
+		return outgrownAgain
+	case grown.Carried > 0:
+		return outgrownCarried
+	}
+	return outgrownNext
+}
+
+// Starts the chat over in a new session after a reply failed on a session that outgrew the model's context window. The hand-over waits for
+// this follow to end, so the end of the old session's reply is told first. It runs on the connection's context, as this follow ends
+func (g *Gateway) exhausted(f *follow) {
+	link, r := f.link, f.route
+	if f.after != nil {
+		return
+	}
+	r.mu.Lock()
+	session := r.Session
+	r.mu.Unlock()
+	agent, ok := g.agent()
+	if !ok {
+		if _, err := g.renew(link.ctx, link, r, session, sessions.EndReset); err != nil {
+			link.Log().Warn().Str("session", session).Err(err).Msg("A chat whose session outgrew the model's context window did not start over cleanly")
+		}
+		return
+	}
+	next, err := g.reopen(link.ctx, link, r, session)
+	if next == "" {
+		// What waits in the old session goes on there
+		if _, err := agent.Outgrown(context.WithoutCancel(link.ctx), session, ""); err != nil && !errors.Is(err, sessions.ErrNotFound) {
+			link.Log().Debug().Str("session", session).Err(err).Msg("What waited in a session that outgrew the model's context window could not go on")
+		}
+	}
+	if err != nil {
+		link.Log().Warn().Str("session", session).Err(err).Msg("A chat whose session outgrew the model's context window did not start over cleanly")
+	}
+	if next != "" {
+		f.after = func() { g.outgrown(link, r, agent, session, next) }
+	}
+}
+
+// reopen has the chat talk to a new session in place of from, and returns it, empty when the chat went on elsewhere meanwhile (renew)
+func (g *Gateway) reopen(ctx context.Context, link *Link, r *route, from string) (string, error) {
+	store, err := g.store(link.Config)
+	if err != nil {
+		return "", err
+	}
+	session, err := g.open(ctx, link.Config, store, r)
+	if err != nil {
+		return "", err
+	}
+	old, moved, ok := r.restart(session, from)
+	switch {
+	case !ok:
+		unmade(ctx, link, store, session)
+		return "", nil
+	case moved:
+		return "", nil
+	}
+	g.unfollowSession(old)
+	return session, nil
+}
+
+// outgrown hands next what waited in from, once next has the chat's rules and the chat follows it, and tells the chat what next took. It
+// runs whole while the connection closes, as what waited in from waits on it
+func (g *Gateway) outgrown(link *Link, r *route, agent Agent, from, next string) {
+	ctx := context.WithoutCancel(link.ctx)
+	g.tune(ctx, link, r, agent)
+	g.followed(link, r, true)
+	grown, err := agent.Outgrown(ctx, from, next)
+	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
+		link.Log().Warn().Str("session", from).Err(err).Msg("A chat whose session outgrew the model's context window did not start over cleanly")
+	}
+	// The answer to the message sent again replies to it in the chat
+	if grown.Again && grown.Message != "" {
+		r.mu.Lock()
+		if r.Session == next && r.Asked == "" {
+			r.Asked = grown.Message
+		}
+		r.mu.Unlock()
+	}
+	if store, err := g.store(link.Config); err == nil {
+		used(ctx, link, store, next)
+	}
+	if err := g.save(ctx, link.Config, r); err != nil {
+		link.Log().Warn().Str("session", next).Err(err).Msg("A chat's session could not be kept")
+	}
+	link.Log().Info().Str("session", from).Str("next", next).Bool("again", grown.Again).Int("carried", grown.Carried).
+		Msg("A chat started over in a new session because its session outgrew the model's context window")
+	g.tell(ctx, link, r, outgrownNote(grown))
 }
 
 // Sends the chat a message its session wrote, once: one the chat was sent already is left out, and one the app could not take now is

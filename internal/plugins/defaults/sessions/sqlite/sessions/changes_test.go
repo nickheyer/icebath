@@ -38,6 +38,7 @@ func besideIn(cfg *config.Config, profile string) string {
 // moved session to the new profile, from the profile that each session was on, that a session the move leaves alone keeps its files,
 // and that a later delete in the new profile removes the files that came along
 func TestMoveCarriesSessionFiles(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
 	ctx := t.Context()
@@ -120,6 +121,7 @@ func TestMoveCarriesSessionFiles(t *testing.T) {
 // another session wins, a streak the new key has wins, and a route outside every profile namespace stays. The topics another profile bound
 // to them go, the parent links the move leaves between two profiles are detached, and the move leaves no crossing behind (defect 7.9)
 func TestMoveCarriesChatKeysAndRoutes(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	const key = "agent:main:telegram:dm:7"
@@ -228,6 +230,7 @@ func TestMoveCarriesChatKeysAndRoutes(t *testing.T) {
 // TestMoveToItsOwnProfileBringsTheKeyHome checks that a move to the profile a session is on keeps it there and brings its chat key, the
 // route into it and the cleanup streak of its chat from the namespace of a profile that does not exist into its own
 func TestMoveToItsOwnProfileBringsTheKeyHome(t *testing.T) {
+	t.Parallel()
 	st, _ := crossingStore(t)
 	ctx := t.Context()
 	const stray = "agent:ghost:telegram:dm:1"
@@ -323,6 +326,7 @@ func joinConversation(t *testing.T, st *store, older, tip string) {
 // TestDeleteRemovesFilesOnEachProfile checks that a delete removes the files of each removed session from the profile that the session is
 // on as the rows go, so a subagent that sits on another profile than its parent loses its files there too
 func TestDeleteRemovesFilesOnEachProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
 	root := besideSession(t, st, "default", "")
@@ -344,6 +348,7 @@ func TestDeleteRemovesFilesOnEachProfile(t *testing.T) {
 // TestDeleteAndPruneThatRemoveNothingKeepFiles checks that a delete of a session the store does not have and a prune that selects no
 // session remove no file beside the store, because the files go for exactly the sessions that a delete or a prune removed
 func TestDeleteAndPruneThatRemoveNothingKeepFiles(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
 	stays := besideSession(t, st, "default", "")
@@ -367,6 +372,7 @@ func TestDeleteAndPruneThatRemoveNothingKeepFiles(t *testing.T) {
 // TestPruneRemovesFilesOnEachProfile checks that a prune removes the files of every session of a pruned conversation from the profile that
 // the session is on as the rows go, the older part that the listing of the prune does not hold among them
 func TestPruneRemovesFilesOnEachProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
 	older := besideSession(t, st, "work", "")
@@ -389,6 +395,7 @@ func TestPruneRemovesFilesOnEachProfile(t *testing.T) {
 // each one is on, read in its own write, that the idle sweep records that it archived only the sessions it hid and leaves a session
 // archived before as it was, and that a deliberate archive clears the record of the sweep
 func TestArchiveReadsProfilesAndKeepsProvenance(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	older := besideSession(t, st, "work", "")
@@ -430,6 +437,7 @@ func TestArchiveReadsProfilesAndKeepsProvenance(t *testing.T) {
 // ledger rows and the files that its sessions left beside the store, the set-aside messages in the folder that every profile shares among
 // them, and keeps all of that for the sessions of another profile
 func TestClearRemovesTheProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
 	ctx := t.Context()
@@ -540,6 +548,7 @@ func madeSession(t *testing.T, st *store) string {
 // and a session that does not exist give no error, and a time outside the trusted window is refused with invalid_params and changes
 // nothing
 func TestTouchStampsForward(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := madeSession(t, st)
@@ -606,6 +615,7 @@ func TestTouchStampsForward(t *testing.T) {
 // stays, that a clear of a clear activity writes nothing, that a provenance without a description is still activity to clear, and that an
 // empty id and a session that does not exist give no error
 func TestClearActivityKeepsTheStamp(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := madeSession(t, st)
@@ -676,6 +686,7 @@ func TestClearActivityKeepsTheStamp(t *testing.T) {
 // TestUnknownStampFollowsTheRules checks that a stamp with the unknown provenance at the current time lands bounded in place of the
 // provenance an earlier stamp left, and that a clear after it keeps its time
 func TestUnknownStampFollowsTheRules(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := madeSession(t, st)
@@ -704,6 +715,7 @@ func TestUnknownStampFollowsTheRules(t *testing.T) {
 // TestProvenanceReadsAsVocabulary checks that every read of a session gives a provenance from the vocabulary: a stored member as it is,
 // and a stored source outside the vocabulary as unknown, through Get and through Sessions
 func TestProvenanceReadsAsVocabulary(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := madeSession(t, st)
@@ -733,6 +745,7 @@ func TestProvenanceReadsAsVocabulary(t *testing.T) {
 // archived sessions and frees the title for the bot's next Bot Session (upstream set_session_read, set_session_archived,
 // _retire_canonical_bot_chat_in_transaction; test_sessions_contract.py read watermark and archive retires the Bot Chat name)
 func TestMarkReadsUnreadsAndRetiresTheBotSession(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	root := madeSession(t, st)

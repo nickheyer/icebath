@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -46,7 +45,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 			c.assist.Count(p.built.Call(), counted)
 		}
 		body, address = map[string]any{"request": counted}, c.base+":countTokens"
-	} else if strings.Contains(strings.ToLower(c.base), "aiplatform.googleapis.com") {
+	} else if p.service() == provider.GeminiVertex {
 		body = map[string]any{}
 		for _, field := range vertexCountFields {
 			if value, ok := p.request[field]; ok {

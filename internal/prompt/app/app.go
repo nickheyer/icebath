@@ -137,8 +137,8 @@ func (p *page) table() [][]string {
 	return cells
 }
 
-// order returns the page rows: the surface, then the named prompt sections, then the parts grouped by how often they change, and then the
-// toolsets, largest first. It returns nil while the size is being read, and only the surface row after a failed read
+// order returns the page rows: the surface, then the named prompt sections, then the parts grouped by how often they change, then the
+// toolsets, largest first, and then the context files the prompt looks for. It returns nil while the size is being read, and only the surface row after a failed read
 func (p *page) order() []row {
 	if p.size == nil && p.failure == nil {
 		return nil
@@ -160,6 +160,14 @@ func (p *page) order() []row {
 	}
 	for _, set := range p.size.GetToolsets() {
 		rows = append(rows, row{group: "Tools", name: set.GetName(), count: strs.Count(int(set.GetTools()), "tool"), size: strs.Size(float64(set.GetBytes()))})
+	}
+	for _, file := range p.size.GetContextFiles() {
+		status := prompt.SourceStatus(file.GetStatus())
+		name := status.Glyph() + " " + file.GetLabel()
+		if note := status.Note(); note != "" {
+			name += render.Dim(", "+note, t)
+		}
+		rows = append(rows, row{group: "Context files", name: name, size: "~" + strs.Thousands(file.GetTokens()) + " tokens"})
 	}
 	return rows
 }

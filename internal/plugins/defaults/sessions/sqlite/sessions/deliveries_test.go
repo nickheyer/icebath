@@ -152,6 +152,7 @@ func obligIDs(claims []authority.ClaimedObligation) []string {
 // time the clock has not reached. Every refusal comes before the write (upstream test_record_starts_pending and the cut error of
 // test_owners_and_failed_rows_are_read_by_exact_stamp)
 func TestDeliveriesRecordAPendingRowBeforeTheSend(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, d, self := t.Context(), deliveries{st}, st.self()
 	plain := obligOf("o-plain")
@@ -245,6 +246,7 @@ func TestDeliveriesRecordAPendingRowBeforeTheSend(t *testing.T) {
 // test_owners_and_failed_rows_are_read_by_exact_stamp, test_release_runtime_claim_refunds_only_this_owners_attempting_row and
 // test_runtime_sweep_claims_due_unchanged_rows_of_this_owner)
 func TestDeliveriesProcessWithoutAKeyOwnsNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	keyless := deliveries{&store{registry: &sessions.Registry{}}}
 	delegRefused(t, keyless.Record(ctx, authority.Obligation{}), "obligation_id", "a keyless record without an id")
@@ -273,6 +275,7 @@ func TestDeliveriesProcessWithoutAKeyOwnsNothing(t *testing.T) {
 // failed rows and the retry candidates are those of this process exactly, the candidates of one chat app and one profile compared without
 // its spaces (upstream test_owners_and_failed_rows_are_read_by_exact_stamp)
 func TestDeliveriesReadsKeepToTheExactOwner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -334,6 +337,7 @@ func TestDeliveriesReadsKeepToTheExactOwner(t *testing.T) {
 // sweep then sends each such row once, with a marker, and leaves the rows of live processes alone (upstream
 // test_crash_left_reply_is_unowned_attempting_and_idempotent)
 func TestDeliveriesCrashLeftReplyIsUnownedAttemptingAndRecordedOnce(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, d, self := t.Context(), deliveries{st}, st.self()
 	ledgered := obligOf("o-ledgered")
@@ -397,6 +401,7 @@ func TestDeliveriesCrashLeftReplyIsUnownedAttemptingAndRecordedOnce(t *testing.T
 // only from attempting and only for the process that holds it (upstream test_release_runtime_claim_refunds_only_this_owners_attempting_row
 // and test_boot_claim_whose_adapter_vanishes_is_left_for_the_reconnect_sweep)
 func TestDeliveriesReleaseRuntimeClaimRefundsOnlyThisProcessAttemptingRow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	me, _ := openTestStore(t, dir)
 	old, _ := openTestStore(t, dir)
@@ -439,6 +444,7 @@ func TestDeliveriesReleaseRuntimeClaimRefundsOnlyThisProcessAttemptingRow(t *tes
 // test_recoverable_sweep_takes_owners_as_data_and_skips_rows_changed_since_the_read,
 // test_boot_killed_inside_plain_redelivery_never_double_delivers and test_boot_claimed_row_is_not_reclaimed_by_runtime_sweep_mid_send)
 func TestDeliveriesBootSweepClaimsTheRowsOfGoneOwners(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sweeper, _ := openTestStore(t, dir)
 	live, _ := openTestStore(t, dir)
@@ -514,6 +520,7 @@ func TestDeliveriesBootSweepClaimsTheRowsOfGoneOwners(t *testing.T) {
 // spaces (upstream test_recoverable_sweep_abandons_exhausted_and_filters_targets, test_absent_platform_does_not_burn_attempts and
 // test_row_still_delivers_once_its_platform_returns)
 func TestDeliveriesBootSweepAbandonsStaleRowsAndKeepsToItsConnections(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	gone := endedKey(t, dir)
@@ -585,6 +592,7 @@ func TestDeliveriesBootSweepAbandonsStaleRowsAndKeepsToItsConnections(t *testing
 // last attempt abandons it, so no reply is sent more than authority.ObligationMaxAttempts times and nothing is owed afterwards (upstream
 // test_recoverable_sweep_abandons_spent_budgets)
 func TestDeliveriesBootSweepAbandonsARowThatSpentItsSends(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	gone := endedKey(t, dir)
@@ -613,6 +621,7 @@ func TestDeliveriesBootSweepAbandonsARowThatSpentItsSends(t *testing.T) {
 // the wait and no marker. Once the wait is over the next sweep claims it with the flood marker and clears its error (upstream
 // test_recoverable_sweep_adopts_a_flood_row_inside_its_wait and test_flood_policy_helpers)
 func TestDeliveriesBootSweepAdoptsAFloodRowWhileItsWaitRuns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -665,6 +674,7 @@ func TestDeliveriesBootSweepAdoptsAFloodRowWhileItsWaitRuns(t *testing.T) {
 // test_claims_current_process_send_path_degraded_row, test_other_rejection_is_claimed_only_after_its_backoff and
 // test_reconnect_only_row_is_never_timer_driven)
 func TestDeliveriesRuntimeSweepClaimsDueRowsUnchangedSinceTheRead(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, d, self := t.Context(), deliveries{st}, st.self()
 	failures := [][2]string{{"o-due", "send_path_degraded"}, {"o-later", "boom"}, {"o-flood", "flood_control:5"}, {"o-moved", "boom"}}
@@ -742,6 +752,7 @@ func TestDeliveriesRuntimeSweepClaimsDueRowsUnchangedSinceTheRead(t *testing.T) 
 // test_claim_is_platform_scoped_and_not_reclaimed_while_attempting, test_current_owner_row_at_attempt_cap_is_abandoned,
 // test_current_owner_stale_row_is_abandoned and test_delivered_row_is_never_reclaimed_by_reconnect_sweep)
 func TestDeliveriesRuntimeSweepKeepsToThisProcessAndConnection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -818,6 +829,7 @@ func TestDeliveriesRuntimeSweepKeepsToThisProcessAndConnection(t *testing.T) {
 // and past authority.ObligationMaxRows rows the oldest updated rows go, delivered ones first, then abandoned ones, then owed ones (upstream
 // test_old_delivered_rows_pruned and the prune of _delivery_ledger.py)
 func TestDeliveriesRecordPrunesSettledRowsAndCapsTheTable(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, d, self := t.Context(), deliveries{st}, st.self()
 	for _, id := range []string{"o-old-delivered", "o-old-abandoned", "o-old-failed", "o-recent"} {
@@ -875,6 +887,7 @@ func TestDeliveriesRecordPrunesSettledRowsAndCapsTheTable(t *testing.T) {
 // test_a_read_on_a_store_without_the_table_creates_it_outside_any_write_then_reads,
 // test_the_table_step_runs_once_per_writer_connection_outside_any_transaction and test_a_new_writer_connection_runs_the_table_step_again)
 func TestDeliveriesTableComesBackWhenTheStoreOpens(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, d := t.Context(), deliveries{st}
 	obligRecord(t, st, obligOf("o-before"))
@@ -908,6 +921,7 @@ func TestDeliveriesTableComesBackWhenTheStoreOpens(t *testing.T) {
 // Boot sweeps of several processes at once over the same rows of a gone owner claim each row exactly once, with one attempt spent
 // (upstream test_concurrent_reboots_claim_each_obligation_once)
 func TestDeliveriesBootSweepsAtOnceClaimEachRowOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var stores []*store
 	for range 3 {
@@ -957,6 +971,7 @@ func TestDeliveriesBootSweepsAtOnceClaimEachRowOnce(t *testing.T) {
 // before the usual write patience, and both land once the store is free (upstream
 // test_ledger_writes_reach_the_writer_with_ten_second_patience and test_ledger_reads_wait_ten_seconds_for_the_lock)
 func TestDeliveriesVerbsWaitAtMostTheLedgerPatience(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx, d := t.Context(), deliveries{st}
 	obligRecord(t, st, obligOf("o-wait"))

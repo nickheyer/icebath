@@ -14,8 +14,10 @@ import (
 func Register(registries *plugins.Registries) {
 	registerAuxiliary(registries.Auxiliary, registries.Tools)
 	reviews := runner.Register(registries.Runner, registries.Tools, registries.Sessions, registries.Provider, registries.Models)
+	// The memory host asks the reviews what the turn's review cadence is
+	registries.Memory.Host().Reviewing(reviews)
 	tools.Register(registries.Tools, registries.Memory, reviews)
 	prompt.Register(registries.Prompt, registries.Memory)
-	hooks.Register(registries.Hooks, registries.Memory, registries.Sessions, registries.Runner, reviews)
+	hooks.Register(registries.Hooks, registries.Memory, registries.Sessions, reviews)
 	slash.Register(registries.Slash, registries.Memory, reviews)
 }

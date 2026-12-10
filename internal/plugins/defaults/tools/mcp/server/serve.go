@@ -101,7 +101,7 @@ func serveEnv(cfg *config.Config, directory string) *tools.Env {
 		Gate: func(context.Context, tools.Gate) error {
 			return &tools.Refusal{Message: "BLOCKED: this needs approval and no one can approve it over MCP.", Outcome: "blocked"}
 		},
-		Command: func(context.Context, string, bool) tools.Verdict {
+		Command: func(context.Context, string, string, bool) tools.Verdict {
 			return tools.Verdict{Refusal: &tools.Refusal{Message: "BLOCKED: commands need approval and no one can approve them over MCP.", Outcome: "blocked"}}
 		},
 		Clarify: func(context.Context, []tools.Question) (tools.Reply, error) {

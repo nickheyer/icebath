@@ -161,6 +161,7 @@ func leaseExpiry(t *testing.T, c authority.Coordination, session, holder string)
 // the expiry it had, a release by another holder leaves it, and its holder's release frees it, twice as well as once. The store with the
 // lock declares the Claims capability
 func TestCompressionLockHasOneHolder(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	if !st.Capabilities().Claims {
 		t.Fatal("the store with compression locks and turn leases does not declare Claims")
@@ -190,6 +191,7 @@ func TestCompressionLockHasOneHolder(t *testing.T) {
 // A compression lock that expired reads as no holder, its holder revives it with a refresh while no one took it, another holder can
 // neither refresh nor take the revived lock, and an expired lock is reclaimed by the next holder that takes it
 func TestCompressionLockExpiryIsReclaimedAndRevivedByItsHolder(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	lockTaken(t, c, "sx", "holder-a", -time.Second, true)
@@ -206,6 +208,7 @@ func TestCompressionLockExpiryIsReclaimedAndRevivedByItsHolder(t *testing.T) {
 // An empty session takes, refreshes, releases and reads no lock and writes nothing, while an empty holder takes a lock like any other
 // holder and can't refresh it
 func TestCompressionLockEmptyArguments(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	lockTaken(t, c, "", "holder-x", authority.CompressionLockTTL, false)
@@ -227,6 +230,7 @@ func TestCompressionLockEmptyArguments(t *testing.T) {
 // was replaced returns its error from every lock write and still answers the holder read from the file it opened. A failed read returns
 // its error and never reads as no holder, and a write whose context ended returns the end of the context
 func TestCompressionLockFailures(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -270,6 +274,7 @@ func TestCompressionLockFailures(t *testing.T) {
 // Of six holders that take one compression lock at once, through two stores on one file as two processes would, exactly one wins, and
 // both stores read that winner until its release
 func TestCompressionLockOneWinnerAcrossGoroutines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -291,6 +296,7 @@ func TestCompressionLockOneWinnerAcrossGoroutines(t *testing.T) {
 // A compression lock whose holder names a process that has ended is reclaimed before it expires, while the lock of another live process
 // and a lock whose holder names no process wait for their expiry
 func TestCompressionLockOfAnEndedProcessIsReclaimed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -311,6 +317,7 @@ func TestCompressionLockOfAnEndedProcessIsReclaimed(t *testing.T) {
 // Of six holders that take the turn lease of one session at once, through two stores on one file, exactly one wins: the winner refreshes
 // the lease and the refresh of every other holder is refused
 func TestTurnLeaseOneWinnerAcrossGoroutines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -333,6 +340,7 @@ func TestTurnLeaseOneWinnerAcrossGoroutines(t *testing.T) {
 // A lease lasts its ttl from the take, a holder that takes its live lease again keeps the expiry it had, and a lease that expired is
 // taken by the next holder
 func TestTurnLeaseRetakeKeepsItsExpiry(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	start := time.Now()
@@ -353,6 +361,7 @@ func TestTurnLeaseRetakeKeepsItsExpiry(t *testing.T) {
 // TurnLeaseExpiry reads the committed expiry of the holder's own lease, a ttl below the least is raised to authority.TurnLeaseMinTTL, and
 // another holder and empty arguments read the zero time
 func TestTurnLeaseExpiryReadsOnlyTheHoldersLease(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	before := time.Now()
@@ -370,6 +379,7 @@ func TestTurnLeaseExpiryReadsOnlyTheHoldersLease(t *testing.T) {
 // A refresh sets the expiry to its ttl from a moment no earlier than the call, a lease that expired is revived by its holder's refresh
 // while no one took it, and once another holder took it the refresh of the holder before is refused
 func TestTurnLeaseRefreshRevivesItsLeaseUntilAnotherTakesIt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	leaseTaken(t, c, "lease-root", "holder-a", 2*time.Second, true)
@@ -393,6 +403,7 @@ func TestTurnLeaseRefreshRevivesItsLeaseUntilAnotherTakesIt(t *testing.T) {
 // A release by another holder leaves the lease, its holder's release frees it and may run twice, its holder releases its expired lease
 // so a late refresh can't revive it, and empty arguments take, refresh and release nothing and write nothing
 func TestTurnLeaseReleaseIsHolderQualified(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	leaseTaken(t, c, "lease-root", "holder-a", authority.TurnLeaseTTL, true)
@@ -423,6 +434,7 @@ func TestTurnLeaseReleaseIsHolderQualified(t *testing.T) {
 // A lease whose holder names a process that has ended is taken over before it expires. A live process keeps its lease from the holder
 // of an ended process and from the holder of another live process, and a holder that names no process keeps its lease until it expires
 func TestTurnLeaseOfAnEndedProcessIsTakenOverBeforeItExpires(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -446,6 +458,7 @@ func TestTurnLeaseOfAnEndedProcessIsTakenOverBeforeItExpires(t *testing.T) {
 // Every take first deletes the leases that expired more than authority.TurnLeaseSweepGrace ago, so their late refresh fails, while a
 // lease that expired lately stays for its holder's refresh
 func TestTurnLeaseTakeSweepsLeasesExpiredLongAgo(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	c := st.Coordination()
 	leaseTaken(t, c, "lease-ancient", "ancient", authority.TurnLeaseTTL, true)
@@ -460,6 +473,7 @@ func TestTurnLeaseTakeSweepsLeasesExpiredLongAgo(t *testing.T) {
 // The lease is keyed on the conversation: the continuation a compression made shares the lease of the session it continued, while a
 // branch, a subagent and a session that does not exist each have a lease of their own
 func TestTurnLeaseIsKeyedOnTheConversation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -503,6 +517,7 @@ func TestTurnLeaseIsKeyedOnTheConversation(t *testing.T) {
 // One take whose patience is half a second, behind a writer that another connection holds, gives up with the store's contention error
 // within that patience and not after the store's usual write patience, so AcquireTurnLease keeps its deadline
 func TestTurnLeaseTakeBehindAHeldWriterGivesUpWithinItsPatience(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -537,6 +552,7 @@ func TestTurnLeaseTakeBehindAHeldWriterGivesUpWithinItsPatience(t *testing.T) {
 
 // The turn lease writes and reads return a failure of the store, and ActiveTurnLeases logs a failed read and reports no conversation
 func TestTurnLeaseVerbsReturnStoreFailures(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -570,6 +586,7 @@ func TestTurnLeaseVerbsReturnStoreFailures(t *testing.T) {
 // ActiveTurnLeases reports the conversations whose lease has not expired and whose holder's process runs, of every profile or of one
 // profile, and a released lease leaves the report
 func TestActiveTurnLeasesAreLiveUnexpiredAndOfTheProfile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	gone := endedKey(t, dir)
@@ -602,6 +619,7 @@ func TestActiveTurnLeasesAreLiveUnexpiredAndOfTheProfile(t *testing.T) {
 // AcquireTurnLease over the store makes one take for a wait of zero, and otherwise waits for the lease that another store on the file
 // holds and takes it once that store released it
 func TestAcquireTurnLeaseWaitsForTheHolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -639,6 +657,7 @@ func TestAcquireTurnLeaseWaitsForTheHolder(t *testing.T) {
 // A cleanup streak counts each failed cleanup of its chat, a reset forgets it and may run twice, an empty key answers 1 and writes
 // nothing, and a count after a read goes on from the streak read, which a reset then takes out of the streaks read next
 func TestHygieneStreaksCountAndReset(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -684,6 +703,7 @@ func TestHygieneStreaksCountAndReset(t *testing.T) {
 
 // Two counts of one streak at once, through two stores on one file, read two consecutive values, and the next count reads the one after
 func TestHygieneIncrementersReadConsecutiveValues(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -703,6 +723,7 @@ func TestHygieneIncrementersReadConsecutiveValues(t *testing.T) {
 // The streaks of a namespace are the keys that start with it, counted in characters, so a profile with letters outside ASCII reads its
 // own chats and no chat of a profile whose name only starts like it
 func TestHygieneStreaksMatchTheirNamespaceByCharacters(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -726,6 +747,7 @@ func TestHygieneStreaksMatchTheirNamespaceByCharacters(t *testing.T) {
 // lease is taken by another holder from the instant it expires (upstream test_contender_reclaims_only_strictly_after_expiry and
 // test_holder_is_visible_at_exact_expiry). A take of the lock and the holder read judge by the same rule
 func TestLeaseExpiryInstants(t *testing.T) {
+	t.Parallel()
 	const at = 2000.125
 	for _, instant := range []struct {
 		name        string
@@ -755,6 +777,7 @@ func TestLeaseExpiryInstants(t *testing.T) {
 // A compression lock write made while the caller holds a memory lock returns the refusal of that memory lock, because it is a fault of
 // the caller and no failure of the store to log and read as false, and it writes nothing; the same writes after the unlock go through
 func TestCompressionLockUnderAMemoryLockReturnsItsRefusal(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	c := st.Coordination()
@@ -784,6 +807,7 @@ func TestCompressionLockUnderAMemoryLockReturnsItsRefusal(t *testing.T) {
 // holder that took it, and neither can a holder whose lock lapsed and was taken (upstream test_lock_keeps_holders_not_provably_dead,
 // test_lock_reclaims_a_provably_dead_holder_before_expiry and test_refresh_cannot_resurrect_a_lock_already_reclaimed)
 func TestCompressionLockKeepsHoldersNotProvablyGone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	gone := endedKey(t, dir)

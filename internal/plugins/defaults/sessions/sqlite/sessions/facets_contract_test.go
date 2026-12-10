@@ -11,6 +11,7 @@ import (
 // continuations fits a bound of three, so its tip is listed, and a bound of two cuts the walk before the first session, so the chain is left
 // out rather than listed from where the walk stopped (upstream test_list_recent_sessions_lineage_ceiling_counts_seeds_per_direction)
 func TestSessionsContractRecentLeavesOutAChainPastItsBound(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	walkSession(t, st, "sessions-rc-r", "", "", sessions.EndCompression)
@@ -36,6 +37,7 @@ func TestSessionsContractRecentLeavesOutAChainPastItsBound(t *testing.T) {
 // before any, the queued tokens once a call was counted, and the display name and origin a later write filled where the first left them
 // unset (upstream test_gateway_entry_carries_usage_and_peer_columns)
 func TestSessionsContractRoutedCarriesUsageAndChatFacts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	id := storedSession(t, st, &sessionsv1.Session{Id: "sessions-gw", Source: "telegram",

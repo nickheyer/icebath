@@ -44,6 +44,7 @@ func routeRow(t *testing.T, db *sql.DB, scope, key, entry string) {
 // entry naming another session, a number, a list or no session stays. The count of routes naming the ids agrees, and both reads find
 // the routes through idx_routing_session, so their cost never grows with the index
 func TestDropRoutesTakesTheRoutesNamingTheIDs(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ctx := t.Context()
 	routeRow(t, db, "", "k1", `{"session_id":"s1"}`)
@@ -86,6 +87,7 @@ func TestDropRoutesTakesTheRoutesNamingTheIDs(t *testing.T) {
 // entry that names no session as text is never retired, and an entry that is not JSON in UTF-8 is refused as invalid_params. The batch
 // statement of a whole-scope save judges every entry of a batch as the single check does
 func TestRetiredRoutesFollowTheLiveMarker(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ctx := t.Context()
 	marker := `INSERT INTO retired_sessions (session_id, retired_at, expires) VALUES (?, ?, ?)`
@@ -165,6 +167,7 @@ func isInvalidEntry(err error) bool {
 // The recency of a session is the newer of its last activity and its newest message, else its start, and a time outside the trusted
 // window never decides it: a salvaged number past the window is passed over and a session with no trusted time reads none
 func TestRecencyTrustsOnlyItsWindow(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	chatRow(t, db, "garbage", map[string]any{"last_activity_at": 5e246})
 	chatMessage(t, db, "garbage", 300.0)
@@ -190,6 +193,7 @@ func TestRecencyTrustsOnlyItsWindow(t *testing.T) {
 // The compression lineage of a session holds it and each parent that compression ended above a continuation, and stops at a branch, a
 // subagent session and a chat that started over. A damaged chain that loops ends
 func TestCompressionLineageClimbsContinuationsOnly(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	chatRow(t, db, "root", map[string]any{"end_reason": "compression", "ended_at": 110.0})
 	chatRow(t, db, "c1", map[string]any{"parent_session_id": "root", "relation": "continuation", "end_reason": "compression", "ended_at": 120.0})
@@ -231,6 +235,7 @@ func peerRead(t *testing.T, db *sql.DB, query string, args ...any) (string, bool
 // person switched the chat onto it, a session of another profile is never taken, and a session of the key that ended at a reset after a
 // candidate's last activity fences the candidate. The chat peer, matched as text, takes up only a session with messages
 func TestPeerQueriesTakeUpTheChatSession(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	key := "agent:main:chatapp:dm:1"
 	byKey := func() (string, bool) { return peerRead(t, db, peerByKey, "default", key, "chatapp") }
@@ -351,6 +356,7 @@ func donorRead(t *testing.T, db *sql.DB, query string, args ...any) []string {
 // the parent is keyed on the same chat app and profile, and otherwise the keyed sessions of a compatible user that fell quiet within the
 // window and before the orphan are its candidates, the most recent first and at most two
 func TestOrphanQueriesNameTheirDonors(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	chatRow(t, db, "donor", map[string]any{"session_key": "k", "user_id": "u", "started_at": 900.0, "last_activity_at": 1000.0})
 	chatRow(t, db, "orphan", map[string]any{"user_id": "u", "started_at": 1100.0})

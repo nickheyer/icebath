@@ -25,7 +25,7 @@ const (
 	// Time before a watchdog fires inside which the notice says still waiting
 	nearDeadline = 15 * time.Second
 	// Silence of an interrupted wait for a first answer that counts as a stall
-	interruptedStall = 30 * time.Second
+	InterruptedStall = 30 * time.Second
 )
 
 // Watch over one streamed request: it drops the request when it stays silent past its stale limit, its connection stays quiet past its
@@ -46,6 +46,26 @@ type Watch struct {
 	kill    string
 	after   float64
 	cancel  context.CancelFunc
+	// Events of the reply the watch saw since the request went out
+	events int
+	// Time the server spent reading the prompt, which the stream's lifetime leaves out
+	reading time.Duration
+	// Hands the consumer one event at a time, from the watch's own goroutines and the call Await runs alike. over is set once Await
+	// returned, so the call it gave up on tells nothing after it
+	telling sync.Mutex
+	over    bool
+}
+
+// Words a request the provider took and never answered adds to the words of its cut
+const SilentHint = "The provider took the request but sent no answer and no error, which some providers do when they quietly refuse a " +
+	"model for the account. Pick another model with /model, or add a fallback model."
+
+// unheard returns the text with SilentHint after it when the provider sent no event of the reply.
+func unheard(text string, unanswered bool) string {
+	if unanswered {
+		return text + " " + SilentHint
+	}
+	return text
 }
 
 // Request cut for staying silent past its stale limit, which is worth asking again
@@ -54,18 +74,38 @@ type StallError struct {
 	Model   string
 	// Limit of a request that wasn't streamed, 0 for a stream
 	Limit time.Duration
+	// No event of the reply came after the provider took the request
+	Unanswered bool
+	// Setting to raise for more time, with where it is, when it isn't the request kind's own limit under Connections
+	Setting string
 }
 
 func (e *StallError) Error() string {
-	if e.Limit > 0 {
-		return fmt.Sprintf("The provider sent nothing for %s, past the %s silence limit, so the request was stopped. Raise Response timeout "+
-			"under Connections to allow more time.", strs.Span(seconds(e.Silence)), strs.Span(seconds(e.Limit)))
+	if e.Limit == 0 {
+		return unheard(fmt.Sprintf("%s sent nothing for %s, so icebath closed the connection. Raise %s to allow more time.",
+			cmp.Or(e.Model, "The model"), strs.Span(seconds(e.Silence)), cmp.Or(e.Setting, "Stream idle timeout under Connections")), e.Unanswered)
 	}
-	return fmt.Sprintf("%s sent nothing for %s, so icebath closed the connection. Raise Stream idle timeout under Connections to allow "+
-		"more time.", cmp.Or(e.Model, "The model"), strs.Span(seconds(e.Silence)))
+	setting := cmp.Or(e.Setting, "Response timeout under Connections")
+	if !e.Unanswered {
+		return fmt.Sprintf("The provider was still answering after %s, past the %s limit for a whole reply, so the request was stopped. Raise "+
+			"%s to allow more time.", strs.Span(seconds(e.Silence)), strs.Span(seconds(e.Limit)), setting)
+	}
+	return unheard(fmt.Sprintf("The provider sent nothing for %s, past the %s silence limit, so the request was stopped. Raise %s to allow more "+
+		"time.", strs.Span(seconds(e.Silence)), strs.Span(seconds(e.Limit)), setting), true)
 }
 
 func (e *StallError) Timeout() bool { return true }
+
+// Request a wire's own watch cut, told in the wire's words, which name the setting that governs the cut
+type CutError struct {
+	Text string
+	// No event of the reply came after the provider took the request
+	Unanswered bool
+}
+
+func (e *CutError) Error() string { return unheard(e.Text, e.Unanswered) }
+
+func (e *CutError) Timeout() bool { return true }
 
 // Reply cut for streaming past transports.stream_max_lifetime
 type LifetimeError struct {
@@ -101,10 +141,19 @@ func (e *WaitedError) Error() string { return e.Err.Error() }
 
 func (e *WaitedError) Unwrap() error { return e.Err }
 
-func (w *Watch) emit(kind provider.EventKind, text string) {
-	if w.Emit != nil {
-		_ = w.Emit(provider.StreamEvent{Kind: kind, Text: text})
+// Tell hands an event of the request to the consumer, one at a time with the lines the watch shows, and drops an event a call that Await
+// gave up on tells after Await returned. A call Await runs tells its events through it
+func (w *Watch) Tell(event provider.StreamEvent) error {
+	w.telling.Lock()
+	defer w.telling.Unlock()
+	if w.Emit == nil || w.over {
+		return nil
 	}
+	return w.Emit(event)
+}
+
+func (w *Watch) emit(kind provider.EventKind, text string) {
+	_ = w.Tell(provider.StreamEvent{Kind: kind, Text: text})
 }
 
 // model returns the model's name for the middle of a sentence.
@@ -135,6 +184,46 @@ func (w *Watch) killed() (string, float64) {
 	return w.kill, w.after
 }
 
+// heard counts an event of the reply.
+func (w *Watch) heard() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.events++
+}
+
+// unanswered reports whether no event of the reply reached the watch since the request went out.
+func (w *Watch) unanswered() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.events == 0
+}
+
+// Read credits d of prompt reading to the stream and pushes its lifetime limit back by as much: the limit is for a reply that keeps
+// streaming, not for a server reading a long prompt
+func (w *Watch) Read(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.reading = extendedBy(w.reading, d)
+}
+
+// credited returns the prompt reading credited to the stream since the request went out.
+func (w *Watch) credited() time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.reading
+}
+
+// extendedBy returns a limit raised by more, Forever for one too long to hold.
+func extendedBy(limit, more time.Duration) time.Duration {
+	if more > 0 && limit > Forever-more {
+		return Forever
+	}
+	return limit + more
+}
+
 // firstWait returns the longest wait for the first event of the reply: the stale limit, raised to the first event wait when that is longer.
 func (t Timeouts) firstWait() time.Duration {
 	if t.Stale == Forever || t.First <= t.Stale {
@@ -154,7 +243,7 @@ func (w *Watch) observe(first, silence time.Duration) {
 // and the read limit. The stop it gives ends the wait
 func (w *Watch) Headers(cancel context.CancelFunc) func() {
 	w.mu.Lock()
-	w.started, w.cancel = time.Now(), cancel
+	w.started, w.cancel, w.events, w.reading = time.Now(), cancel, 0, 0
 	w.mu.Unlock()
 	first := w.Timeouts.firstWait()
 	log.Debug().Msgf("stream watchdog armed: stale=%s first=%s cap=%s model=%s", window(w.Timeouts.Stale), window(first),
@@ -162,13 +251,30 @@ func (w *Watch) Headers(cancel context.CancelFunc) func() {
 	read := time.AfterFunc(w.Timeouts.Read, func() { w.fire("read", w.Timeouts.Read.Seconds()) })
 	stale := func() {}
 	if first > 0 && first != Forever {
+		// The cut of a silent wait runs on the timer's goroutine, so the end of the wait waits for a cut under way and nothing of the
+		// cut reaches the consumer after the wait ended
+		var guard sync.Mutex
+		armed := true
 		timer := time.AfterFunc(first, func() {
-			elapsed := time.Since(w.started)
+			guard.Lock()
+			defer guard.Unlock()
+			if !armed {
+				return
+			}
+			w.mu.Lock()
+			started := w.started
+			w.mu.Unlock()
+			elapsed := time.Since(started)
 			w.stalled(elapsed)
 			w.observe(elapsed, 0)
 			w.fire("stale", elapsed.Seconds())
 		})
-		stale = func() { timer.Stop() }
+		stale = func() {
+			guard.Lock()
+			armed = false
+			guard.Unlock()
+			timer.Stop()
+		}
 	}
 	return func() {
 		read.Stop()
@@ -186,10 +292,15 @@ func window(d time.Duration) string {
 
 // Lines shown once a stream is dropped for its silence
 func (w *Watch) stalled(silence time.Duration) {
-	log.Warn().Msgf("Stream stale for %.0fs (threshold %.0fs), no chunks received. model=%s context=~%s tokens. Killing connection.",
-		silence.Seconds(), w.Timeouts.Stale.Seconds(), w.model(), strs.Thousands(w.Tokens))
-	w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, with about %s tokens of session to read. Connecting again.", w.subject(),
-		strs.Span(seconds(silence)), strs.Thousands(w.Tokens)))
+	unanswered := w.unanswered()
+	received := "no chunks received"
+	if !unanswered {
+		received = "no chunks since the last one"
+	}
+	log.Warn().Msgf("Stream stale for %.0fs (threshold %.0fs), %s. model=%s context=~%s tokens. Killing connection.",
+		silence.Seconds(), w.Timeouts.Stale.Seconds(), received, w.model(), strs.Thousands(w.Tokens))
+	w.emit(provider.EventStatus, unheard(fmt.Sprintf("%s sent nothing for %s, with about %s tokens of session to read. Connecting again.",
+		w.subject(), strs.Span(seconds(silence)), strs.Thousands(w.Tokens)), unanswered))
 	w.emit(provider.EventWait, fmt.Sprintf("Nothing from the provider for %s. Connecting again.", strs.Span(seconds(silence))))
 	w.emit(provider.EventActivity, fmt.Sprintf("connecting again after %s of silence", strs.Span(seconds(silence))))
 }
@@ -199,14 +310,16 @@ func (w *Watch) Failed(ctx context.Context, cause error) error {
 	reason, elapsed := w.killed()
 	switch reason {
 	case "stale":
-		return &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: Seconds(elapsed), Model: w.Model}}
+		return &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: Seconds(elapsed), Model: w.Model, Unanswered: w.unanswered(),
+			Setting: w.Timeouts.Setting}}
 	case "lifetime":
 		return &TimeoutError{Phase: PhaseRead, Err: &LifetimeError{Elapsed: Seconds(elapsed), Cap: w.Timeouts.Lifetime}}
 	case "read":
 		return &TimeoutError{Phase: PhaseRead, Err: &QuietError{After: Seconds(elapsed)}}
 	}
 	if ctx.Err() != nil {
-		if silence := time.Since(w.started); silence >= interruptedStall && silence <= w.Timeouts.Stale {
+		// Only a wait the reply never began counts: an interrupt in the middle of a reply stays neutral
+		if silence := time.Since(w.started); w.unanswered() && silence >= InterruptedStall && silence <= w.Timeouts.Stale {
 			log.Warn().Msgf("Interrupted provider wait counted as stale after %.0fs with no output.", silence.Seconds())
 			return &WaitedError{Waited: silence, Err: ctx.Err()}
 		}
@@ -251,10 +364,11 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 		started = time.Now()
 	}
 	var life <-chan time.Time
+	var lifeTimer *time.Timer
 	if w.Timeouts.Lifetime > 0 {
-		timer := time.NewTimer(w.Timeouts.Lifetime - time.Since(started))
-		defer timer.Stop()
-		life = timer.C
+		lifeTimer = time.NewTimer(extendedBy(w.Timeouts.Lifetime, w.credited()) - time.Since(started))
+		defer lifeTimer.Stop()
+		life = lifeTimer.C
 	}
 	stale.Reset(firstWait - time.Since(started))
 	ticker := time.NewTicker(poll)
@@ -318,14 +432,19 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			w.fire("read", w.Timeouts.Read.Seconds())
 			return w.Failed(ctx, nil)
 		case now := <-life:
+			reading := w.credited()
+			if remaining := extendedBy(w.Timeouts.Lifetime, reading) - now.Sub(started); remaining > 0 {
+				lifeTimer.Reset(remaining)
+				continue
+			}
 			if now.Sub(last) >= w.Timeouts.Stale && (!first.IsZero() || now.Sub(last) >= firstWait) {
 				w.stalled(now.Sub(last))
 				w.fire("stale", now.Sub(last).Seconds())
 				return w.Failed(ctx, nil)
 			}
 			elapsed := now.Sub(started)
-			log.Warn().Msgf("Stream still running after %.0fs (stream_max_lifetime %.0fs), killing connection. model=%s",
-				elapsed.Seconds(), w.Timeouts.Lifetime.Seconds(), w.model())
+			log.Warn().Msgf("Stream still running after %.0fs (stream_max_lifetime %.0fs, %.0fs of prompt reading left out), killing "+
+				"connection. model=%s", elapsed.Seconds(), w.Timeouts.Lifetime.Seconds(), reading.Seconds(), w.model())
 			w.emit(provider.EventStatus, fmt.Sprintf("⚠ The reply from %s was still coming after %s, past the %s stream duration limit, so it is cut.",
 				w.model(), strs.Span(seconds(elapsed)), strs.Span(seconds(w.Timeouts.Lifetime))))
 			w.fire("lifetime", elapsed.Seconds())
@@ -341,6 +460,7 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			reset(readTimer, w.Timeouts.Read)
 			live, stop, err := handle(r.frame)
 			if live {
+				w.heard()
 				now := time.Now()
 				if first.IsZero() {
 					first = now
@@ -425,6 +545,7 @@ func WaitText(model string, silence time.Duration, phase string, deadline *Deadl
 // call given the context the drop cancels
 func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, error)) (T, error) {
 	var zero T
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -433,8 +554,16 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 	}
 	done := make(chan result, 1)
 	w.mu.Lock()
-	w.started, w.cancel = time.Now(), cancel
+	w.started, w.cancel, w.events = time.Now(), cancel, 0
 	w.mu.Unlock()
+	w.telling.Lock()
+	w.over = false
+	w.telling.Unlock()
+	defer func() {
+		w.telling.Lock()
+		w.over = true
+		w.telling.Unlock()
+	}()
 	w.emit(provider.EventActivity, "waiting for the provider to answer")
 	go func() {
 		value, err := call(ctx)
@@ -447,8 +576,13 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 	for {
 		select {
 		case r := <-done:
-			if r.err == nil {
-				w.observe(time.Since(w.started), 0)
+			waited := time.Since(w.started)
+			switch {
+			case r.err == nil:
+				w.observe(waited, 0)
+			case parent.Err() != nil && waited >= InterruptedStall:
+				log.Warn().Msgf("Interrupted provider wait counted as stale after %.0fs with no output.", waited.Seconds())
+				return r.value, &WaitedError{Waited: waited, Err: parent.Err()}
 			}
 			return r.value, r.err
 		case now := <-ticker.C:
@@ -473,7 +607,8 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 			log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs). model=%s context=~%s tokens. Killing connection.",
 				silence.Seconds(), w.Timeouts.Stale.Seconds(), w.model(), strs.Thousands(w.Tokens))
 			w.observe(silence, 0)
-			w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, so the request is stopped.", w.subject(), strs.Span(seconds(silence))))
+			w.emit(provider.EventStatus, unheard(fmt.Sprintf("%s sent nothing for %s, so the request is stopped.", w.subject(),
+				strs.Span(seconds(silence))), true))
 			w.emit(provider.EventActivity, fmt.Sprintf("stopped a request silent for %s", strs.Span(seconds(silence))))
 			cancel()
 			select {
@@ -483,7 +618,8 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 				}
 			case <-time.After(2 * time.Second):
 			}
-			return zero, &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: silence, Model: w.Model, Limit: w.Timeouts.Stale}}
+			return zero, &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: silence, Model: w.Model, Limit: w.Timeouts.Stale, Unanswered: true,
+				Setting: w.Timeouts.Setting}}
 		}
 	}
 }

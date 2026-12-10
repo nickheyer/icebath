@@ -36,6 +36,7 @@ func titledSession(t *testing.T, st *store, id, title string, started float64) s
 // tail as complete, and a session without messages, a missing session among them, as empty. A listing that asks for statuses reads the
 // same (upstream session_lifecycle_statuses, classify_session_status; test_sessions.py statuses)
 func TestStatusesReadTheLastRowOfAnyVisibility(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	user := func(text string) *sessionsv1.Message {
@@ -97,6 +98,7 @@ func TestStatusesReadTheLastRowOfAnyVisibility(t *testing.T) {
 // profile, archived and hidden ones included (upstream session_count, session_count_by_source, session_count_ge; test_sessions_contract.py
 // counts match listing)
 func TestCountsMatchTheListing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for i, source := range []string{"app", "app", "telegram", "cron"} {
@@ -150,6 +152,7 @@ func TestCountsMatchTheListing(t *testing.T) {
 // the newest started first, while hidden ones stay out unless the filter shows them; a session already on the page is never listed twice
 // (upstream list_sessions_rich include_pinned; test_sessions_contract.py pinned back-fill carries archived pins)
 func TestKeepPinsAddsThePinsThePageMissed(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	recent := titledSession(t, st, "recent", "recent", 400)
 	shown := titledSession(t, st, "shown-pin", "shown pin", 300)
@@ -176,6 +179,7 @@ func TestKeepPinsAddsThePinsThePageMissed(t *testing.T) {
 // hidden sessions it holds (upstream _cwd_prefix_clause, _workspace_key_clause, list_sessions include_hidden; test_sessions_contract.py
 // cwd prefix and workspace key)
 func TestFoldersAndWorkspaceKeys(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	at := func(id, dir, root string) string {
 		t.Helper()
@@ -218,6 +222,7 @@ func TestFoldersAndWorkspaceKeys(t *testing.T) {
 // punctuation taken out matches words without it, and the first prompt of the listed session matches too (upstream _chain_search_where;
 // test_listing_search_order.py)
 func TestSearchMatchesTheWholeConversation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	root := titledSession(t, st, "root-0001", "AN-94 Rifle", 100)
 	storedExec(t, st, `UPDATE sessions SET ended_at = 150, end_reason = 'compression' WHERE id = ?`, root)
@@ -238,6 +243,7 @@ func TestSearchMatchesTheWholeConversation(t *testing.T) {
 // the tip's own wins with its source (upstream session_list.project_compression_tips; test_session_titles.py
 // test_projected_tip_inherits_root_title_when_untitled)
 func TestAnUntitledTipShowsTheNearestTitleOfItsChain(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root, mid, tip := sessionFrom(t, st, "cli"), sessionFrom(t, st, "cli"), sessionFrom(t, st, "cli")
@@ -289,6 +295,7 @@ func TestAnUntitledTipShowsTheNearestTitleOfItsChain(t *testing.T) {
 // it, each group by recency, every session of a conversation counting, and a blank text or a negative limit lists nothing (upstream
 // search_sessions_by_id)
 func TestByIDRanksEqualThenPrefixThenSubstring(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	inside := titledSession(t, st, "xxabcxx", "inside", 500)
@@ -333,6 +340,7 @@ func TestByIDRanksEqualThenPrefixThenSubstring(t *testing.T) {
 // index names without regard to case. Holding reads such a key without an index and lists the session that holds it, and each key with an
 // index still lists along it the session that holds that key alone
 func TestHoldingReadsAKeyOfAFoldedIndexWithoutIt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(keyNames{"inbox", "Inbox"})
@@ -353,6 +361,7 @@ func TestHoldingReadsAKeyOfAFoldedIndexWithoutIt(t *testing.T) {
 // an earlier session of it holds them, though the tip holds only what the summary carried, and Count agrees, while a session alone counts
 // its own (upstream _LINEAGE_MESSAGE_FLOOR_SQL)
 func TestMinMessagesCountOverTheWholeConversation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root := titledSession(t, st, "floor-root", "Long talk", 100)
@@ -383,6 +392,7 @@ func TestMinMessagesCountOverTheWholeConversation(t *testing.T) {
 // continuation of it too, until a filter asks for children, and a continuation of the parent lists the parent's conversation at its tip
 // either way (upstream _session_filter_where include_subagents; test_show_subagents_listing.py)
 func TestSubagentConversationsListOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := titledSession(t, st, "sub-parent", "Parent", 100)
@@ -412,6 +422,7 @@ func TestSubagentConversationsListOnlyWhenAsked(t *testing.T) {
 // The compact form of the search words keeps every letter and every number, as upstream keeps every word character, so a superscript
 // digit still finds the title that writes it beside a dash and never a title without it (upstream _chain_search_where)
 func TestSearchCompactWordsKeepEveryNumber(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	titledSession(t, st, "power-0001", "x²-y", 100)
 	titledSession(t, st, "plain-0002", "xy", 200)
@@ -423,6 +434,7 @@ func TestSearchCompactWordsKeepEveryNumber(t *testing.T) {
 // A session with no message and no title is an empty session a launch left behind, which the lists leave out, unless the ledger holds an
 // input admitted to it, whose message row a restart may have kept from landing (upstream sql_common.py:204-217, search_sessions)
 func TestAnAdmittedInputKeepsAnEmptySessionListed(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	left := storedSession(t, st, &sessionsv1.Session{Id: "launch-left"})
 	admitted := storedSession(t, st, &sessionsv1.Session{Id: "launch-admitted"})
@@ -438,6 +450,7 @@ func TestAnAdmittedInputKeepsAnEmptySessionListed(t *testing.T) {
 // List and Bare drain the usage queue before they read, as their records carry the usage totals, while Count leaves it as it is (upstream
 // list_sessions_rich flush_for_read)
 func TestListingsDrainTheUsageQueue(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	id := usageSession(t, st, "model-a")

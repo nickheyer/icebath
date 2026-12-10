@@ -269,10 +269,10 @@ func (a *Agent) PickPersonality(ctx context.Context, id string) (string, error) 
 	for _, personality := range agentprompt.Personalities(settings) {
 		offers = append(offers, offer{label: marked(personality.Name, personality.Name == now), value: personality.Name})
 	}
-	if !a.choose(r, "Pick the personality the agent speaks with.", offers, func(_ context.Context, value string) (string, error) {
-		return a.Personality(r.sessionID(), value)
+	if !a.choose(r, "Pick the personality the agent speaks with.", offers, func(ctx context.Context, value string) (string, error) {
+		return a.Personality(ctx, r.sessionID(), value)
 	}) {
-		return a.Personality(id, "")
+		return a.Personality(ctx, id, "")
 	}
 	return "", nil
 }

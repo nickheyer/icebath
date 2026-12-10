@@ -17,6 +17,7 @@ import (
 // refused as not found for good, a sweep's marker refuses the id until it ages out past the retry horizon, and a free id is made (upstream
 // create_conflict, insert_session_row_in_transaction; test_sessions_contract.py retirement and create tests)
 func TestCreateRefusesATakenOrRetiredID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	create := func(id string) error {
@@ -67,6 +68,7 @@ func TestCreateRefusesATakenOrRetiredID(t *testing.T) {
 // activity outside the window reads as the start, an end and an owner stamp outside it read as no time, and the unread watermark 0 reads
 // as the first instant of the window (upstream stored_instant; test_corrupt_stored_instant.py)
 func TestScanReadsTrustedInstantsOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	far := storedSession(t, st, nil)
@@ -101,6 +103,7 @@ func TestScanReadsTrustedInstantsOnly(t *testing.T) {
 // The record carries the runtime columns a listing reads beside the rest: the runtime revision and generation, the fork point, the billing
 // mode, the project and the transport profile, as the row stores them
 func TestScanReadsTheRuntimeColumns(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -160,6 +163,7 @@ func listedRow(t *testing.T, st *store, id string) *sessionsv1.Session {
 // second store opened on the same folder reads them back in the record and in the listing (upstream
 // test_branch_fork_boundary_reload.py:15-87, the read half of _mutation_publish.branch_in_transaction)
 func TestBranchRecordSurvivesAReopen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	st, _ := openTestStore(t, dir)
@@ -189,6 +193,7 @@ func TestBranchRecordSurvivesAReopen(t *testing.T) {
 // A second store on the same folder reads it in the record and in the listing, and the parent's row reads none (upstream
 // test_branch_fork_boundary_reload.py:15-87 and :90-153)
 func TestBranchFirstMessageSurvivesAReopen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	st, _ := openTestStore(t, dir)
@@ -221,6 +226,7 @@ func TestBranchFirstMessageSurvivesAReopen(t *testing.T) {
 // the branch pruned keeps the place of the copy, so its archived body never counts as the branch's own, a pruned message of the branch
 // reads as its archived body, and the preview reads the archived body of a pruned first message rather than its shortened row
 func TestBranchFirstMessageFollowsTheShownRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	_, child := receiptedBranch(t, st)
@@ -258,6 +264,7 @@ func TestBranchFirstMessageFollowsTheShownRow(t *testing.T) {
 // at its tip shows the branch's first message there, and a continuation of a conversation that no branch opens reads none (upstream
 // session_list.project_compression_tips with portability.hydrate_branch_first_messages over the lineage root)
 func TestBranchFirstMessageReachesItsContinuations(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent, child := receiptedBranch(t, st)
@@ -292,6 +299,7 @@ func TestBranchFirstMessageReachesItsContinuations(t *testing.T) {
 // The first message of a branch takes its rows by the rule a preview takes them by, which columns writes out because it is a constant, so
 // a change to the shown-row rule or to the rows a preview may open with fails here until columns follows it
 func TestBranchPromptIsFirstPromptWrittenOut(t *testing.T) {
+	t.Parallel()
 	if want := firstPrompt("fm"); branchPrompt != want {
 		t.Errorf("branchPrompt is\n%s\nwant firstPrompt(\"fm\"):\n%s", branchPrompt, want)
 	}
@@ -300,6 +308,7 @@ func TestBranchPromptIsFirstPromptWrittenOut(t *testing.T) {
 // The unread state reads the recency of a session by the rule of lastActive, which columns writes out because it is a constant, so a
 // change to that rule fails here until columns follows it
 func TestRowRecencyIsLastActiveWrittenOut(t *testing.T) {
+	t.Parallel()
 	if got, want := strings.Join(strings.Fields(rowRecency), " "), strings.Join(strings.Fields(lastActive("s")), " "); got != want {
 		t.Errorf("rowRecency is\n%s\nwant lastActive(\"s\"):\n%s", got, want)
 	}
@@ -309,6 +318,7 @@ func TestRowRecencyIsLastActiveWrittenOut(t *testing.T) {
 // read until later activity or a later stored message, a message time outside the trust window counts for nothing, and a mark unread reads
 // as unread, in Get and in the lists alike (upstream session_unread over _sql_session_last_active; test_session_read_state.py)
 func TestScanReadsUnreadFromTheWatermark(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, &sessionsv1.Session{Title: "watched"})
@@ -362,6 +372,7 @@ func TestScanReadsUnreadFromTheWatermark(t *testing.T) {
 // A session made from another takes its parent's folder and git facts where it has none, and a session that is no subagent its parent's
 // project too, while a value of its own stays (upstream _inherit_parent_session_metadata; test_sessions_contract.py inheritance)
 func TestCreateFillsTheFolderAndProjectFromTheParent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := storedSession(t, st, &sessionsv1.Session{Directory: "/work/repo", GitBranch: "main", GitRoot: "/work/repo"})

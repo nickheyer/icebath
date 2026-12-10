@@ -17,6 +17,7 @@ import (
 // under it with either separator. A path character that LIKE reads as a wildcard matches only itself, a workspace of separators alone is
 // the root of its disk, and the ids come back in their order (upstream sessions_in_workspace and _workspace_key_clause)
 func TestInWorkspaceMatchesTheRepoOrTheFolder(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	at := func(dir, root string) string {
@@ -63,6 +64,7 @@ func TestInWorkspaceMatchesTheRepoOrTheFolder(t *testing.T) {
 // opens the way a handoff does, and nothing for a bare tool marker. An id the store does not have is left out of every map (upstream
 // picker_session_facts, _last_reply and test_picker_last_reply_shows_a_tool_calling_reply_the_transcript_shows)
 func TestPickerReadsTheFactsOfARow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	stamp := func(seconds int64) *timestamppb.Timestamp { return timestamppb.New(time.Unix(seconds, 0)) }
@@ -148,6 +150,7 @@ func TestPickerReadsTheFactsOfARow(t *testing.T) {
 // a session compression ended, else itself, and an id the store does not have is left out (upstream session_current_segments and
 // test_behavioral_parity_including_retargeted_and_malformed_receipts)
 func TestSegmentsMapEachIDToItsSessionNow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	plain, owner, target, blank := storedSession(t, st, nil), storedSession(t, st, nil), storedSession(t, st, nil), storedSession(t, st, nil)
@@ -181,6 +184,7 @@ func TestSegmentsMapEachIDToItsSessionNow(t *testing.T) {
 // The receipt of each id is found by its primary key, the id itself, so the lookup of the session a conversation routes to never scans the
 // receipts (upstream test_covering_index_created_and_used_by_all_three_queries)
 func TestSegmentsFindTheReceiptByItsKey(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ledgerPlan(t, readDB(t, st), "sqlite_autoindex_session_receipts_1", segmentFactsQuery, `["local-001", "local-002"]`)
 }
@@ -188,6 +192,7 @@ func TestSegmentsFindTheReceiptByItsKey(t *testing.T) {
 // The sessions of one subagent come newest started first, by id from the greatest when two started at once, and only sessions of subagent
 // conversations count (upstream subagent_session_ids)
 func TestSubagentSessionsNewestFirst(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := storedSession(t, st, nil)

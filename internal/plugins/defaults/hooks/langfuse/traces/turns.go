@@ -282,6 +282,9 @@ func (t *Traces) Requested(ctx context.Context, cfg *config.Config, target Targe
 	if chars := systemChars(input); chars > 0 {
 		metadata["system_prompt_chars"] = chars
 	}
+	if len(r.DataUse) > 0 {
+		metadata["data_use"] = r.DataUse
+	}
 	generation := open.root.child("Model call "+strconv.Itoa(max(r.Count, 1)), "generation", input, metadata)
 	generation.model, generation.parameters = r.Model, parameters(r.Parameters, r.Mode, r.Provider)
 	if started := epoch(r.Started); !started.IsZero() {
@@ -415,6 +418,9 @@ func (t *Traces) ToolDone(ctx context.Context, cfg *config.Config, target Target
 	o.output = result
 	o.metadata["args"] = content{d.Args}
 	o.metadata["duration_ms"], o.metadata["status"] = d.Duration, d.Status
+	if len(d.DataUse) > 0 {
+		o.metadata["data_use"] = d.DataUse
+	}
 	switch d.Status {
 	case "error":
 		o.level = "ERROR"
@@ -569,6 +575,9 @@ func (t *Traces) HelperAsked(ctx context.Context, cfg *config.Config, target Tar
 	input := conversation(nil, r.Sent, r.System)
 	metadata := map[string]any{"aux_task": r.Job, "provider": r.Provider, "api_mode": r.Mode, "base_url": r.BaseURL, "retry_count": r.Retries,
 		"message_count": r.Messages, "approx_input_tokens": r.Tokens, "streaming": r.Streamed}
+	if len(r.DataUse) > 0 {
+		metadata["data_use"] = r.DataUse
+	}
 	name := "Helper: " + strings.ReplaceAll(r.Job, "_", " ")
 	var o *observation
 	if open := t.turns[turnKey(r.Turn, r.Task, "")]; open != nil && r.Turn != "" {

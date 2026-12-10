@@ -27,6 +27,10 @@ func (c catalogA) Spec(provider.Route) provider.Spec {
 	return provider.Spec{Name: "kind-a", Encoding: c.encoding}
 }
 
+func (c catalogA) ImageCost(*config.Config, provider.Route) (int, bool) {
+	return 0, false
+}
+
 // fileA states a model file for the routes of kind-a.
 type fileA struct{ path string }
 

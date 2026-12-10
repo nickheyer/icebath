@@ -11,9 +11,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -30,10 +33,38 @@ type microState struct {
 	passes      int
 	saved       int
 	sincePasses int
+	// Uid of the summary alone the rolling summary was read back from, which it then holds all of. Empty for none
+	recovered string
+	// Pass whose rewrite the agent stores now, nil when none waits
+	pending *microPass
+	// Generation of the folding, which each pass claims and every start of the folding over moves on. A pass whose generation moved on
+	// while its merge ran writes nothing
+	epoch uint64
+}
+
+// A pass whose rewrite waits on its store: the cursor, rolling summary, the summary it was read back from and failures from before it, put
+// back when the store fails unless a summary started the folding over meanwhile, and the figures it reports once the store ended. since is
+// the cadence count before the pass and stopped the end of the turn it ran in, so a rewrite the turn's stop kept from its store counts no
+// turn of the cadence
+type microPass struct {
+	cursor, failures, failedAt int
+	rolling, recovered         string
+	undo                       bool
+	outcome                    string
+	messages, left             int
+	before, after, exchange    int
+	began                      time.Time
+	model                      string
+	since                      int
+	stopped                    func() error
 }
 
 func (m *microState) resetCursor() {
-	m.cursor, m.rolling, m.failures, m.failedAt = 0, "", 0, -1
+	m.cursor, m.rolling, m.failures, m.failedAt, m.recovered = 0, "", 0, -1, ""
+	m.epoch++
+	if m.pending != nil {
+		m.pending.undo = false
+	}
 }
 
 // Text of the marker that stands in for the folded exchanges
@@ -44,6 +75,25 @@ func microMarker(summary string) string {
 // Whether a message is the marker of a rolling summary
 func isMicroMarker(m *sessionsv1.Message) bool {
 	return m.GetSummary() && isAssistant(m) && strings.HasPrefix(contexts.Text(m), contexts.Handoff+"\n\n"+contexts.TaskHeading)
+}
+
+// Whether the rolling summary holds all a message says: a marker of the rolling summary, or the summary alone it was read back from
+func (c *compressor) heldMarker(m *sessionsv1.Message) bool {
+	if isMicroMarker(m) {
+		return true
+	}
+	return c.micro.recovered != "" && m.GetUid() == c.micro.recovered && contexts.IsSummary(m) && contexts.Unwrap(m) == nil
+}
+
+// Markers the rolling summary holds all of among the messages
+func (c *compressor) microMarkers(messages []*sessionsv1.Message) []*sessionsv1.Message {
+	var out []*sessionsv1.Message
+	for _, m := range messages {
+		if c.heldMarker(m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // Rolling summary read back from a marker's text
@@ -77,7 +127,7 @@ func (c *compressor) microCursor(messages []*sessionsv1.Message, headEnd, tailSt
 		cursor = last + 1
 		if strings.TrimSpace(c.micro.rolling) == "" {
 			if recovered := rollingFrom(contexts.Text(messages[last])); recovered != "" {
-				c.micro.rolling = recovered
+				c.micro.rolling, c.micro.recovered = recovered, messages[last].GetUid()
 				log.Info().Msgf("Micro-compaction: recovered rolling summary from transcript (%d chars)", utf8.RuneCountInString(recovered))
 			}
 		}
@@ -123,11 +173,16 @@ func (c *compressor) nextExchange(messages []*sessionsv1.Message) (int, int, boo
 	return oneExchange(messages, cursor, end)
 }
 
-// Prompt that merges one exchange into the rolling summary
-func microPrompt(existing, exchange string) []*sessionsv1.Message {
+// Prompt that merges one exchange into the rolling summary. An exchange holds no message of the user, so the user's newest message, when
+// there is one, rides along for the language the summary is written in
+func microPrompt(existing, exchange, reference string) []*sessionsv1.Message {
 	block := existing
 	if strings.TrimSpace(existing) == "" {
 		block = "(No previous summary yet.)"
+	}
+	language := sectionTexts[false].language + "\n\n"
+	if reference != "" {
+		language = sectionTexts[true].language + "The user's latest message, for its language only:\n" + reference + "\n\n"
 	}
 	prompt := "You are a summarization agent creating a compact record of an " +
 		"ongoing conversation.  You are given a running summary and the " +
@@ -135,7 +190,7 @@ func microPrompt(existing, exchange string) []*sessionsv1.Message {
 		"decisions, requirements, file paths, and open questions into the " +
 		"summary.  Preserve the summary's structure.  Drop resolved details " +
 		"that are no longer relevant.  Add new decisions, file paths, and " +
-		"open questions.\n\n" +
+		"open questions.\n\n" + language +
 		"NEVER include API keys, tokens, passwords, secrets, credentials, " +
 		"or connection strings in the summary. Replace any that appear " +
 		"with [REDACTED].\n\n" +
@@ -146,42 +201,78 @@ func microPrompt(existing, exchange string) []*sessionsv1.Message {
 	return auxiliary.Prompt("You are a conversation summarization assistant.", prompt)
 }
 
-// Rolling summary with one exchange merged in by the summarising model, empty for any answer that can't serve
-func (c *compressor) microMerge(ctx context.Context, env *contexts.Env, exchange string) string {
+// What a merge of the rolling summary is asked with, taken under the lock before it is let go for the call: the rolling summary it builds
+// on, empty for a defrag that hands the rolling summary in as its exchange, the user's newest message for the language, the most the summary
+// may take, and the summarising model as the engine holds it
+type merging struct {
+	existing, reference string
+	maxSummary          int
+	fallenBack          bool
+	lastAuxModel        string
+}
+
+// Rolling summary with one exchange merged in by the summarising model, empty for any answer that can't serve, and the route of the model
+// that answered, or of the one the call went to when none answered. use is the data use of the rows the exchange and the rolling summary
+// hold. Called without the lock
+func microMerge(ctx context.Context, env *contexts.Env, ask merging, exchange string, use []string) (string, provider.Route) {
 	if env.Aux == nil {
-		return ""
+		return "", provider.Route{}
 	}
 	temperature := 0.1
-	answer, err := env.Aux.Ask(ctx, auxiliary.Request{Task: Task, Messages: microPrompt(c.micro.rolling, exchange), MaxTokens: min(1500, cmp.Or(c.maxSummary, 1500)),
-		Temperature: &temperature, Main: c.fallenBack})
+	// A rolling summary read back from the transcript, and one a defrag hands in as its exchange, are masked as the profile masks now
+	profile := profileOf(env)
+	messages := microPrompt(masked(profile, ask.existing), masked(profile, exchange), ask.reference)
+	answer, err := env.Aux.Ask(ctx, auxiliary.Request{Task: Task, Messages: messages, MaxTokens: min(1500, cmp.Or(ask.maxSummary, 1500)),
+		Temperature: &temperature, Main: ask.fallenBack, Progress: env.Progress, Reading: env.Reading, DataUse: use})
+	route := answer.Route
+	if route.Model == "" {
+		route = summaryRoute(ctx, env, ask.fallenBack, ask.lastAuxModel)
+	}
 	switch {
 	case err != nil:
 		log.Info().Msg("micro-summarization call failed: " + err.Error())
-		return ""
+		return "", route
 	case answer.Finish == "length":
 		log.Warn().Msg("micro-summarization output hit the token cap (finish_reason=length) — discarding partial summary")
-		return ""
+		return "", route
 	}
-	content := strings.TrimSpace(thinkBlocks.ReplaceAllString(strings.TrimSpace(answer.Text), ""))
+	// The rolling summary is told to the model long after the exchanges it replaced, so it never keeps reasoning blocks or a secret
+	content := strings.TrimSpace(masked(profile, transport.StripReasoning(strings.TrimSpace(answer.Text))))
 	switch {
 	case content == "":
 		log.Info().Msg("micro-summarization returned empty content")
-		return ""
+		return "", route
 	case refused(content):
 		log.Warn().Msg("micro-summarization returned refusal content — discarding unusable summary")
-		return ""
+		return "", route
 	}
-	return content
+	return content, route
+}
+
+// Route a summary call goes to first: the main model's while it stands in for the summarising model, the one the summary task sets
+// otherwise, the summarising model that answered last when that can't be told
+func summaryRoute(ctx context.Context, env *contexts.Env, fallenBack bool, lastAuxModel string) provider.Route {
+	if fallenBack {
+		return env.Route
+	}
+	if route, err := env.Aux.Route(ctx, Task); err == nil {
+		return route
+	}
+	return provider.Route{Model: lastAuxModel}
 }
 
 // Folds the oldest exchange still unfolded into the rolling summary after a turn, or summarises the rolling summary again once it grew;
-// nil when the turn left nothing to do or the merge failed
+// nil when the turn left nothing to do, a result without messages when the pass changed no stored message, its record naming any failure.
+// The pass claims the folding and lets go of the lock for its merge; a compaction or a later pass that moved the folding on meanwhile leaves
+// the pass to end as a stale generation that writes nothing
 func (c *compressor) Finished(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message) (*contexts.Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.micro.pending = nil
 	if !c.s.micro {
 		return nil, nil
 	}
+	since := c.micro.sincePasses
 	if c.s.microEvery > 1 {
 		c.micro.sincePasses++
 		if c.micro.sincePasses < c.s.microEvery {
@@ -196,27 +287,70 @@ func (c *compressor) Finished(ctx context.Context, env *contexts.Env, messages [
 	if !found {
 		return nil, nil
 	}
+	c.micro.epoch++
+	epoch := c.micro.epoch
+	// A merge the turn's stop cut short counts no turn of the cadence, so the next turn runs the pass
+	stopped := func(err error) (*contexts.Result, error) {
+		if c.s.microEvery > 1 && c.micro.sincePasses == 0 {
+			c.micro.sincePasses = since
+		}
+		return nil, err
+	}
+	merge := func(ask merging, exchange string, use []string) (string, provider.Route) {
+		c.mu.Unlock()
+		defer c.mu.Lock()
+		return microMerge(ctx, env, ask, exchange, use)
+	}
 	began := time.Now()
 	before := c.messageTokens(messages)
-	report := func(outcome string, result []*sessionsv1.Message, exchange int) {
-		after := c.messageTokens(result)
-		c.microTelemetry(outcome, len(messages), len(result), before, after, exchange, time.Since(began))
+	// A pass that changes no stored message ends here and reports at once, below zero for an exchange naming none
+	ended := func(method, outcome, failure string, exchange int, route provider.Route) *contexts.Result {
+		c.microTelemetry(outcome, len(messages), len(messages), before, before, exchange, time.Since(began), route.Model)
+		return &contexts.Result{Record: contexts.Record{Method: method, Failure: failure, Before: before, After: before, Messages: len(messages),
+			Left: len(messages), AuxModel: route.Model, AuxProvider: route.Provider}}
 	}
+	// A pass whose rewrite the agent stores reports once it is told how the store ended, and puts back what was before it when it failed
+	stored := func(method, outcome string, pass *microPass, result []*sessionsv1.Message, exchange int, route provider.Route) *contexts.Result {
+		pass.undo, pass.outcome, pass.messages, pass.left = true, outcome, len(messages), len(result)
+		pass.before, pass.after, pass.exchange, pass.began, pass.model = before, c.messageTokens(result), exchange, began, route.Model
+		pass.since, pass.stopped = since, ctx.Err
+		c.micro.pending = pass
+		return &contexts.Result{Messages: result, Record: contexts.Record{Method: method, Before: before, After: pass.after,
+			Messages: len(messages), Left: len(result), AuxModel: route.Model, AuxProvider: route.Provider}}
+	}
+	// A pass whose folding moved on while its merge ran ends as a stale generation, and its merge counts nowhere
+	stale := func(method string, route provider.Route) *contexts.Result {
+		return ended(method, "stale_generation", "stale_generation", -1, route)
+	}
+	profile := profileOf(env)
+	ask := merging{existing: c.micro.rolling, reference: languageReference(profile, messages), maxSummary: c.maxSummary,
+		fallenBack: c.fallenBack, lastAuxModel: c.lastAuxModel}
 	if c.textTokens(c.micro.rolling) >= c.s.microDefrag {
 		old := c.micro.rolling
-		c.micro.rolling = ""
-		fresh := c.microMerge(ctx, env, old)
+		pass := &microPass{cursor: c.micro.cursor, rolling: old, recovered: c.micro.recovered, failures: c.micro.failures,
+			failedAt: c.micro.failedAt}
+		// The rolling summary goes in as the exchange to summarize again, on no summary of its own
+		ask.existing = ""
+		fresh, route := merge(ask, old, contexts.DataUse(c.microMarkers(messages)))
+		// A stop of the turn is no failure of the summary
+		if err := ctx.Err(); err != nil && fresh == "" {
+			return stopped(err)
+		}
+		if c.micro.epoch != epoch {
+			return stale("micro_defrag", route), nil
+		}
 		if fresh == "" {
-			c.micro.rolling = old
-			report("defrag_failed", messages, 0)
-			return nil, nil
+			return ended("micro_defrag", "defrag_failed", "defrag_failed", -1, route), nil
 		}
 		c.micro.rolling = fresh
 		result := slices.Clone(messages)
+		rewritten := false
+		// Only the newest marker is written again, the one a resumed session reads the rolling summary back from
 		for i := len(result) - 1; i >= 0; i-- {
-			if isMicroMarker(result[i]) {
+			if c.heldMarker(result[i]) {
 				marker := contexts.Copy(result[i])
 				marker.Text, marker.Sent, marker.Carriers = microMarker(fresh), "", nil
+				rewritten = !proto.Equal(marker, result[i])
 				result[i] = marker
 				break
 			}
@@ -224,17 +358,27 @@ func (c *compressor) Finished(ctx context.Context, env *contexts.Env, messages [
 		log.Info().Msgf("Micro-compaction defrag: rolling summary re-summarized (%d -> %d chars)",
 			utf8.RuneCountInString(old), utf8.RuneCountInString(fresh))
 		c.micro.failures, c.micro.failedAt = 0, -1
-		report("defrag", result, 0)
-		return &contexts.Result{Messages: result, Record: contexts.Record{Method: "micro_defrag", Before: before, After: c.messageTokens(result)}}, nil
+		if !rewritten {
+			return ended("micro_defrag", "defrag", "", -1, route), nil
+		}
+		return stored("micro_defrag", "defrag", pass, result, -1, route), nil
 	}
 	cumulative := strings.TrimSpace(c.micro.rolling) != ""
-	exchange := strings.Join(records(profileOf(env), messages[start:end]), "\n\n")
+	exchange := strings.Join(records(profile, messages[start:end]), "\n\n")
 	cost := c.textTokens(exchange)
-	updated := c.microMerge(ctx, env, exchange)
-	if updated == "" {
-		report(c.microFailure(start, end), messages, cost)
-		return nil, nil
+	updated, route := merge(ask, exchange, contexts.DataUse(append(slices.Clone(messages[start:end]), c.microMarkers(messages)...)))
+	if err := ctx.Err(); err != nil && updated == "" {
+		return stopped(err)
 	}
+	if c.micro.epoch != epoch {
+		return stale("micro_absorbed", route), nil
+	}
+	if updated == "" {
+		failure := c.microFailure(start, end)
+		return ended("micro_absorbed", failure, failure, cost, route), nil
+	}
+	// The failures in a row start over with the merge whether or not its rewrite is stored
+	pass := &microPass{cursor: c.micro.cursor, rolling: c.micro.rolling, recovered: c.micro.recovered, failures: 0, failedAt: -1}
 	c.micro.rolling = updated
 	c.micro.cursor = end
 	c.micro.failures, c.micro.failedAt = 0, -1
@@ -246,9 +390,49 @@ func (c *compressor) Finished(ctx context.Context, env *contexts.Env, messages [
 			break
 		}
 	}
-	report("absorbed", result, cost)
-	return &contexts.Result{Messages: result, Record: contexts.Record{Method: "micro_absorbed", Before: before, After: c.messageTokens(result), Messages: len(messages),
-		Left: len(result)}}, nil
+	return stored("micro_absorbed", "absorbed", pass, result, cost, route), nil
+}
+
+// Ends the pass whose rewrite waited on its store: a stored one reports, and one whose store failed puts back the cursor, the rolling
+// summary and the failures from before it, unless a summary started the folding over meanwhile, and reports the failure. The history it
+// was read from is then the one stored, so the next pass starts from it
+func (c *compressor) microSettled(outcome contexts.Outcome) {
+	pass := c.micro.pending
+	c.micro.pending = nil
+	if outcome.Stored {
+		// The provider's count of the request before the pass no longer measures what is stored
+		c.roughAfter = outcome.Size
+		c.lastPrompt, c.lastCompletion = -1, 0
+		c.awaitingReal = true
+	}
+	if pass == nil {
+		return
+	}
+	took := time.Since(pass.began)
+	if outcome.Stored {
+		c.microTelemetry(pass.outcome, pass.messages, pass.left, pass.before, pass.after, pass.exchange, took, pass.model)
+		return
+	}
+	switch {
+	// The session moved on past the history the pass read, which a compaction stored elsewhere before the pass took the lock may have
+	// rewritten, so where folding stands is read back from the transcript stored now
+	case outcome.Stale:
+		c.micro.resetCursor()
+	case pass.undo:
+		c.micro.cursor, c.micro.rolling, c.micro.recovered = pass.cursor, pass.rolling, pass.recovered
+		c.micro.failures, c.micro.failedAt = pass.failures, pass.failedAt
+	}
+	if pass.stopped != nil && pass.stopped() != nil && c.s.microEvery > 1 && c.micro.sincePasses == 0 {
+		c.micro.sincePasses = pass.since
+	}
+	failure, exchange := "summarize_failed", pass.exchange
+	switch {
+	case outcome.Stale:
+		failure, exchange = "stale_generation", -1
+	case pass.outcome == "defrag":
+		failure = "defrag_failed"
+	}
+	c.microTelemetry(failure, pass.messages, pass.messages, pass.before, pass.before, exchange, took, pass.model)
 }
 
 // Counts a failed merge at the cursor, skipping the exchange after too many in a row
@@ -274,7 +458,9 @@ func (c *compressor) splice(messages []*sessionsv1.Message, start, end int, supe
 	if strings.TrimSpace(c.micro.rolling) == "" {
 		return messages
 	}
-	marker := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: microMarker(c.micro.rolling), Summary: true, ModelOnly: true}
+	// The marker carries the data use of the rows it absorbs, the earlier markers it builds on among them
+	marker := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: microMarker(c.micro.rolling), Summary: true, ModelOnly: true,
+		DataUse: contexts.DataUse(append(slices.Clone(messages[start:end]), c.microMarkers(messages)...))}
 	for _, m := range messages[start:end] {
 		marker.Absorbed = append(marker.Absorbed, m.GetUid())
 	}
@@ -282,9 +468,10 @@ func (c *compressor) splice(messages []*sessionsv1.Message, start, end int, supe
 	if !supersede {
 		return result
 	}
+	// A summary of the batch kind goes only when the rolling summary was read back from it alone, as one holds more history otherwise
 	var markers []int
 	for i, m := range result {
-		if isMicroMarker(m) {
+		if c.heldMarker(m) {
 			markers = append(markers, i)
 		}
 	}
@@ -346,20 +533,25 @@ func mergeUsers(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// Logs one content free line of a micro compaction pass
-func (c *compressor) microTelemetry(outcome string, messagesBefore, messagesAfter, tokensBefore, tokensAfter, exchange int, took time.Duration) {
+// Logs one content free line of a micro compaction pass, the size of its exchange below zero when it names none, with the summarising model
+// of the pass
+func (c *compressor) microTelemetry(outcome string, messagesBefore, messagesAfter, tokensBefore, tokensAfter, exchange int, took time.Duration,
+	model string) {
 	c.micro.saved -= tokensAfter - tokensBefore
 	c.micro.passes++
-	var occupancy any
+	var occupancy, exchanged any
 	if c.threshold > 0 {
 		occupancy = math.Round(float64(tokensAfter)/float64(c.threshold)*1000) / 10
 	}
+	if exchange >= 0 {
+		exchanged = exchange
+	}
 	line, _ := json.Marshal(map[string]any{
 		"event": "micro_compaction", "session_id": c.session, "outcome": outcome, "messages_before": messagesBefore, "messages_after": messagesAfter,
-		"tokens_before": tokensBefore, "tokens_after": tokensAfter, "tokens_delta": tokensAfter - tokensBefore, "exchange_tokens": exchange,
+		"tokens_before": tokensBefore, "tokens_after": tokensAfter, "tokens_delta": tokensAfter - tokensBefore, "exchange_tokens": exchanged,
 		"rolling_summary_tokens": c.textTokens(c.micro.rolling), "cursor": c.micro.cursor, "passes_total": c.micro.passes,
 		"tokens_saved_total": c.micro.saved, "duration_ms": took.Milliseconds(), "threshold_tokens": c.threshold, "context_limit": c.window,
-		"occupancy_pct": occupancy, "main_model": c.route.Model, "aux_model": c.lastAuxModel,
+		"occupancy_pct": occupancy, "main_model": c.route.Model, "aux_model": cmp.Or(model, c.lastAuxModel),
 	})
 	log.Info().Msg("micro compaction telemetry: " + string(line))
 }

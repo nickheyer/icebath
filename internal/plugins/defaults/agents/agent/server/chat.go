@@ -419,7 +419,7 @@ func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResp
 	if _, on, ok := r.standing(); ok {
 		speedRoute, speedErr = on, nil
 	}
-	out.Speed, out.Tier = a.speedOn(settings, speedRoute, speedErr)
+	out.Speed, out.Tier = a.speedOn(a.ctx, settings, speedRoute, speedErr)
 	_, out.OwnSpeed = own[agentconfig.ServiceTier]
 	out.SpeedFrom = a.speedFrom(r)
 	_, out.FastUntil = a.speedState(r)
@@ -473,7 +473,7 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 		Mixture: mixtureSet(settings), SpeedFrom: a.speedFrom(r), ModelEffort: a.modelEffort(r)}
 	_, out.EffortFrom = a.effortOf(r, false)
 	instance, route, routeErr := a.routeBy(r, settings, a.looking())
-	out.Speed, out.Tier = a.speedOn(settings, route, routeErr)
+	out.Speed, out.Tier = a.speedOn(a.ctx, settings, route, routeErr)
 	_, out.FastUntil = a.speedState(r)
 	out.Provider, out.ProviderTitle, out.Model = instance.ID, instance.Label(), route.Model
 	if instance.ID == "" {

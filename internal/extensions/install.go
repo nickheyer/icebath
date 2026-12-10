@@ -377,15 +377,24 @@ func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token stri
 	h.folders.forget(target)
 	os.RemoveAll(old)
 	on := r.Replaces == nil || r.Replaces.On
-	if err := h.Turn(cfg, name, on); err != nil {
+	if err := cfg.Set(extensionsconfig.Of(name, extensionsconfig.Enabled), on); err != nil {
+		return nil, err
+	}
+	if err := h.turned(cfg, name, on); err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
 	delete(h.updates, guestKey{cfg.Profile(), name})
 	h.mu.Unlock()
 	e, ok := h.Extension(cfg, name)
-	if !ok {
+	switch {
+	case !ok:
+		h.withdraw(cfg.Profile(), name)
 		return nil, fmt.Errorf("%s was installed, but its folder then disappeared from the extensions folder.", name)
+	case on:
+		h.announce(cfg, e)
+	default:
+		h.withdraw(cfg.Profile(), name)
 	}
 	return e, nil
 }
@@ -540,6 +549,7 @@ func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
 	if err := cfg.Set(key, nil); err != nil {
 		return err
 	}
+	h.withdraw(cfg.Profile(), name)
 	err := removeFolder(cfg, name)
 	h.folders.forget(filepath.Join(Folder(cfg), name))
 	if err != nil {

@@ -1,11 +1,11 @@
 package server
 
 import (
-	"context"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -30,8 +30,8 @@ type seen struct {
 }
 
 // Whether the session's model takes the images a message attaches as they are, which the state its windows read says, so a window sends
-// the pages of a PDF as images or as their text. Found out once a minute for each model and setting of images at most, as that may ask a
-// model server of this computer, and never for longer than three seconds
+// the pages of a PDF as images or as their text. Found out from what this computer keeps, so the state asks no server, once a minute for
+// each model and setting of images at most
 func (a *Agent) takesImages(r *run, settings *config.Config, route provider.Route) bool {
 	key := seeingKey{provider: route.Provider, model: route.Model, input: settings.GetString(agentconfig.ImageInput)}
 	a.seeing.mu.Lock()
@@ -40,9 +40,7 @@ func (a *Agent) takesImages(r *run, settings *config.Config, route provider.Rout
 		return found.takes
 	}
 	a.seeing.mu.Unlock()
-	ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
-	defer cancel()
-	takes := a.helpers(r, settings, route).TakesImages(ctx)
+	takes := a.helpers(r, settings, route).TakesImages(models.Offline(a.ctx))
 	a.seeing.mu.Lock()
 	defer a.seeing.mu.Unlock()
 	if a.seeing.known == nil {

@@ -150,7 +150,9 @@ func TestAbandonSettlesTheUnitsWhoseProcessIsGone(t *testing.T) {
 		t.Fatalf("the abandoned unit reads %q, completed %v, delivery %q, want an unknown outcome waiting for its session", dead.State,
 			dead.Completed, dead.delivery)
 	}
-	if !strings.Contains(dead.Message, "1/2 child results were recorded") || dead.Title == "" {
+	if !strings.Contains(dead.Message, "TASK 1/2: first goal  (status=completed") ||
+		!strings.Contains(dead.Message, "TASK 2/2: second goal  (status=unknown") ||
+		!strings.Contains(dead.Message, "Last persisted unit status: running") || dead.Title == "" {
 		t.Fatalf("the abandoned unit's message is %q and title %q, want the recorded results named", dead.Message, dead.Title)
 	}
 	statuses := map[int]string{}

@@ -18,8 +18,8 @@ const (
 )
 
 // Columns of a delivery in the order scan reads them
-const columns = `id, target, peer, bot, session, kind, author, handle, name, origin, reply_to, category, message, text, status, reason,
-	error, reply, silent, tries, cuts, run, process, expires_at, stop, wait_until, answered, created_at, updated_at, started_at, ended_at`
+const columns = `id, target, peer, bot, session, kind, author, handle, name, origin, reply_to, hops, category, message, text, status,
+	reason, error, reply, silent, tries, cuts, run, process, expires_at, stop, wait_until, answered, created_at, updated_at, started_at, ended_at`
 
 // Reads one delivery from a row of columns
 func scan(row scanner) (Delivery, error) {
@@ -27,8 +27,8 @@ func scan(row scanner) (Delivery, error) {
 	var silent int
 	var expires, until, created, updated, started, ended sql.NullInt64
 	err := row.Scan(&d.ID, &d.Target, &d.Peer, &d.Bot, &d.Session, &d.Author.Kind, &d.Author.Profile, &d.Author.Handle, &d.Author.Name,
-		&d.Author.Origin, &d.Author.Session, &d.Category, &d.Message, &d.Text, &d.Status, &d.Reason, &d.Error, &d.Reply, &silent, &d.Tries,
-		&d.Cuts, &d.Run, &d.Process, &expires, &d.Stop, &until, &d.Answered, &created, &updated, &started, &ended)
+		&d.Author.Origin, &d.Author.Session, &d.Author.Hops, &d.Category, &d.Message, &d.Text, &d.Status, &d.Reason, &d.Error, &d.Reply,
+		&silent, &d.Tries, &d.Cuts, &d.Run, &d.Process, &expires, &d.Stop, &until, &d.Answered, &created, &updated, &started, &ended)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -144,10 +144,10 @@ func (t *tx) admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool,
 		until = t.now.Add(mail.Wait).UnixMilli()
 	}
 	_, err = t.ExecContext(ctx, `INSERT INTO deliveries (id, lane, target, peer, bot, session, kind, author, handle, name, origin, reply_to,
-		category, message, text, digest, status, reason, error, wait_until, created_at, updated_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
+		hops, category, message, text, digest, status, reason, error, wait_until, created_at, updated_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
 		mail.Session, mail.Author.Kind, mail.Author.Profile, mail.Author.Handle, mail.Author.Name, mail.Author.Origin, mail.Author.Session,
-		mail.Category, mail.Message, mail.Text, mail.digest(), status, reason, why, until, t.stamp(), t.stamp(), ended)
+		mail.Author.Hops, mail.Category, mail.Message, mail.Text, mail.digest(), status, reason, why, until, t.stamp(), t.stamp(), ended)
 	if err != nil {
 		return Delivery{}, false, err
 	}
@@ -331,10 +331,10 @@ func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
 			return err
 		}
 		_, err = t.ExecContext(ctx, `INSERT INTO deliveries (id, lane, target, peer, bot, session, kind, author, handle, name, origin,
-			reply_to, category, message, text, digest, status, reason, error, created_at, updated_at, ended_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
+			reply_to, hops, category, message, text, digest, status, reason, error, created_at, updated_at, ended_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
 			mail.Session, mail.Author.Kind, mail.Author.Profile, mail.Author.Handle, mail.Author.Name, mail.Author.Origin, mail.Author.Session,
-			mail.Category, mail.Message, mail.Text, mail.digest(), Refused, NotSent,
+			mail.Author.Hops, mail.Category, mail.Message, mail.Text, mail.digest(), Refused, NotSent,
 			"The sender settled it as never sent, so it was not delivered.", t.stamp(), t.stamp(), t.stamp())
 		if err != nil {
 			return err

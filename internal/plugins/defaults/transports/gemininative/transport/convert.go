@@ -165,7 +165,7 @@ func functionCall(call map[string]any, ids, skips bool) map[string]any {
 	function, _ := call["function"].(map[string]any)
 	var args any = map[string]any{}
 	if raw := transport.Text(function["arguments"]); raw != "" {
-		if json.Unmarshal([]byte(raw), &args) != nil {
+		if !transport.Exact([]byte(raw), &args) {
 			args = map[string]any{"_raw": raw}
 		}
 	}
@@ -635,60 +635,6 @@ func candidate(payload map[string]any) map[string]any {
 	return first
 }
 
-// Chat completion of a generateContent answer
-func completion(answer map[string]any, model string) map[string]any {
-	// The model Gemini says served the answer, the one asked for where it names none
-	model = cmp.Or(transport.Text(answer["modelVersion"]), model)
-	list, _ := answer["candidates"].([]any)
-	cand := candidate(answer)
-	content, _ := cand["content"].(map[string]any)
-	partList, _ := content["parts"].([]any)
-	var texts, thoughts []string
-	var calls []any
-	signed := ""
-	for i, p := range partList {
-		part, ok := p.(map[string]any)
-		if !ok {
-			continue
-		}
-		if text, ok := part["text"].(string); ok {
-			if thought, _ := part["thought"].(bool); thought {
-				thoughts = append(thoughts, text)
-			} else {
-				texts = append(texts, text)
-			}
-			if sig := transport.Text(part["thoughtSignature"]); sig != "" && part["functionCall"] == nil {
-				signed = sig
-			}
-		} else if fc, _ := part["functionCall"].(map[string]any); fc != nil && transport.Text(fc["name"]) != "" {
-			calls = append(calls, toolCall(transport.Text(fc["name"]), callArguments(fc), i, newCallID(fc), extraOf(part)))
-		}
-	}
-	finish := "stop"
-	if len(calls) > 0 {
-		finish = "tool_calls"
-	} else if mapped, ok := finishReasons[strings.ToUpper(transport.Text(cand["finishReason"]))]; ok {
-		finish = mapped
-	}
-	message := map[string]any{"role": "assistant"}
-	if len(texts) > 0 {
-		message["content"] = strings.Join(texts, "")
-	} else if len(list) == 0 {
-		message["content"] = ""
-	}
-	if len(calls) > 0 {
-		message["tool_calls"] = calls
-	}
-	if reasoning := strings.Join(thoughts, ""); reasoning != "" {
-		message["reasoning"], message["reasoning_content"] = reasoning, reasoning
-	}
-	if extra := extraOf(map[string]any{"thoughtSignature": signed}); extra != nil {
-		message["extra_content"] = extra
-	}
-	meta, _ := answer["usageMetadata"].(map[string]any)
-	return envelope(model, "chat.completion", map[string]any{"index": float64(0), "message": message, "finish_reason": finish}, usage(meta))
-}
-
 // One streamed tool call across the events and hops of a turn
 type slot struct {
 	index int
@@ -746,10 +692,11 @@ func chunk(model string, delta map[string]any, finish string) map[string]any {
 	return envelope(model, "chat.completion.chunk", choice, nil)
 }
 
-// Chat completion chunks of one Gemini stream event
-func translate(event map[string]any, model string, s *slots) []map[string]any {
+// Chat completion chunks of one Gemini stream event. An event without candidates whose prompt feedback names a block reason is the
+// provider's safety filter refusing the prompt, which no reply follows, and gives the stream error with CodePromptBlocked
+func translate(event map[string]any, model string, s *slots) ([]map[string]any, error) {
 	if list, _ := event["candidates"].([]any); len(list) == 0 {
-		return nil
+		return nil, blocked(event)
 	}
 	model = cmp.Or(transport.Text(event["modelVersion"]), model)
 	cand := candidate(event)
@@ -808,7 +755,22 @@ func translate(event map[string]any, model string, s *slots) []map[string]any {
 		}
 		out = append(out, last)
 	}
-	return out
+	return out, nil
+}
+
+// blocked returns the error of an event whose prompt the provider's safety filter blocked: the block reason, with the words the provider
+// gives with it where it gives any. nil for an event that names no block
+func blocked(event map[string]any) error {
+	feedback, _ := event["promptFeedback"].(map[string]any)
+	reason := strings.TrimSpace(transport.Text(feedback["blockReason"]))
+	if reason == "" {
+		return nil
+	}
+	message := "The provider's safety filter blocked the prompt (" + reason + "), so no reply came"
+	if said := strings.TrimSpace(transport.Text(feedback["blockReasonMessage"])); said != "" {
+		message += ": " + said
+	}
+	return &transport.StreamError{Body: transport.ErrorBody(map[string]any{"code": transport.CodePromptBlocked, "message": strs.Full(message)}, 0)}
 }
 
 // Usage counts summed across the hops of a long decode
@@ -849,33 +811,6 @@ func mergeUsage(hops []map[string]any) map[string]any {
 		}
 	}
 	return merged
-}
-
-// One answer whose model turn joins every hop's parts, ending as the last did
-func mergeHops(hops []map[string]any) map[string]any {
-	var joined []any
-	var usages []map[string]any
-	for _, hop := range hops {
-		content, _ := candidate(hop)["content"].(map[string]any)
-		list, _ := content["parts"].([]any)
-		joined = append(joined, list...)
-		meta, _ := hop["usageMetadata"].(map[string]any)
-		usages = append(usages, meta)
-	}
-	last := hops[len(hops)-1]
-	cand := map[string]any{}
-	for k, v := range candidate(last) {
-		cand[k] = v
-	}
-	content := map[string]any{"role": "model", "parts": joined}
-	cand["content"] = content
-	out := map[string]any{}
-	for k, v := range last {
-		out[k] = v
-	}
-	out["candidates"] = []any{cand}
-	out["usageMetadata"] = mergeUsage(usages)
-	return out
 }
 
 // Event to translate and the token to send again with when the stream ends there, the usage of finished hops kept

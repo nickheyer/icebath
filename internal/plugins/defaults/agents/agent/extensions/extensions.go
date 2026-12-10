@@ -1,15 +1,19 @@
 package extensions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/extensions"
@@ -33,13 +37,16 @@ const (
 
 type answers struct {
 	agent *server.Agent
+	// Host of the extensions, which says what each one registered and reaches its code
+	host *extensions.Extensions
 }
 
 // What the agent answers the code of extensions: the agent's tools run in a session as its own calls run there, messages sent to a session
-// as the user's, questions asked of the user of a session, and side questions to the agent about a session's conversation. And the
-// session's own environment for what any feature runs there for an extension
+// as the user's, questions asked of the user of a session, side questions to the agent about a session's conversation, forks of a session
+// that run in the background, subagents, and where subagents run. And the session's own environment for what any feature runs there for an
+// extension
 func Register(registry *extensions.Registry, agent *server.Agent) {
-	registry.Register(answers{agent: agent})
+	registry.Register(answers{agent: agent, host: registry.Host()})
 }
 
 func (answers) Runtimes() []extensions.Runtime { return nil }
@@ -68,6 +75,13 @@ func (a answers) Answers() []extensions.Answer {
 		{Request: &protocolv1.SideQuestion{}, Name: "side_question", Grant: "side_questions", Noun: "side questions to your agent",
 			Trust:  "Asks your agent questions about your sessions: the model reads the whole conversation and spends your main model's tokens.",
 			Starts: true, Limit: time.Minute, Most: 3 * time.Minute, Often: 10, Together: 1, Serve: a.side},
+		{Request: &protocolv1.SessionFork{}, Name: "session_fork", Grant: "session_forks", Noun: forks, Trust: forking, Starts: true,
+			Limit: time.Minute, Often: 10, Together: 1, Serve: a.fork},
+		{Request: &protocolv1.ForkLook{}, Name: "fork_look", Grant: "session_forks", Noun: forks, Trust: forking, Often: 600, Serve: a.lookFork},
+		{Request: &protocolv1.ForkWait{}, Name: "fork_wait", Grant: "session_forks", Noun: forks, Trust: forking, Limit: time.Hour, Together: 8,
+			Serve: a.awaitFork},
+		{Request: &protocolv1.ForkCancel{}, Name: "fork_cancel", Grant: "session_forks", Noun: forks, Trust: forking, Often: 60,
+			Serve: a.cancelFork},
 		{Request: &protocolv1.SubagentStart{}, Name: "subagent_start", Grant: "subagents", Noun: subagents, Trust: spawns,
 			Starts: true, Limit: 30 * time.Second, Often: 10, Together: 2, Serve: a.spawn},
 		{Request: &protocolv1.SubagentLook{}, Name: "subagent_look", Grant: "subagents", Noun: subagents, Trust: spawns, Often: 600,
@@ -78,6 +92,10 @@ func (a answers) Answers() []extensions.Answer {
 			Serve: a.steer},
 		{Request: &protocolv1.SubagentStop{}, Name: "subagent_stop", Grant: "subagents", Noun: subagents, Trust: spawns, Often: 60,
 			Serve: a.stop},
+		{Request: &protocolv1.DelegationMethods{}, Name: "delegation_methods", Grant: "delegation", Noun: places, Trust: switches, Often: 60,
+			Serve: a.methods},
+		{Request: &protocolv1.SetDelegationMethod{}, Name: "set_delegation_method", Grant: "delegation", Noun: places, Trust: switches,
+			Often: 10, Together: 1, Serve: a.setMethod},
 	}
 }
 
@@ -209,6 +227,205 @@ func (a answers) side(ctx context.Context, asker extensions.Asker, request proto
 	}
 	return &protocolv1.SideAnswer{Text: side.Text, Forked: side.Forked, Input: side.Usage.Input, Output: side.Usage.Output,
 		CacheRead: side.Usage.CacheRead, CacheWrite: side.Usage.CacheWrite}, nil
+}
+
+// What a user calls the right to fork sessions, and what an extension granted it may do
+const (
+	forks   = "background runs of your agent"
+	forking = "Runs your agent in the background on a session with this extension's own tools, approvals denied, which spends your main " +
+		"model's tokens."
+)
+
+// Longest an extension waits for its tool's notice of a call a fork makes
+const heardLimit = 5 * time.Second
+
+// Kind of the tools of extensions, which the notice of a fork's call of a tool is asked of
+var toolKind = extensions.KindOf(&protocolv1.Tool{})
+
+// Starts a fork of a session of the extension's profile in the background, with the tools asked for of those the extension may hold, on the
+// model of a helper task of its own when it names one
+func (a answers) fork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
+	asked := request.(*protocolv1.SessionFork)
+	switch {
+	case strings.TrimSpace(asked.GetPrompt()) == "":
+		return nil, errors.New("A fork needs a prompt.")
+	case utf8.RuneCountInString(asked.GetPrompt()) > server.MostForkPrompt:
+		return nil, fmt.Errorf("A fork's prompt has %d characters at most.", server.MostForkPrompt)
+	}
+	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
+		return nil, err
+	}
+	task := ""
+	if named := strings.TrimSpace(asked.GetTask()); named != "" {
+		owned, err := a.forkTask(asker, named)
+		if err != nil {
+			return nil, err
+		}
+		task = owned
+	}
+	spec := server.ForkSpec{Prompt: asked.GetPrompt(), Tools: asked.GetTools(), Iterations: int(asked.GetMaxIterations()),
+		Budget: asked.GetInputBudget(), Task: task, Timeout: span(asked.GetTimeoutSeconds(), server.MostForkTimeout), Hears: a.heard(asker),
+		Gone: a.gone(asker)}
+	started, err := a.agent.StartFork(ctx, asker.Config, asked.GetSession(), asker.Extension.Name, a.own(asker), spec)
+	if err != nil {
+		return nil, err
+	}
+	return forkOf(started), nil
+}
+
+// A fork the extension started, as it stands
+func (a answers) lookFork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
+	f, err := a.ownFork(ctx, asker, request.(*protocolv1.ForkLook).GetId())
+	if err != nil {
+		return nil, err
+	}
+	return forkOf(f), nil
+}
+
+// A fork the extension started, once it ended or the time asked for ran out, still running then
+func (a answers) awaitFork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
+	asked := request.(*protocolv1.ForkWait)
+	if _, err := a.ownFork(ctx, asker, asked.GetId()); err != nil {
+		return nil, err
+	}
+	if wait := span(asked.GetTimeoutSeconds(), time.Hour); wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+	f, err := a.agent.WaitFork(ctx, asked.GetId())
+	if errors.Is(err, server.ErrNoFork) {
+		return nil, wire.Unknown("%s", err.Error())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return forkOf(f), nil
+}
+
+// Cancels a fork the extension started, and gives it as it stands
+func (a answers) cancelFork(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
+	id := request.(*protocolv1.ForkCancel).GetId()
+	if _, err := a.ownFork(ctx, asker, id); err != nil {
+		return nil, err
+	}
+	a.agent.CancelFork(id)
+	f, ok := a.agent.LookFork(id)
+	if !ok {
+		return nil, wire.Unknown("%s", server.ErrNoFork.Error())
+	}
+	return forkOf(f), nil
+}
+
+// The fork with the id when the extension started it for a session of its own profile, which it still reaches, refused as unknown otherwise,
+// so another extension's or another profile's fork is never read nor told of
+func (a answers) ownFork(ctx context.Context, asker extensions.Asker, id string) (server.Fork, error) {
+	f, ok := a.agent.LookFork(id)
+	if !ok || f.Extension != asker.Extension.Name || f.Profile != asker.Config.Profile() || asker.Owned(ctx, f.Session) != nil {
+		return server.Fork{}, wire.Unknown("%s", server.ErrNoFork.Error())
+	}
+	return f, nil
+}
+
+// Name of the helper task of the extension a fork runs on, by the task's name or its key: one the extension registered and the profile has
+// under its name, so a task of icebath's own or of another extension never routes the fork
+func (a answers) forkTask(asker extensions.Asker, asked string) (string, error) {
+	guest, ok := a.host.Runs(asker.Config.Profile(), asker.Extension.Name)
+	if !ok {
+		return "", fmt.Errorf("%s is not running, so it has no helper task to run a fork on.", asker.Title())
+	}
+	for _, item := range extensions.Specs[protocolv1.AuxiliaryTask](guest) {
+		name := strings.ToLower(strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)))
+		if item.Key != asked && name != strings.ToLower(asked) {
+			continue
+		}
+		task, ok := a.agent.HelperTask(asker.Config, name)
+		switch {
+		case !ok:
+			return "", fmt.Errorf("The helper task %s from %s can't run a fork: its name can't be part of a setting's key. Use only lower "+
+				"case letters, digits, - and _ in its name.", asked, asker.Title())
+		case task.From != from(asker):
+			return "", fmt.Errorf("The helper task %s from %s can't run a fork: %s already has a task with that name. Give the task another "+
+				"name.", name, asker.Title(), cmp.Or(task.From, "icebath"))
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("A fork runs on a helper task %s registered, and it has none called %s.", asker.Title(), asked)
+}
+
+// What gives the names of the tools the extension registered for its profile, false once it no longer runs there
+func (a answers) own(asker extensions.Asker) func() ([]string, bool) {
+	profile, name := asker.Config.Profile(), asker.Extension.Name
+	return func() ([]string, bool) {
+		guest, ok := a.host.Runs(profile, name)
+		if !ok {
+			return nil, false
+		}
+		items := extensions.Specs[protocolv1.Tool](guest)
+		names := make([]string, 0, len(items))
+		for _, item := range items {
+			names = append(names, cmp.Or(item.Spec.GetName(), item.Key))
+		}
+		return names, true
+	}
+}
+
+// What has then run once the extension no longer runs for its profile, such as once it was turned off, removed or stopped for good, heard
+// each time how the profile's extensions stand changes, and at once when it already does not run. Its answer lets go of the hearing
+func (a answers) gone(asker extensions.Asker) func(then func()) func() {
+	profile, name := asker.Config.Profile(), asker.Extension.Name
+	return func(then func()) func() {
+		var once sync.Once
+		check := func() {
+			if _, ok := a.host.Runs(profile, name); !ok {
+				once.Do(then)
+			}
+		}
+		stop := a.host.Listen(func(changed string) {
+			if changed == profile {
+				check()
+			}
+		})
+		check()
+		return stop
+	}
+}
+
+// What tells the extension of each call its forks make of a tool they may call, as the call starts: asked of the registration of the tool
+// when the extension registered it, otherwise under the tool's name, which the extension's library hands to the fork that called it. A
+// notice that fails is said in the log and the call goes ahead
+func (a answers) heard(asker extensions.Asker) func(ctx context.Context, fork, tool, arguments string) {
+	profile, name := asker.Config.Profile(), asker.Extension.Name
+	return func(ctx context.Context, fork, tool, arguments string) {
+		guest, ok := a.host.Runs(profile, name)
+		if !ok {
+			return
+		}
+		key := tool
+		for _, item := range extensions.Specs[protocolv1.Tool](guest) {
+			if cmp.Or(item.Spec.GetName(), item.Key) == tool {
+				key = item.Key
+				break
+			}
+		}
+		notice := &protocolv1.ForkTool{Fork: fork, Tool: tool, Arguments: arguments}
+		if err := guest.Ask(ctx, toolKind, key, notice, nil, heardLimit); err != nil && ctx.Err() == nil {
+			log.Debug().Str("extension", name).Str("fork", fork).Str("tool", tool).Err(err).Msg("An extension was not told of a call its fork made")
+		}
+	}
+}
+
+// A fork in the protocol's words
+func forkOf(f server.Fork) *protocolv1.Fork {
+	return &protocolv1.Fork{Id: f.ID, Outcome: f.Outcome, Result: f.Result, Actions: f.Actions}
+}
+
+// Length of time of a number of seconds a request gives, at most the most. Zero for none, a negative number or one that is no number
+func span(seconds float64, most time.Duration) time.Duration {
+	if math.IsNaN(seconds) || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(min(seconds, most.Seconds()) * float64(time.Second))
 }
 
 // Runs a tool of the agent for a session of the extension's profile, or for none in the folder it names, its data folder by default

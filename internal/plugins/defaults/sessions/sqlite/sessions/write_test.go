@@ -23,6 +23,7 @@ import (
 // A store read while this goroutine holds a memory lock that other sessions wait on is refused with the sections held, and the same read
 // after the unlock answers (upstream test_a_sqlite_read_under_the_session_stream_lock_is_caught)
 func TestReadUnderAMemoryLockIsCaught(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13-read', '1')`)
 	stream := memlock.Reentrant("stream")
@@ -40,6 +41,7 @@ func TestReadUnderAMemoryLockIsCaught(t *testing.T) {
 // An activity stamp behind another connection that holds the write lock gives up with contention after about its half second of patience,
 // because each try waits for the lock only what is left of the patience, and its callback never runs
 func TestActivityStampBehindAHeldWriterGivesUpQuickly(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13-open', '1')`)
@@ -77,6 +79,7 @@ func TestActivityStampBehindAHeldWriterGivesUpQuickly(t *testing.T) {
 // A write that waits its whole patience for the writer connection of this process, which maintenance holds, is contention that says the
 // holder is in this icebath, and its callback never runs
 func TestWriterWaitInThisProcessIsContention(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13-open', '1')`)
@@ -108,6 +111,7 @@ func TestWriterWaitInThisProcessIsContention(t *testing.T) {
 // Maintenance gets no writer connection for a file the store refuses writes to, with the error a write gets, and gets it again once the
 // file is mended (upstream _optimize_fts, which never issues an optimize on a quarantined or replaced handle)
 func TestWritingRefusesAFileTheStoreRefusesWritesTo(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g5f-open', '1')`)
@@ -151,6 +155,7 @@ func TestWritingRefusesAFileTheStoreRefusesWritesTo(t *testing.T) {
 // test_holder_survives_stray_close_then_sibling_closes, test_reopened_writer_is_guarded_again and
 // test_closing_writer_stays_guarded_until_sqlite_closes, at the store; the locks themselves are pinned in pkg/sqlitex)
 func TestStoreGuardsTheLogItOpens(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g5f-guard', '1')`)
 	if mode := modeOf(st); mode != sqliteconfig.WAL {
@@ -194,6 +199,7 @@ func TestStoreGuardsTheLogItOpens(t *testing.T) {
 // A read runs while a write of this process holds the write lock and sees what was committed before it, and the readers refuse every
 // change to the file
 func TestReadersServeBesideAWriteAndRefuseChanges(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13-open', '1')`)
@@ -240,6 +246,7 @@ func TestReadersServeBesideAWriteAndRefuseChanges(t *testing.T) {
 // write goes through (upstream test_refused_within_patience_and_classified_as_in_process_contention and
 // test_holder_record_is_cleared_after_release)
 func TestWriteBehindAnotherWriteOfThisProcessIsContention(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-open', '1')`)
@@ -292,6 +299,7 @@ func TestWriteBehindAnotherWriteOfThisProcessIsContention(t *testing.T) {
 // Each try of a write waits for another process's lock only what is left of its patience, a second at most, and once the write is over
 // the writer connection waits as long as every statement outside a write does
 func TestEachTryWaitsForTheLockOnlyWhatIsLeft(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	busyIn := func(patience time.Duration) int64 {
@@ -328,6 +336,7 @@ func TestEachTryWaitsForTheLockOnlyWhatIsLeft(t *testing.T) {
 // A write that meets another process's live summary lock on its session tries again after a short pause, so a write that lands while a
 // summary is saved goes through once the summary is done (upstream test_a_write_refused_by_a_live_compression_lease_is_replayed)
 func TestWriteWaitsOutALiveSummaryLock(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	tries := 0
@@ -350,6 +359,7 @@ func TestWriteWaitsOutALiveSummaryLock(t *testing.T) {
 // A summary lock still held once the wait for it is over gives the refusal back after more than one try, and the wait never outlasts the
 // write's own patience (upstream test_a_lease_still_held_after_the_compression_budget_raises)
 func TestWriteGivesUpOnASummaryLockWithinItsPatience(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	tries := 0
 	started := time.Now()
@@ -370,6 +380,7 @@ func TestWriteGivesUpOnASummaryLockWithinItsPatience(t *testing.T) {
 // held lock until the write goes through, and any other error that SQLite did not raise returns at once as it is (upstream
 // test_transient_interface_error_is_retried_to_success and test_unrelated_interface_error_propagates_immediately)
 func TestWriteRetriesNoMoreRows(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	tries := 0
@@ -402,6 +413,7 @@ func TestWriteRetriesNoMoreRows(t *testing.T) {
 // leaves it, is made writable before the first connection opens it, and the store reads and writes it again (upstream
 // test_sessiondb_selfheals_readonly_db_in_home)
 func TestOpenMendsAReadOnlyFileInTheSettingsFolder(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k13b-before', '1')`)
 	path := st.path
@@ -428,6 +440,7 @@ func TestOpenMendsAReadOnlyFileInTheSettingsFolder(t *testing.T) {
 // A folder for the database inside the settings folder that its owner may not write is made writable before the first-open lock file is
 // made in it, so the open takes that lock (upstream test_sessiondb_repairs_readonly_dir_before_fresh_db_lock)
 func TestOpenMendsAReadOnlyFolderBeforeTheFirstOpenLock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	folder := filepath.Join(dir, "k13b")
@@ -458,6 +471,7 @@ func TestOpenMendsAReadOnlyFolderBeforeTheFirstOpenLock(t *testing.T) {
 // A database file outside the settings folder that its owner may not write is refused with the command that fixes it, and its
 // permissions stay as they are, since icebath mends only the files it owns (upstream test_sessiondb_actionable_error_outside_home)
 func TestOpenRefusesAReadOnlyFileOutsideTheSettingsFolder(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	if err := st.config.Set(sqliteconfig.Path, path); err != nil {
@@ -499,6 +513,7 @@ func TestOpenRefusesAReadOnlyFileOutsideTheSettingsFolder(t *testing.T) {
 // A write behind another connection that holds the write lock waits for it and lands once that connection commits, and its callback sees
 // what the other connection committed (upstream test_write_replays_until_a_sibling_releases_the_lock)
 func TestWriteLandsOnceASiblingReleasesItsLock(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g6j2-open', '1')`)
@@ -562,6 +577,7 @@ func TestWriteLandsOnceASiblingReleasesItsLock(t *testing.T) {
 // A callback that meets a busy database, as a statement that another connection's lock refuses, has its transaction rolled back and runs
 // again, and only what the try that went through wrote stays (upstream test_callback_raising_busy_is_rolled_back_and_replayed)
 func TestCallbackMeetingABusyDatabaseIsRolledBackAndReplayed(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g6j2-open', '1')`)
@@ -605,6 +621,7 @@ func TestCallbackMeetingABusyDatabaseIsRolledBackAndReplayed(t *testing.T) {
 // A second Close is clean, a read after a Close says it too, and the open after LetGo, which a restore asks for, is silent (upstream
 // test_queue_after_close_applies_inline and test_closing_inside_the_block_leaves_the_exit_clean)
 func TestUseAfterCloseOpensAgainAndSaysSo(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g6j2-before', '1')`)
 	if err := st.Close(); err != nil {

@@ -3,6 +3,7 @@ package transport
 import (
 	"cmp"
 	"context"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -20,6 +21,20 @@ type Knower interface {
 	Learn(cfg *config.Config, route provider.Route, change func(learned *provider.Facts))
 	Observe(cfg *config.Config, route provider.Route, firstEvent, silence time.Duration)
 	TimeoutFloor(cfg *config.Config, route provider.Route) models.Floor
+	// Prefixed reports whether the route's catalog lists the bare model id only as <vendor>/<id>, never guessed
+	Prefixed(ctx context.Context, cfg *config.Config, route provider.Route, model string) bool
+	// ImageCost returns the tokens one image costs on the route as the provider's usage taught, false when nothing is learned
+	ImageCost(cfg *config.Config, route provider.Route) (int, bool)
+}
+
+// ImagePrice returns the tokens one image costs on the route: the price its provider's usage taught, provider.ImageTokens while none is
+// learned or nothing knows the route's model
+func ImagePrice(host Knower, cfg *config.Config, route provider.Route) int {
+	if host == nil || cfg == nil {
+		return provider.ImageTokens
+	}
+	learned, _ := host.ImageCost(cfg, route)
+	return provider.ImagePrice(learned)
 }
 
 // Most refusals one request reads and is sent again for, each of which must teach something new
@@ -37,10 +52,14 @@ type Model struct {
 	Facts provider.Facts
 	// Marked reports whether the request as last built carries cache markers.
 	Marked bool
+	// Image is the tokens one image costs the model, as ImagePrice gives it.
+	Image int
 
 	host   Knower
 	config *config.Config
 	route  provider.Route
+	// Context of the request, which the reading of the refusal of its model asks the host under
+	ctx context.Context
 	// Refusals read for the request, and whether it is being sent again without cache markers that nothing said the model refuses
 	rounds  int
 	unmark  bool
@@ -51,16 +70,32 @@ type Model struct {
 // known. A ceiling on the output that the provider's refusal stated stands over a larger one any other source states.
 func Know(ctx context.Context, host Knower, cfg *config.Config, route provider.Route, model string) *Model {
 	route.Model = cmp.Or(model, route.Model)
-	m := &Model{host: host, config: cfg, route: route, Facts: provider.Facts{ID: route.Model}}
+	m := &Model{host: host, config: cfg, route: route, ctx: ctx, Facts: provider.Facts{ID: route.Model}, Image: ImagePrice(host, cfg, route)}
 	if host == nil || cfg == nil {
 		return m
 	}
 	m.Facts = host.Facts(ctx, cfg, route)
-	if learned := host.Learned(cfg, route); learned.MaxOutput > 0 && (m.Facts.MaxOutput == 0 || learned.MaxOutput < m.Facts.MaxOutput) {
+	learned := host.Learned(cfg, route)
+	if learned.MaxOutput > 0 && (m.Facts.MaxOutput == 0 || learned.MaxOutput < m.Facts.MaxOutput) {
 		m.Facts.MaxOutput = learned.MaxOutput
 	}
+	m.Facts.MinOutput = max(m.Facts.MinOutput, learned.MinOutput)
 	m.Facts.ID = route.Model
 	return m
+}
+
+// Tokens returns the rough tokens of the context a request body for the model holds, each picture at the model's image price
+func (m *Model) Tokens(body map[string]any) int {
+	return Tokens(body, m.Image)
+}
+
+// prefixed reports whether the route's catalog lists the bare model id only under a vendor prefix, so the provider found no model by it
+func (m *Model) prefixed(model string) bool {
+	model = strings.TrimSpace(cmp.Or(model, m.route.Model))
+	if m.host == nil || m.config == nil || model == "" || strings.Contains(model, "/") {
+		return false
+	}
+	return m.host.Prefixed(cmp.Or(m.ctx, context.Background()), m.config, m.route, model)
 }
 
 // Route returns the route the request goes on, its model the one sent.
@@ -101,18 +136,23 @@ func (m *Model) Floor() models.Floor {
 }
 
 // OutputCap returns the output cap to send: the one asked, kept under the most the model writes when a source states it; the most the model
-// writes when none is asked; otherwise the kind-wide default given, which may be 0 for none.
+// writes when none is asked; otherwise the kind-wide default given, which may be 0 for none. A cap below the least the model takes, which a
+// refusal stated, is raised to that least.
 func (m *Model) OutputCap(asked, fallback int) int {
 	limit := m.Facts.MaxOutput
+	out := fallback
 	switch {
 	case asked > 0 && limit > 0:
-		return min(asked, limit)
+		out = min(asked, limit)
 	case asked > 0:
-		return asked
+		out = asked
 	case limit > 0:
-		return limit
+		out = limit
 	}
-	return fallback
+	if least := m.Facts.MinOutput; out > 0 && out < least && (limit == 0 || least <= limit) {
+		return least
+	}
+	return out
 }
 
 // Taught reads the refusal of a request whose body was sent, records what it taught about the model, and reports whether the request is

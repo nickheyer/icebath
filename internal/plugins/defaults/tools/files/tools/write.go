@@ -146,7 +146,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 		refusal = o.approveInstructions([]string{raw}, []string{resolved})
 	}
 	if refusal == "" {
-		refusal = o.approveSSHConfig([]string{raw}, []string{resolved})
+		refusal = o.approveAsked([]string{raw}, []string{resolved})
 	}
 	if refusal == "" && !crossProfile {
 		refusal = o.mirror(resolved)

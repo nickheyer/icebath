@@ -7,6 +7,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
 )
 
@@ -37,7 +38,7 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 				return nil, nil
 			}}
 	}
-	return []hooks.Hook{
+	set := []hooks.Hook{
 		on(hooks.PreLLMCall, func(ctx context.Context, event hooks.Event) {
 			if e, ok := event.(hooks.Prompt); ok {
 				r.Prompted(ctx, cfg, e)
@@ -83,9 +84,9 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 				r.SubagentStopped(ctx, cfg, e)
 			}
 		}),
-		on(hooks.PostCompaction, func(ctx context.Context, event hooks.Event) {
-			if e, ok := event.(hooks.Compacted); ok {
-				r.Compacted(ctx, cfg, e)
+		on(hooks.CompactionMarked, func(ctx context.Context, event hooks.Event) {
+			if e, ok := event.(hooks.CompactionMark); ok {
+				r.Marked(ctx, cfg, e)
 			}
 		}),
 		on(hooks.SessionFinalize, func(ctx context.Context, event hooks.Event) {
@@ -104,4 +105,13 @@ func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 			}
 		}),
 	}
+	// A compaction starts a new segment only where the settings ask for one
+	if cfg.GetBool(nemorelayconfig.RotateOnCompaction) {
+		set = append(set, on(hooks.PostCompaction, func(ctx context.Context, event hooks.Event) {
+			if e, ok := event.(hooks.Compacted); ok {
+				r.Compacted(ctx, cfg, e)
+			}
+		}))
+	}
+	return set
 }

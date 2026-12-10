@@ -20,6 +20,7 @@ import (
 
 // The id a call pairs by is cut at its first |, and a result names a call by the whole id or by any part of it
 func TestCallSpellings(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ id, pairs string }{{" call-1|item-9 ", "call-1"}, {"call-1", "call-1"}, {"|item-9", "|item-9"}, {"  ", ""}} {
 		if got := callID(c.id); got != c.pairs {
 			t.Errorf("callID(%q) = %q, want %q", c.id, got, c.pairs)
@@ -36,6 +37,7 @@ func TestCallSpellings(t *testing.T) {
 // Each call gets a uid once: the calls of one reply that repeat a provider id share one uid, a call without an id gets its own, and a uid a
 // call has, or another call of the reply with the same id has, is kept
 func TestCallsTakeTheirUIDsOnce(t *testing.T) {
+	t.Parallel()
 	m := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Id: "call-1"}, {Id: " call-1|item-1 "}, {Id: "call-2"},
 		{}, {}, {Id: "call-3", Uid: "kept"}, {Id: "call-3"}}}
 	stampCalls(m)
@@ -67,6 +69,7 @@ func TestCallsTakeTheirUIDsOnce(t *testing.T) {
 // A result pairs with the newest call that names its id after the last user message, by any spelling of the id, also when the call came in
 // the same append. A user message ends the calls a result can answer, and a result that has its call uid keeps it. The pairing is stored
 func TestResultsPairWithTheNearestCall(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -114,6 +117,7 @@ func TestResultsPairWithTheNearestCall(t *testing.T) {
 // with the last occurrence (upstream test_message_verbs_contract.py, a folded row keeps the uid of every occurrence, and test_message_uid.py
 // test_a_fold_after_a_shared_uid_row_keeps_each_call_aligned_with_its_uid)
 func TestAFoldedRowKeepsTheUIDOfEachOccurrence(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -157,6 +161,7 @@ func TestAFoldedRowKeepsTheUIDOfEachOccurrence(t *testing.T) {
 // What a message keeps besides its text is stored and read back: the observed flag, the once key, the admission, the refusal notice in the
 // display metadata and the pairing. A message without them stores NULL in their columns
 func TestIdentityColumnsRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -208,6 +213,7 @@ func TestIdentityColumnsRoundTrip(t *testing.T) {
 // The version of a stored message is the same on every read and the same that the append gave the message. An edit of a column the message
 // owns moves it, and a change of its state, its display columns or a reaction to it does not
 func TestRowVersionFollowsTheOwnedColumns(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -305,6 +311,7 @@ func identityColumn(t *testing.T, st *store, column string, row int64) sql.NullS
 // test_message_uid.py test_insert_mints_a_uid_and_stamps_the_callers_dict, test_uid_is_per_occurrence_not_derived_from_content_or_time and
 // test_tool_call_uids_are_minted_on_the_assistant_and_paired_onto_the_results)
 func TestAppendStampsEveryMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -360,6 +367,7 @@ func TestAppendStampsEveryMessage(t *testing.T) {
 // that no live lock holds and nothing continues is an orphan, which the append reopens and stores to (upstream
 // reopen_orphaned_compression_session)
 func TestARefusedAppendLeavesTheMessagesAsGiven(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -447,6 +455,7 @@ func TestARefusedAppendLeavesTheMessagesAsGiven(t *testing.T) {
 // (upstream identity.py _uid_list and _absorbed_uids_json, test_message_uid.py
 // test_flushed_survivor_persists_the_absorbed_uids_and_restore_returns_them)
 func TestAbsorbedUIDsAreUniqueAndNonEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -487,6 +496,7 @@ func TestAbsorbedUIDsAreUniqueAndNonEmpty(t *testing.T) {
 // theirs, and a column that holds no JSON array gives no call a uid (upstream identity.py _uid_map, which drops an entry that names no uid
 // and keeps the rest)
 func TestCallUIDsAreReadPlaceByPlace(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text string
 		want []string
@@ -513,6 +523,7 @@ func TestCallUIDsAreReadPlaceByPlace(t *testing.T) {
 // it pairs with nothing rather than with an older call that gave the same id (upstream test_message_uid.py
 // test_a_reused_provider_id_pairs_with_the_nearest_call_only)
 func TestAResultOfACallWithoutAUIDPairsWithNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -544,6 +555,7 @@ func TestAResultOfACallWithoutAUIDPairsWithNothing(t *testing.T) {
 // test_tool_call_uids_survive_compaction_copies_rotation_and_import, test_in_place_compaction_keeps_uids_on_the_new_generation_and_the_tail_clone
 // and test_compaction_copy_and_export_import_keep_the_witness)
 func TestCallUIDsSurviveEveryCopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -626,6 +638,7 @@ func TestCallUIDsSurviveEveryCopy(t *testing.T) {
 // call's uid, and a row whose calls name the id only without a uid answers with none, which stops the search (upstream turns.py
 // index_tool_call_uids, which takes every spelling a row names out of the index and then indexes only the calls that have a uid)
 func TestAnsweringCallTakesTheLastCallWithAUID(t *testing.T) {
+	t.Parallel()
 	calls := func(pairs ...string) []*sessionsv1.ToolCall {
 		var out []*sessionsv1.ToolCall
 		for i := 0; i+1 < len(pairs); i += 2 {
@@ -658,6 +671,7 @@ func TestAnsweringCallTakesTheLastCallWithAUID(t *testing.T) {
 // added stays paired, and a call the row holds without a uid, a call the row never made and a call without an id keep the message's. A row
 // without a uid or a call uid leaves the message's (upstream identity.py _restore_row_identity and _live_extends)
 func TestRestoreRowIdentityLetsTheStoredIdentityWin(t *testing.T) {
+	t.Parallel()
 	row := &sessionsv1.Message{Uid: "row", ToolCallUid: "row-call", ToolCalls: []*sessionsv1.ToolCall{{Id: "X", Uid: "r1"}, {Id: "X|item", Uid: "r2"},
 		{Id: "Y"}, {Id: "W", Uid: "r4"}}}
 	m := &sessionsv1.Message{Uid: "mine", ToolCallUid: "mine-call", ToolCalls: []*sessionsv1.ToolCall{{Id: "X", Uid: "m1"}, {Id: "X"},
@@ -681,6 +695,7 @@ func TestRestoreRowIdentityLetsTheStoredIdentityWin(t *testing.T) {
 // test_a_result_pairs_with_the_assistant_that_named_it_not_the_nearest_one and
 // test_one_response_repeating_a_provider_id_shares_one_uid_its_results_all_carry)
 func TestResultsPairWithTheCallThatNamedThem(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -723,6 +738,7 @@ func TestResultsPairWithTheCallThatNamedThem(t *testing.T) {
 // test_a_rewrite_keeps_a_folds_per_occurrence_list_over_the_stored_single_uid; identity.py _fill_missing_tool_call_uids,
 // _restore_row_identity and _live_extends)
 func TestARowAddressedRewriteKeepsTheRowIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	calls := func(id string, uids ...string) []*sessionsv1.ToolCall {
 		out := make([]*sessionsv1.ToolCall, len(uids))

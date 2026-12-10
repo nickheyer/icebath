@@ -41,12 +41,14 @@ type key struct {
 	owner, mode, python, cwd, tools string
 }
 
-// One cell's tool authority: the call that runs the cell, which every tool call of the cell goes out under, refused once the cell settled
+// One cell's tool authority: the call that runs the cell, which every tool call of the cell goes out under, refused once the cell settled,
+// and where the data use limits of what those calls returned are kept
 type authority struct {
 	ctx    context.Context
 	call   *tools.Call
 	active atomic.Bool
 	calls  atomic.Int64
+	reads  *reads
 }
 
 func (a *authority) dispatch(r *registrant, name string, args json.RawMessage) string {
@@ -54,14 +56,42 @@ func (a *authority) dispatch(r *registrant, name string, args json.RawMessage) s
 		return tools.ErrorResult(errors.New("No active execute_code cell: the cell this kernel call belonged to has settled, so its tool authority is " +
 			"retired."))
 	}
-	return r.invoke(a.ctx, a.call, name, args, a.calls.Add(1))
+	result, uses := r.invoke(a.ctx, a.call, name, args, a.calls.Add(1))
+	a.reads.add(uses)
+	return result
 }
 
-// invoke runs a script's tool call the same way the agent runs tool calls, and returns the full result.
-func (r *registrant) invoke(ctx context.Context, parent *tools.Call, name string, args json.RawMessage, n int64) string {
+// invoke runs a script's tool call the same way the agent runs tool calls, and returns the full result with the data use limits of what it
+// read
+func (r *registrant) invoke(ctx context.Context, parent *tools.Call, name string, args json.RawMessage, n int64) (string, []string) {
 	call := &tools.Call{Name: name, RawArgs: string(args), ToolCallID: fmt.Sprintf("%s_exec_%d", cmp.Or(parent.ToolCallID, "execute_code"), n),
 		SessionID: parent.SessionID, Env: parent.Env}
-	return r.registry.Invoke(ctx, call)
+	return r.registry.Invoke(ctx, call), call.DataUse
+}
+
+// Data use limits of what the tool calls of code returned, kept as long as the code can read what they returned: a kernel's for the state
+// all its cells share, so every cell's call carries the limits of what an earlier cell left in it
+type reads struct {
+	mu  sync.Mutex
+	use []string
+}
+
+func (r *reads) add(uses []string) {
+	if len(uses) == 0 {
+		return
+	}
+	r.mu.Lock()
+	r.use = slices.Compact(slices.Sorted(slices.Values(slices.Concat(r.use, uses))))
+	r.mu.Unlock()
+}
+
+// Adds the limits kept to those of the call that ran the code
+func (r *reads) onto(call *tools.Call) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.use) > 0 {
+		call.DataUse = slices.Compact(slices.Sorted(slices.Values(slices.Concat(call.DataUse, r.use))))
+	}
 }
 
 // Reply of a kernel to one cell, or what the host made of its end
@@ -128,6 +158,7 @@ type localKernel struct {
 	raw       bounded
 	stderr    bounded
 	authority atomic.Pointer[authority]
+	reads     reads
 }
 
 func newKernel(k key) *localKernel {
@@ -554,10 +585,11 @@ func (r *registrant) local(ctx context.Context, call *tools.Call, code string, c
 	kernel, reseted := r.acquire(call, k, c.reset, call.Env.Delegated != nil)
 	defer r.detach(kernel)
 	reused := kernel.proc.Load() != nil
-	a := &authority{ctx: ctx, call: call}
+	a := &authority{ctx: ctx, call: call, reads: &kernel.reads}
 	a.active.Store(true)
 	kernel.run.Lock()
 	defer kernel.run.Unlock()
+	defer kernel.reads.onto(call)
 	defer a.active.Store(false)
 	out, err := r.cell(ctx, call, kernel, a, code, c, set, start, reused, reseted)
 	if err == nil {

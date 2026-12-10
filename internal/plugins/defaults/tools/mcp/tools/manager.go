@@ -56,6 +56,10 @@ type Helpers struct {
 
 // Engine of the MCP plugin: the servers each profile connects, their tools, sign ins and connection operations
 type Manager struct {
+	// Ends as the manager closes, which ends every wait of the manager's own
+	ctx    context.Context
+	cancel context.CancelFunc
+
 	config  *config.Config
 	catalog *mcp.Registry
 	helpers Helpers
@@ -78,17 +82,24 @@ type Manager struct {
 	watching sync.WaitGroup
 	// Tells the user on the profile of the settings something in the app, such as that the servers settings changed
 	say func(cfg *config.Config, text string)
+	// Tools host the manager's tools are registered in, which a reload tells that every check of a tool counts as asked again. nil for a
+	// manager registered nowhere
+	tools *tools.Registry
 
 	mu    sync.Mutex
 	pools map[string]*pool
 	// Pools of the servers programs lent sessions, each by the profile, the folder and the servers it is of
 	lent   map[string]*pool
 	closed bool
+	// Times the servers of each profile were loaded again from scratch by Reload, by profile
+	reloads map[string]uint64
 }
 
 func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
-	m := &Manager{config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
-		lent: map[string]*pool{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}}, changed: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Manager{ctx: ctx, cancel: cancel, config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
+		lent: map[string]*pool{}, reloads: map[string]uint64{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}},
+		changed: make(chan struct{}, 1)}
 	m.ops = newOperations(m)
 	// Without the runner host nothing shows the user a word, so what would be told goes to the log
 	m.say = func(cfg *config.Config, text string) { log.Info().Str("profile", cfg.Profile()).Msg(text) }
@@ -144,6 +155,15 @@ type pool struct {
 	applied, looked entries
 	// Ends the following of the profile's own settings, nil for a pool that follows none
 	unfollow func()
+	// Times every server of the pool was stopped at once, and each server was dropped, which stops what a discovery pass that started before
+	// connects of them
+	closes uint64
+	drops  map[string]uint64
+	// What reloads and applied changes of the settings did to each server that no note told the open sessions yet, by name, the count of
+	// those changes, whose last alone tells them, and the discovery passes their note waits for
+	unnoted map[string]string
+	changes uint64
+	noting  []*discovery
 
 	// Tools of every server, built again once something changed, and how many tools each server offered before a name two servers map to
 	// went to the first
@@ -157,6 +177,22 @@ type pool struct {
 // One discovery pass of a profile
 type discovery struct {
 	done chan struct{}
+}
+
+// Key of the mark of the discovery pass a connect runs for, in the context it runs with
+type passKey struct{}
+
+// What a discovery pass started after: how many times every server of the pool was stopped at once, and each server was dropped
+type passMark struct {
+	closes uint64
+	drops  map[string]uint64
+}
+
+// Whether every server of the pool was stopped at once, or the server dropped, since the discovery pass the context is of started, so the
+// settings the pass read of the server are no longer the ones to connect it with, p.mu held. False for a connect no pass makes
+func (p *pool) passed(ctx context.Context, name string) bool {
+	mark, ok := ctx.Value(passKey{}).(passMark)
+	return ok && (mark.closes != p.closes || mark.drops[name] != p.drops[name])
 }
 
 func (d *discovery) alive() bool {
@@ -345,7 +381,7 @@ func (p *pool) discover(workspace string) *discovery {
 		return p.run
 	}
 	p.run = run
-	ctx := context.Background()
+	ctx := context.WithValue(context.Background(), passKey{}, passMark{closes: p.closes, drops: maps.Clone(p.drops)})
 	if p.asker != nil {
 		ctx = packages.WithConsent(ctx, p.asker)
 	}
@@ -388,11 +424,16 @@ func (p *pool) connectAll(ctx context.Context, specs map[string]*spec) {
 	lazy := 0
 	for _, name := range slices.Sorted(maps.Keys(specs)) {
 		s := specs[name]
-		if s.Lazy && p.registerCached(s) {
+		if s.Lazy && p.registerCached(ctx, s) {
 			lazy++
 			continue
 		}
 		p.mu.Lock()
+		if p.passed(ctx, name) {
+			// The server stopped since the pass started, and the pass that starts after connects it with its settings as they read then
+			p.mu.Unlock()
+			continue
+		}
 		p.connecting[name] = true
 		p.mu.Unlock()
 		wg.Add(1)
@@ -416,8 +457,11 @@ func (p *pool) connectAll(ctx context.Context, specs map[string]*spec) {
 func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	if err := s.unreached(); err != nil {
 		p.mu.Lock()
-		delete(p.connecting, s.Name)
-		p.failures[s.Name] = err.Error()
+		// A pass the server stopped after holds settings read before, so its failure is none of the server's
+		if !p.passed(ctx, s.Name) {
+			delete(p.connecting, s.Name)
+			p.failures[s.Name] = err.Error()
+		}
 		p.mu.Unlock()
 		return nil, err
 	}
@@ -433,6 +477,11 @@ func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 		p.mu.Unlock()
 		return nil, errors.New("The server was not started because its sessions released it.")
 	}
+	if p.passed(ctx, s.Name) {
+		p.mu.Unlock()
+		return nil, errors.New("The server was not started because its settings changed or the servers reconnected.")
+	}
+	closes, drops := p.closes, p.drops[s.Name]
 	old := p.servers[s.Name]
 	p.servers[s.Name] = srv
 	p.connecting[s.Name] = true
@@ -446,7 +495,10 @@ func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	timedOut := errors.Is(connectCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	p.mu.Lock()
-	delete(p.connecting, s.Name)
+	// A close or a drop as the server started forgot that it connects, so what connects under its name now is another's
+	if p.closes == closes && p.drops[s.Name] == drops {
+		delete(p.connecting, s.Name)
+	}
 	if p.servers[s.Name] != srv {
 		// The server was stopped or replaced while it started, as its settings changed or the servers reconnected, so how its start ended
 		// is none of the server's own: no failure, strike or cooldown is kept for it, and nothing it ran with counts as applied
@@ -518,8 +570,9 @@ func (s *server) alive() bool {
 	}
 }
 
-// Registers a lazy server from its schema cache without starting it, false when the cache holds nothing current for it
-func (p *pool) registerCached(s *spec) bool {
+// Registers a lazy server from its schema cache without starting it, false when the cache holds nothing current for it or the server
+// stopped since the pass of the context started
+func (p *pool) registerCached(ctx context.Context, s *spec) bool {
 	cached, utility, ok := p.cached(s)
 	if !ok {
 		return false
@@ -527,6 +580,10 @@ func (p *pool) registerCached(s *spec) bool {
 	srv := newServer(p, s)
 	srv.state, srv.cached, srv.cachedUtility = stateLazy, cached, utility
 	p.mu.Lock()
+	if p.passed(ctx, s.Name) {
+		p.mu.Unlock()
+		return false
+	}
 	p.servers[s.Name] = srv
 	p.took(s)
 	p.mu.Unlock()
@@ -593,6 +650,9 @@ func (p *pool) close() {
 	}
 	servers := slices.Collect(maps.Values(p.servers))
 	p.servers = map[string]*server{}
+	// What a pass that started before connects stops here, and no connect of before counts as connecting
+	p.closes++
+	p.connecting = map[string]bool{}
 	p.applied, p.looked = nil, nil
 	stderr := p.stderr
 	p.stderr = nil
@@ -612,11 +672,17 @@ func (p *pool) close() {
 	p.touch()
 }
 
-// Stops the named servers and forgets them, with what was applied of their settings, as none of them runs any more
+// Stops the named servers and forgets them, with what was applied of their settings, as none of them runs any more. A pass that started
+// before connects none of them, and none counts as connecting until a pass that starts after takes it up
 func (p *pool) drop(names ...string) {
 	var wg sync.WaitGroup
 	for _, name := range names {
 		p.mu.Lock()
+		if p.drops == nil {
+			p.drops = map[string]uint64{}
+		}
+		p.drops[name]++
+		delete(p.connecting, name)
 		srv := p.servers[name]
 		delete(p.servers, name)
 		delete(p.failures, name)
@@ -648,7 +714,7 @@ func (p *pool) stderrLog() io.Writer {
 }
 
 // Variables of the profile's commands every stdio child gets: those that carry no secret
-var safeEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"}
+var safeEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR", terminal.LineageEnv}
 
 // Windows variables launchers need, matched in any casing
 var safeWindowsEnv = map[string]bool{"ALLUSERSPROFILE": true, "APPDATA": true, "COMMONPROGRAMFILES": true, "COMMONPROGRAMFILES(X86)": true,
@@ -840,6 +906,9 @@ func (m *Manager) Close() error {
 	m.lent = map[string]*pool{}
 	unfollow := m.unfollow
 	m.mu.Unlock()
+	if m.cancel != nil {
+		m.cancel()
+	}
 	if unfollow != nil {
 		unfollow()
 	}

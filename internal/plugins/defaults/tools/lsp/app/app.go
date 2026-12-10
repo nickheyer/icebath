@@ -389,10 +389,11 @@ func stateWord(srv *lspv1.Server, t theme.Theme) string {
 	return srv.GetState()
 }
 
-// Extra words a search matches for a row besides its cells: the file types a server checks and its description
+// Extra words a search matches for a row besides its cells: the file types a server checks, its description and the server it stands in
+// for
 func (p *page) words(r row) string {
 	if r.server != nil {
-		return strings.Join(r.server.GetExtensions(), " ") + " " + r.server.GetDescription()
+		return strings.Join(r.server.GetExtensions(), " ") + " " + r.server.GetDescription() + " " + r.server.GetStandsInFor()
 	}
 	return ""
 }
@@ -408,10 +409,11 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// about returns the server's concise description and active problems, separated cleanly.
+// about returns the server's concise description, its active problems, and the folders it handed to the server it stands in for, each
+// block set apart.
 func (p *page) about(srv *lspv1.Server) []string {
 	t := p.kit.Env.Theme
-	var about, notes []string
+	var about, notes, handed []string
 	if desc := strs.Full(srv.GetDescription()); desc != "" {
 		about = []string{desc}
 	}
@@ -421,11 +423,34 @@ func (p *page) about(srv *lspv1.Server) []string {
 	for _, root := range srv.GetSkipped() {
 		notes = append(notes, render.Warm("Blocked in untrusted folder "+root+".", t))
 	}
-	return render.Blocks(about, notes)
+	if by := p.offWith(srv); by != "" {
+		held := "Off while " + by + " is off, as it stands in for " + by + "."
+		if p.switchedOff(srv) {
+			held = "Turned off. It also stays off while " + by + " is off."
+		}
+		notes = append(notes, render.Warm(held, t))
+	}
+	for _, root := range srv.GetDeclined() {
+		handed = append(handed, "Hands "+root+" to "+srv.GetStandsInFor()+", which the project's settings need.")
+	}
+	return render.Blocks(about, notes, handed)
 }
 
-// serverFacts returns a server's labeled values: the file types it checks, its command, where it runs from or how it is installed, and
-// the folders it runs in.
+// Whether the server's own switch is off. A server that stands in for another one is also Off while that one's switch is off
+func (p *page) switchedOff(srv *lspv1.Server) bool {
+	return p.status != nil && slices.Contains(p.status.GetDisabled(), srv.GetId())
+}
+
+// The server this one stands in for while that server's switch is off, which keeps this one off too. Empty for any other server
+func (p *page) offWith(srv *lspv1.Server) string {
+	if by := srv.GetStandsInFor(); by != "" && p.status != nil && slices.Contains(p.status.GetDisabled(), by) {
+		return by
+	}
+	return ""
+}
+
+// serverFacts returns a server's labeled values: the file types it checks, the server it stands in for, its command, where it runs from
+// or how it is installed, and the folders it runs in.
 func serverFacts(srv *lspv1.Server, t theme.Theme) []render.Fact {
 	files := "None until it has file types"
 	if len(srv.GetExtensions()) > 0 {
@@ -438,8 +463,9 @@ func serverFacts(srv *lspv1.Server, t theme.Theme) []render.Fact {
 	if len(srv.GetRunning()) > 0 && srv.GetState() == lspconfig.Running {
 		running = render.Good(strings.Join(srv.GetRunning(), ", "), t)
 	}
-	return []render.Fact{{Label: "Files", Value: files}, {Label: "Command", Value: srv.GetCommand()}, {Label: "Path", Value: srv.GetPath()},
-		{Label: "Install", Value: install}, {Label: "Running in", Value: running}}
+	return []render.Fact{{Label: "Files", Value: files}, {Label: "Stands in for", Value: srv.GetStandsInFor()},
+		{Label: "Command", Value: srv.GetCommand()}, {Label: "Path", Value: srv.GetPath()}, {Label: "Install", Value: install},
+		{Label: "Running in", Value: running}}
 }
 
 // When a server that failed is tried again

@@ -87,6 +87,8 @@ type state struct {
 	catalogs map[string]catalogCache
 	// Scans of catalogs going on, by the same key, which a listing that asks meanwhile waits for rather than scanning again
 	scans map[string]*scanning
+	// Lists of the skills index by the mark of what each was read from
+	indexes indexMemo
 	// Moves with every Forget, so a scan that began before one is not kept after it
 	generation uint64
 	// Namespaced sources written to disk, by name, with the digest of their files
@@ -222,6 +224,33 @@ func (s *Skills) Telling(tell func(profile, text string)) {
 // them: the guard raises a skill's read of one, since the skill must then fetch the key some other way
 func (s *Skills) ProviderKeys(names func(cfg *config.Config) []string) {
 	s.shared().providerKeys = names
+}
+
+// Names of the offered tools whose definition, among the tools of the profile of the settings, sets Basic, in the order offered: the
+// tools the skills index names as the first resort a skill still beats
+func (r *Registry) Basic(cfg *config.Config, offered []string) []string {
+	registry := r.shared().tools
+	if registry == nil {
+		return nil
+	}
+	profile := ""
+	if cfg != nil {
+		profile = cfg.Profile()
+	}
+	basic := map[string]bool{}
+	for _, def := range registry.Tools() {
+		if _, seen := basic[def.Name]; seen || def.Schema == nil || def.Handler == nil || def.Profile != "" && def.Profile != profile {
+			continue
+		}
+		basic[def.Name] = def.Basic
+	}
+	var out []string
+	for _, name := range offered {
+		if basic[name] && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Model provider keys the commands of the profile of the settings never receive, by name in upper case. None before the host was handed

@@ -103,6 +103,7 @@ func orphanColumns(t *testing.T, st *store, id string) string {
 // test_incident_orphan_is_adoptable_by_contiguity, test_sessions_without_messages_are_not_reported,
 // test_delegate_children_are_not_orphans, test_orphan_report_by_contiguity_window)
 func TestOrphansNameTheDonorTheyContinued(t *testing.T) {
+	t.Parallel()
 	st, r := orphanIncident(t)
 	orphanRow(t, st, "silent", map[string]any{"started_at": 5070.0})
 	orphanRow(t, st, "helper", map[string]any{"relation": sessions.RelationSubagent, "parent_session_id": "stale", "started_at": 5080.0})
@@ -138,6 +139,7 @@ func TestOrphansNameTheDonorTheyContinued(t *testing.T) {
 // none, without a fall back to the window even with a keyed session right before the orphan (upstream
 // test_parent_link_is_used_without_a_time_window, test_orphan_with_an_unkeyed_or_missing_parent_is_not_adoptable)
 func TestOrphansFollowTheParentLink(t *testing.T) {
+	t.Parallel()
 	st, r := orphanIncident(t)
 	fencedExec(t, st, `UPDATE sessions SET last_activity_at = 200, ended_at = 200 WHERE id = 'stale'`)
 	fencedExec(t, st, `UPDATE messages SET timestamp = 200 WHERE session_id = 'stale'`)
@@ -164,6 +166,7 @@ func TestOrphansFollowTheParentLink(t *testing.T) {
 // (upstream test_two_predecessors_in_the_window_fail_closed, test_two_orphans_claiming_one_predecessor_fail_closed,
 // test_a_predecessor_of_another_platform_is_not_a_donor, test_orphans_claiming_one_donor_are_all_demoted_and_reports_are_oldest_first)
 func TestOrphansFailClosedOnAmbiguity(t *testing.T) {
+	t.Parallel()
 	st, r := orphanIncident(t)
 	orphanRow(t, st, "second", map[string]any{"user_id": "u7", "started_at": 5090.0, "last_activity_at": 8000.0})
 	orphanMessage(t, st, "second", 8000)
@@ -196,6 +199,7 @@ func TestOrphansFailClosedOnAmbiguity(t *testing.T) {
 // A donor is always of the orphan's own profile, by the window and by the parent link, and the profile of the read limits the orphans
 // to its own, an empty one reading every profile (upstream test_donor_must_share_the_orphans_profile)
 func TestOrphansKeepToTheirProfile(t *testing.T) {
+	t.Parallel()
 	st, r := orphanIncident(t)
 	fencedExec(t, st, `UPDATE sessions SET profile = 'work' WHERE id = 'stale'`)
 	for _, profile := range []string{"", "default"} {
@@ -224,6 +228,7 @@ func TestOrphansKeepToTheirProfile(t *testing.T) {
 // test_predecessor_is_retired_under_a_non_resumable_reason, test_adoption_is_idempotent,
 // test_adopt_orphan_stamps_fills_nulls_and_retires_the_donor)
 func TestAdoptOrphanGivesTheChatIdentity(t *testing.T) {
+	t.Parallel()
 	st, r := orphanIncident(t)
 	ctx := t.Context()
 	peer := &sessionsv1.Peer{ChatId: "7", UserId: "u7", ChatType: "dm"}
@@ -259,6 +264,7 @@ func TestAdoptOrphanGivesTheChatIdentity(t *testing.T) {
 // of an orphan without one (upstream test_existing_columns_are_never_overwritten,
 // test_adopt_orphan_keeps_the_orphans_own_values_and_ends_a_live_donor)
 func TestAdoptOrphanKeepsTheOrphansOwnValues(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	r := routing{st}
 	orphanRow(t, st, "ld", map[string]any{"session_key": "agent:main:chatapp:dm:1", "chat_id": "1", "chat_type": "dm", "user_id": "u1",
@@ -286,6 +292,7 @@ func TestAdoptOrphanKeepsTheOrphansOwnValues(t *testing.T) {
 // the two are not in (upstream test_adopt_orphan_refusals_write_nothing, test_cross_source_adoption_is_refused,
 // test_unkeyed_donor_is_refused)
 func TestAdoptOrphanRefusalsWriteNothing(t *testing.T) {
+	t.Parallel()
 	st, r := orphanIncident(t)
 	ctx := t.Context()
 	orphanRow(t, st, "other-app", map[string]any{"surface": "otherapp"})
@@ -325,6 +332,7 @@ func TestAdoptOrphanRefusalsWriteNothing(t *testing.T) {
 // A donor that ended by a summary keeps that end, so its compression chain still leads to the adopted continuation, and a donor that
 // ended by a reset keeps that end, which the lineage of a local conversation is checked by. The orphan takes the key either way
 func TestAdoptOrphanKeepsTheEndsOfChains(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	r := routing{st}
 	ctx := t.Context()
@@ -360,6 +368,7 @@ func TestAdoptOrphanKeepsTheEndsOfChains(t *testing.T) {
 // Two adoptions of one orphan by two donors that run at once: exactly one wins, the orphan carries the winner's key and chat, and only
 // the winner's donor ends (upstream test_two_adopters_for_one_orphan_exactly_one_wins)
 func TestTwoAdoptionsOfOneOrphanOneWins(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	r := routing{st}
 	orphanRow(t, st, "d1", map[string]any{"session_key": "agent:main:chatapp:dm:1", "chat_id": "1", "chat_type": "dm"})
@@ -439,6 +448,7 @@ func sessionsLeft(t *testing.T, st *store) []string {
 // reading every profile, and a negative age is refused (upstream TestSelector, test_never_active_lists_only_keyed_open_silent_unpinned_rows,
 // test_never_active_refuses_a_negative_retention)
 func TestNeverActiveListsSilentKeyedSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	r := routing{st}
 	first := neverActiveRow(t, st, "junk-a", map[string]any{"started_at": now() - 50*orphanDay})
@@ -489,6 +499,7 @@ func TestNeverActiveListsSilentKeyedSessions(t *testing.T) {
 // test_prune_never_active_removes_routing_entries_in_every_routing_scope_then_the_rows,
 // test_prune_never_active_removes_the_artifacts_of_every_id_it_deleted)
 func TestPruneNeverActiveDeletesTheSilentSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(beside{})
 	r := routing{st}
@@ -529,6 +540,7 @@ func TestPruneNeverActiveDeletesTheSilentSessions(t *testing.T) {
 // goes, and once the turn ends the next prune takes its session (upstream TestPruneSkipsLiveTurns,
 // test_prune_never_active_skips_a_row_under_a_live_turn_lease)
 func TestPruneNeverActiveSkipsHeldSessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	other, _ := openTestStore(t, dir)
@@ -568,6 +580,7 @@ func TestPruneNeverActiveSkipsHeldSessions(t *testing.T) {
 // subagent sessions hold messages goes with them, and a never active subagent session that the delete of its never active parent took
 // along counts as deleted (upstream test_prune_never_active_reports_the_delegate_children_its_delete_cascades_to)
 func TestPruneNeverActiveLeavesLongerConversations(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	r := routing{st}
 	ctx := t.Context()
@@ -617,6 +630,7 @@ func TestPruneNeverActiveLeavesLongerConversations(t *testing.T) {
 // and swept after the commit; a session that ran a turn since, or moved to another profile, stays with its route; and the free one goes
 // (upstream test_guarded_row_survives_and_keeps_its_routing_entry, the session that vanishes between the listing and the sweep)
 func TestPruneListedChecksEachSessionAgain(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	r := routing{st}
 	ctx := t.Context()
@@ -645,6 +659,7 @@ func TestPruneListedChecksEachSessionAgain(t *testing.T) {
 // profile with such an input is pruned, its input is kept as a tombstone, and its document is the one media candidate, under the digest of
 // its path (upstream prune_never_active, which hands its media_root to the delete)
 func TestPruneNeverActiveRecordsHostedDocumentsUnderTheProfileMediaRoot(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, _ := admOpen(t)
 	r := routing{st}
 	ctx := t.Context()

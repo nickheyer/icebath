@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -26,6 +27,7 @@ import (
 // Reasons that the file tools send to the approval prompt.
 const (
 	sshConfigRisk    = "writes the SSH client config"
+	shellStartupRisk = "writes a shell startup file"
 	instructionsRisk = "protected_instruction_file"
 )
 
@@ -172,17 +174,17 @@ func (o *ops) readBlock(raw, resolved string) string {
 	if refusal := ntRefusal(raw, "Read"); refusal != "" {
 		return refusal
 	}
-	p := o.canonical(resolved)
+	p := fsx.Fold(o.canonical(resolved))
 	reason := ""
 	dirs := o.icebath()
 	for _, dir := range dirs {
-		if fsx.Within(p, filepath.Join(dir, "skills", ".hub")) {
+		if fsx.Within(p, fsx.Fold(filepath.Join(dir, "skills", ".hub"))) {
 			reason = "is an internal icebath cache file and cannot be read directly to prevent prompt injection. Use the skills_list or skill_view tools instead."
 		}
 	}
 	for _, name := range terminal.CredentialStores {
 		for _, dir := range dirs {
-			if reason == "" && p == fsx.Resolved(filepath.Join(dir, filepath.FromSlash(name))) {
+			if reason == "" && p == fsx.Fold(fsx.Resolved(filepath.Join(dir, filepath.FromSlash(name)))) {
 				reason = "is an icebath credential store and cannot be read directly. Provider tools consume these credentials through internal channels." +
 					defenseInDepth
 			}
@@ -190,7 +192,7 @@ func (o *ops) readBlock(raw, resolved string) string {
 	}
 	for _, denied := range readDenied {
 		for _, dir := range dirs {
-			blocked := fsx.Resolved(filepath.Join(dir, denied.dir))
+			blocked := fsx.Fold(fsx.Resolved(filepath.Join(dir, denied.dir)))
 			if reason == "" && fsx.Within(p, blocked) {
 				reason = denied.file + defenseInDepth
 				if p == blocked {
@@ -237,7 +239,7 @@ func (o *ops) secretFile(resolved string) (secret, forced bool) {
 		return secret, false
 	}
 	for _, dir := range o.icebath() {
-		if fsx.Within(p, dir) {
+		if fsx.Within(fsx.Fold(p), fsx.Fold(dir)) {
 			return true, true
 		}
 	}
@@ -357,90 +359,81 @@ func (o *ops) unbounded(p, verb string) string {
 	return said
 }
 
-var (
-	runtimeOnce sync.Once
-	runtimePath string
-)
-
-// runningBinary returns the path to this process's icebath binary, case folded when the file system ignores case.
-func runningBinary() string {
-	runtimeOnce.Do(func() {
-		if exe, err := os.Executable(); err == nil {
-			runtimePath = fold(fsx.Resolved(exe))
-		}
-	})
-	return runtimePath
-}
-
-func fold(p string) string {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.ToLower(p)
-	}
-	return p
-}
-
-// Whether a path is the running icebath binary, its own last link kept when entry is set
-func protectedBinary(p string, entry bool) bool {
-	binary := runningBinary()
-	if binary == "" {
+// Whether a path of this machine is the running icebath binary, the unit file of the service that runs it, or a folder above one, read
+// through its links, its case and any hard link, and as the entry itself with its last link kept, the form a delete or a move acts on
+func protectedBinary(p string) bool {
+	if p == "" {
 		return false
 	}
-	if fold(fsx.Resolved(p)) == binary {
+	if approvals.Protects(p) {
 		return true
-	}
-	if !entry {
-		return false
 	}
 	parent, leaf := splitEntry(p)
 	if parent == "" {
 		parent = "."
 	}
-	return fold(filepath.Join(fsx.Resolved(parent), leaf)) == binary
+	return approvals.Protects(filepath.Join(fsx.Resolved(parent), leaf))
 }
 
-// denial returns "credential" for a protected resolved path and "" for any other path.
+// Path of this machine a path of the file tools stands for: made whole against the call's folder for this machine's files, and for a
+// sandbox the host path under the folder the session's mount hands it. Empty for a sandbox path that reaches no file of this machine
+func (o *ops) hostPath(p string) string {
+	if o.host {
+		return o.full(o.hostTilde(p))
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = posixJoin(o.base, p)
+	}
+	host, mount := o.env.Mount()
+	return terminal.Unmounted(p, host, mount)
+}
+
+// denial returns "credential" for a protected resolved path and "" for any other path. Paths compare as the system compares them, so
+// ~/.SSH meets the rule for ~/.ssh where the file system ignores case
 func (o *ops) denial(homes []string, p string) string {
+	p = fsx.Fold(p)
+	key := func(path string) string { return fsx.Fold(fsx.Resolved(path)) }
 	for _, home := range homes {
-		if p == fsx.Resolved(filepath.Join(home, ".ssh", "config")) {
+		if p == key(filepath.Join(home, ".ssh", "config")) {
 			return ""
 		}
 	}
 	for _, home := range homes {
 		for _, name := range []string{".ssh/authorized_keys", ".ssh/id_rsa", ".ssh/id_ed25519", ".netrc", ".pgpass", ".npmrc", ".pypirc", ".git-credentials"} {
-			if p == fsx.Resolved(filepath.Join(home, filepath.FromSlash(name))) {
+			if p == key(filepath.Join(home, filepath.FromSlash(name))) {
 				return "credential"
 			}
 		}
 		for _, dir := range credentialDirs {
-			if fsx.Below(p, fsx.Resolved(filepath.Join(home, filepath.FromSlash(dir)))) {
+			if fsx.Below(p, key(filepath.Join(home, filepath.FromSlash(dir)))) {
 				return "credential"
 			}
 		}
 	}
 	for _, system := range []string{"/etc/sudoers", "/etc/passwd", "/etc/shadow"} {
-		if p == fsx.Resolved(system) {
+		if p == key(system) {
 			return "credential"
 		}
 	}
 	for _, prefix := range []string{"/etc/sudoers.d", "/etc/systemd"} {
-		if fsx.Below(p, fsx.Resolved(prefix)) {
+		if fsx.Below(p, key(prefix)) {
 			return "credential"
 		}
 	}
 	for _, dir := range o.icebath() {
 		for _, name := range append([]string{".env", ".op.env", ".anthropic_oauth.json", "auth/google_oauth.json", "google_token.json",
 			"google_client_secret.json", "google_oauth_pending.json"}, terminal.SecretCaches...) {
-			if p == fsx.Resolved(filepath.Join(dir, filepath.FromSlash(name))) {
+			if p == key(filepath.Join(dir, filepath.FromSlash(name))) {
 				return "credential"
 			}
 		}
 		for _, sub := range config.ProtectedStores {
-			if fsx.Within(p, fsx.Resolved(filepath.Join(dir, filepath.FromSlash(sub)))) {
+			if fsx.Within(p, key(filepath.Join(dir, filepath.FromSlash(sub)))) {
 				return "credential"
 			}
 			if strings.HasSuffix(sub, ".db") {
 				for _, sidecar := range []string{"-wal", "-shm", "-journal"} {
-					if fsx.Within(p, fsx.Resolved(filepath.Join(dir, filepath.FromSlash(sub+sidecar)))) {
+					if fsx.Within(p, key(filepath.Join(dir, filepath.FromSlash(sub+sidecar)))) {
 						return "credential"
 					}
 				}
@@ -457,7 +450,7 @@ func (o *ops) denied(p, verb string, entry bool) string {
 		return refusal
 	}
 	kind := ""
-	if protectedBinary(p, true) || entry && protectedBinary(p, false) {
+	if protectedBinary(o.hostPath(p)) {
 		kind = "credential"
 	}
 	homes := o.homes(p)
@@ -488,13 +481,16 @@ func (o *ops) sensitive(raw, resolved string) string {
 	}
 	candidates := []string{resolved, hostClean(o.hostTilde(raw))}
 	for _, c := range candidates {
-		if sensitiveExact[c] || slices.ContainsFunc(sensitivePrefixes, func(prefix string) bool { return strings.HasPrefix(c, prefix) }) {
+		key := fsx.Fold(c)
+		if sensitiveExact[key] || slices.ContainsFunc(sensitivePrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
 			return "Refusing to write to sensitive system path: " + raw + "\nUse the terminal tool with sudo if you need to modify system files."
 		}
 	}
 	if o.host {
 		for _, file := range []string{filepath.Join(o.cfg.ProfileDir(o.cfg.Profile()), "config.yaml"), filepath.Join(o.cfg.Dir(), "config.yaml")} {
-			if slices.Contains(candidates, fsx.Resolved(file)) {
+			key := fsx.Fold(fsx.Resolved(file))
+			// A hard link or another spelling of the file is the file too
+			if slices.ContainsFunc(candidates, func(c string) bool { return fsx.Fold(c) == key }) || sameFile(resolved, file) {
 				return "Refusing to write to icebath config file: " + raw + "\nAgent cannot modify security-sensitive configuration. Edit " + file +
 					" directly or use /settings instead."
 			}
@@ -504,6 +500,16 @@ func (o *ops) sensitive(raw, resolved string) string {
 		}
 	}
 	return ""
+}
+
+// Whether two paths of this machine name one existing file
+func sameFile(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 // Why a write may not land in a skill the user locked, or in the record that keeps the locks. Empty when no skill is locked
@@ -518,42 +524,55 @@ func (o *ops) skillLock(paths []string) string {
 	return approvals.SkillPaths(o.r.skills.Scope(o.cfg, cwd), paths)
 }
 
-// instructionFile returns the label for an agent instruction file at the path, by its written form or resolved location. Other files and
-// files inside icebath return "".
+// instructionFile returns the label for an agent instruction file at the path, by its written form or resolved location: a name of one
+// in any folder, icebath's own included, or a file right inside a project's .icebath folder. Other files return "".
 func (o *ops) instructionFile(raw, resolved string) string {
 	if !o.cfg.GetBool(filesconfig.ProtectInstructions) {
 		return ""
 	}
 	normalized := hostClean(o.hostTilde(raw))
 	target := o.canonical(resolved)
+	var extra []string
+	for _, pattern := range o.cfg.GetStringSlice(filesconfig.ExtraInstructions) {
+		if pattern = strings.TrimSpace(pattern); pattern != "" {
+			extra = append(extra, pattern)
+		}
+	}
+	candidates := []string{normalized, target}
+	for _, candidate := range candidates {
+		base := basename(candidate)
+		// The folded key only adds matches: the lower case one stays, which a pattern's ? or [ß] matches where the folded ss does not
+		keys := []string{strings.ToLower(base), nameKey(base)}
+		if instructionNames[keys[1]] {
+			return base
+		}
+		for _, pattern := range extra {
+			for i, fold := range []func(string) string{strings.ToLower, nameKey} {
+				if ok, err := filepath.Match(fold(pattern), keys[i]); err == nil && ok {
+					return base
+				}
+			}
+		}
+	}
+	// icebath's own folders are commonly named .icebath, and the files right inside them are the agent's own store, which their own
+	// guards cover
 	for _, dir := range o.icebath() {
 		if fsx.Within(target, dir) {
 			return ""
 		}
 	}
-	var extra []string
-	for _, pattern := range o.cfg.GetStringSlice(filesconfig.ExtraInstructions) {
-		if pattern = strings.TrimSpace(pattern); pattern != "" {
-			extra = append(extra, strings.ToLower(pattern))
-		}
-	}
-	for _, candidate := range []string{normalized, target} {
-		base := basename(candidate)
-		lower := strings.ToLower(base)
-		if instructionNames[lower] {
-			return base
-		}
-		for _, pattern := range extra {
-			if ok, err := filepath.Match(pattern, lower); err == nil && ok {
-				return base
-			}
-		}
+	for _, candidate := range candidates {
 		parts := strings.Split(strings.TrimRight(strings.ReplaceAll(candidate, `\`, "/"), "/"), "/")
-		if len(parts) >= 2 && parts[len(parts)-2] == ".icebath" {
+		if len(parts) >= 2 && fsx.Fold(parts[len(parts)-2]) == ".icebath" {
 			return candidate
 		}
 	}
 	return ""
+}
+
+// Name of a file as a file system that ignores case compares it: composed, then folded in full, so AGENTſ.md is AGENTS.md as it opens it
+func nameKey(name string) string {
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(name)))
 }
 
 // Refusal after an approval prompt the user did not answer yes to, naming what was asked
@@ -591,36 +610,77 @@ func (o *ops) approveInstructions(raws, resolved []string) string {
 	}
 	description := "The agent wants to write to the " + noun + " " + targets + ", which " + steer + " what agents do. You are always asked " +
 		"before such a write, whatever your approval settings."
-	if err := o.call.Env.Gate(o.ctx, tools.Gate{Key: instructionsRisk, Description: description, Target: "Write to " + targets,
-		Strict: true}); err != nil {
+	err := errors.New("no one can approve it in this session")
+	if o.call.Env.Gate != nil {
+		err = o.call.Env.Gate(o.ctx, tools.Gate{Key: instructionsRisk, Description: description, Target: "Write to " + targets, Strict: true})
+	}
+	if err != nil {
 		return blocked("protected agent-"+noun, targets, err, " The user has NOT consented to this write. Do NOT retry it or attempt the "+
 			"same edit via another path (terminal, execute_code, etc.).")
 	}
 	return ""
 }
 
-// approveSSHConfig asks before a write to the SSH client config, because its directives can run commands. It returns "" when approved
-// or when the call does not write it.
-func (o *ops) approveSSHConfig(raws, resolved []string) string {
-	var targets []string
-	for i, raw := range raws {
-		p := o.canonical(resolved[i])
+// Files of a home that hold no secret but run commands, so a write to one asks first: what each kind is called and the reason its answer
+// is kept under, one for each kind so an always for one never lets the other through
+var askedWrites = []struct {
+	noun, risk string
+	names      []string
+}{
+	{"SSH config file", sshConfigRisk, []string{".ssh/config"}},
+	{"shell startup file", shellStartupRisk, []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile"}},
+}
+
+// Kind of asked write a write to the path is, its place in askedWrites, compared as the system compares paths. -1 when it asks nothing
+func (o *ops) asked(raw, resolved string) int {
+	p := fsx.Fold(o.canonical(resolved))
+	for at, kind := range askedWrites {
 		for _, home := range o.homes(raw) {
-			if p == fsx.Resolved(filepath.Join(home, ".ssh", "config")) && !slices.Contains(targets, raw) {
-				targets = append(targets, raw)
+			for _, name := range kind.names {
+				if p == fsx.Fold(fsx.Resolved(filepath.Join(home, filepath.FromSlash(name)))) {
+					return at
+				}
 			}
 		}
 	}
-	if len(targets) == 0 {
+	return -1
+}
+
+// approveAsked asks before a write to the SSH client config, whose directives can run commands, or to a shell startup file, which runs in
+// every new login shell: once for each kind, with every such path of the call in one prompt. A call the write guards refuse anyway is
+// refused before anyone is asked. It returns "" when approved or when the call writes none of them.
+func (o *ops) approveAsked(raws, resolved []string) string {
+	targets := make([][]string, len(askedWrites))
+	found := false
+	for i, raw := range raws {
+		if at := o.asked(raw, resolved[i]); at >= 0 && !slices.Contains(targets[at], raw) {
+			targets[at], found = append(targets[at], raw), true
+		}
+	}
+	if !found {
 		return ""
 	}
-	joined := strings.Join(targets, ", ")
-	if err := o.call.Env.Approve(o.ctx, "Write to "+joined, sshConfigRisk); err != nil {
-		what := "SSH config file"
-		if len(targets) > 1 {
+	for i := range raws {
+		if denied := o.unwritable(resolved[i], "Write", false); denied != "" {
+			return denied
+		}
+	}
+	for at, kind := range askedWrites {
+		if len(targets[at]) == 0 {
+			continue
+		}
+		joined := strings.Join(targets[at], ", ")
+		what := kind.noun
+		if len(targets[at]) > 1 {
 			what = strs.Plural(what)
 		}
-		return blocked(what, joined, err, " Do NOT retry it via another path (terminal, execute_code) without the user's explicit consent.")
+		err := errors.New("no one can approve it in this session")
+		if o.call.Env.Approve != nil {
+			err = o.call.Env.Approve(o.ctx, "Write to "+joined, kind.risk)
+		}
+		if err != nil {
+			return blocked(what, joined, err, " Do NOT retry it via another path (terminal, execute_code) without the user's explicit consent.")
+		}
 	}
 	return ""
 }

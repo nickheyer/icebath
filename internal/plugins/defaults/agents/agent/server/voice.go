@@ -57,7 +57,7 @@ func voiceKey(name string) string {
 
 // Provider by its id and model the voice mode helper names for the turn, false when it follows the model the session runs on: automatic
 // or the session's provider with a model is that model on the session's provider. A provider with no model takes its model for side jobs
-func (a *Agent) voiceTarget(settings *config.Config, aux *auxiliary.Client, live provider.Route) (string, string, bool, bool) {
+func (a *Agent) voiceTarget(ctx context.Context, settings *config.Config, aux *auxiliary.Client, live provider.Route) (string, string, bool, bool) {
 	name := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Provider)))
 	model := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Model)))
 	auto := false
@@ -69,7 +69,7 @@ func (a *Agent) voiceTarget(settings *config.Config, aux *auxiliary.Client, live
 		name, auto = live.Provider, true
 	}
 	if model == "" && aux != nil {
-		model = aux.Helper(name)
+		model = aux.Helper(ctx, name)
 	}
 	if name == "" || model == "" || name == live.Provider && model == live.Model {
 		return "", "", false, false
@@ -99,7 +99,7 @@ func (a *Agent) voiceRoute(ctx context.Context, r *run, settings *config.Config,
 func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, aux *auxiliary.Client, live provider.Route,
 	measure func(provider.Route) int) {
 	turn := &voiceTurn{}
-	if name, model, auto, ok := a.voiceTarget(settings, aux, live); ok {
+	if name, model, auto, ok := a.voiceTarget(ctx, settings, aux, live); ok {
 		instance, route, err := a.voiceRoute(ctx, r, settings, name, model, auto, live)
 		reason := ""
 		switch {

@@ -140,21 +140,22 @@ func (s *state) blackholedHost(base string) bool {
 	return ok
 }
 
-// probeDisk returns what a local server reported recently, which another process may have heard.
-func (s *state) probeDisk(kind, key string) any {
+// probeDisk returns what a local server reported, which another process may have heard, and when. ok is false when the file holds no
+// report of it.
+func (s *state) probeDisk(kind, key string) (value any, at time.Time, ok bool) {
 	entry, ok := readJSON(s.file(probeCache))[kind+":"+key].(map[string]any)
 	if !ok {
-		return nil
+		return nil, time.Time{}, false
 	}
-	if ts, ok := entry["ts"].(float64); !ok || float64(time.Now().Unix())-ts >= probeDiskTTL.Seconds() {
-		return nil
+	ts, ok := entry["ts"].(float64)
+	if !ok {
+		return nil, time.Time{}, false
 	}
-	return entry["value"]
+	return entry["value"], time.UnixMilli(int64(ts * 1000)), true
 }
 
+// saveProbe keeps what a local server reported for other processes to read. The file is updated under its own lock, never under s.mu
 func (s *state) saveProbe(kind, key string, value any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := float64(time.Now().UnixNano()) / 1e9
 	fresh := func(entry map[string]any) bool {
 		ts, ok := entry["ts"].(float64)
@@ -182,17 +183,28 @@ func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base string
 	s.mu.Lock()
 	held, ok := s.servers[root]
 	s.mu.Unlock()
+	if IsOffline(ctx) {
+		// The newer of the kind found here and the kind another process found is the answer at any age, and no server is asked
+		value, at, stored := s.probeDisk("server_type", root)
+		found, named := value.(string)
+		if ok && (!stored || !named || !at.After(held.at)) {
+			return held.kind
+		}
+		return found
+	}
 	if ok && (held.kind != "" && time.Since(held.at) < serverTTL || held.kind == "" && time.Since(held.at) < serverMissTTL) {
 		return held.kind
 	}
 	if s.blackholedHost(root) {
 		return ""
 	}
-	if found, ok := s.probeDisk("server_type", root).(string); ok {
-		s.mu.Lock()
-		s.servers[root] = verdict{found, time.Now()}
-		s.mu.Unlock()
-		return found
+	if value, at, stored := s.probeDisk("server_type", root); stored && time.Since(at) < probeDiskTTL {
+		if found, ok := value.(string); ok {
+			s.mu.Lock()
+			s.servers[root] = verdict{found, time.Now()}
+			s.mu.Unlock()
+			return found
+		}
 	}
 	found := ""
 	for _, prober := range m.Registry.serverProbers() {
@@ -224,13 +236,18 @@ type probeHit struct {
 	at    time.Time
 }
 
-// memoProbe returns the facts a probe found, cached half a minute.
-func (s *state) memoProbe(key probeKey, probe func() (provider.Facts, bool)) (provider.Facts, bool) {
+// memoProbe returns the facts a probe found, cached half a minute. Inside the offline scope the facts kept are the answer at any age, and
+// nothing is probed or kept.
+func (s *state) memoProbe(ctx context.Context, key probeKey, probe func() (provider.Facts, bool)) (provider.Facts, bool) {
+	offline := IsOffline(ctx)
 	s.mu.Lock()
 	hit, ok := s.probes[key]
 	s.mu.Unlock()
-	if ok && time.Since(hit.at) < probeTTL {
+	if ok && (offline || time.Since(hit.at) < probeTTL) {
 		return hit.facts.Clone(), hit.ok
+	}
+	if offline {
+		return provider.Facts{}, false
 	}
 	facts, found := probe()
 	s.mu.Lock()
@@ -306,7 +323,7 @@ func (m *Models) OllamaShow(ctx context.Context, cfg *config.Config, route provi
 	}
 	s := m.of(cfg)
 	ctx = Routed(ctx, cfg, route)
-	return s.memoProbe(probeKey{"ollama_show", route.Model, base}, func() (provider.Facts, bool) {
+	return s.memoProbe(ctx, probeKey{"ollama_show", route.Model, base}, func() (provider.Facts, bool) {
 		root := serverRoot(base)
 		if s.blackholedHost(root) {
 			return provider.Facts{}, false
@@ -335,7 +352,12 @@ func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.
 		return provider.Facts{}, false
 	}
 	ctx = Routed(ctx, cfg, route)
-	kind := m.ServerType(ctx, cfg, base, listingHeaders(route, minted(ctx, route)))
+	key := ""
+	// Inside the offline scope no key command runs and no credential is refreshed
+	if !IsOffline(ctx) {
+		key = minted(ctx, route)
+	}
+	kind := m.ServerType(ctx, cfg, base, listingHeaders(route, key))
 	if kind != "" {
 		env := m.env(cfg, route, false)
 		for _, prober := range m.Registry.modelProbers() {
@@ -348,7 +370,7 @@ func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.
 		return provider.Facts{}, false
 	}
 	s := m.of(cfg)
-	return s.memoProbe(probeKey{"served", route.Model, base}, func() (provider.Facts, bool) {
+	return s.memoProbe(ctx, probeKey{"served", route.Model, base}, func() (provider.Facts, bool) {
 		rows, ok := m.Endpoint(ctx, cfg, route)
 		if !ok {
 			return provider.Facts{}, false
@@ -409,6 +431,9 @@ func (m *Models) claimed(base string) string {
 			if claimed = strings.ToLower(claimed); host == claimed || strings.HasSuffix(host, "."+claimed) {
 				return spec.Name
 			}
+		}
+		if spec.Claims != nil && spec.Claims(base) {
+			return spec.Name
 		}
 		for _, part := range spec.MetadataHostnames {
 			if strings.Contains(host, strings.ToLower(part)) {

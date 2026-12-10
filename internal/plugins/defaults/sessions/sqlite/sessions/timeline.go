@@ -31,7 +31,7 @@ import (
 
 const (
 	// previewFunction is the SQL function of the store that returns the timeline preview of a stored user row from its content,
-	// api_content, display_kind and summary columns
+	// api_content, display_kind, summary and display_metadata columns
 	previewFunction = "timeline_preview"
 	// previewEllipsis ends a preview cut short: the one character of the horizontal ellipsis, U+2026
 	previewEllipsis = string(rune(0x2026))
@@ -84,9 +84,11 @@ func promptPreview(m *sessionsv1.Message) string {
 
 // registerTimeline makes previewFunction known to the driver once, before the store opens a connection whose reads call it
 var registerTimeline = sync.OnceValue(func() error {
-	return sqlite.RegisterDeterministicScalarFunction(previewFunction, 4, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	return sqlite.RegisterDeterministicScalarFunction(previewFunction, 5, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		m := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: sqlText(args[0]), Sent: sqlText(args[1]), Display: sqlText(args[2]),
 			Summary: sqlTrue(args[3])}
+		// A message a pre_llm_call hook withheld previews what the user typed, as its transcript shows it
+		lift(m, sqlText(args[4]))
 		return promptPreview(m), nil
 	})
 })
@@ -208,8 +210,8 @@ func segmentPrompts(ctx context.Context, q querier, id string, after int64, prob
 			AND COALESCE(candidate.display_slot, candidate.id) = slots.slot AND ` + displayable("candidate") + `
 			ORDER BY candidate.active DESC, candidate.id DESC LIMIT 1) AS id FROM slots),
 		prompts AS MATERIALIZED (SELECT m.id, picked.slot, m.session_id, m.timestamp, COALESCE(m.display_kind, '') AS display, m.summary,
-			` + previewFunction + `(m.content, m.api_content, m.display_kind, m.summary) AS preview FROM picked JOIN messages m ON m.id = picked.id
-			WHERE m.role = 'user'),
+			` + previewFunction + `(m.content, m.api_content, m.display_kind, m.summary, m.display_metadata) AS preview FROM picked
+			JOIN messages m ON m.id = picked.id WHERE m.role = 'user'),
 		eligible AS MATERIALIZED (SELECT * FROM prompts WHERE preview <> '') `
 	rows, err := q.QueryContext(ctx, prompts+`SELECT id, slot, session_id, timestamp, display, summary, preview, (SELECT COUNT(*) FROM eligible)
 		FROM eligible WHERE slot > ?2 ORDER BY slot LIMIT ?3`, id, after, probe)
@@ -256,7 +258,8 @@ func lineagePrompts(ctx context.Context, q querier, segments []string) ([]sessio
 		return nil, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT id, 0, session_id, timestamp, COALESCE(display_kind, ''), summary, `+previewFunction+`(content,
-		api_content, display_kind, summary) FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND role = 'user'`, string(listed))
+		api_content, display_kind, summary, display_metadata) FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND role = 'user'`,
+		string(listed))
 	if err != nil {
 		return nil, err
 	}
@@ -392,8 +395,8 @@ func foundRun(ids []int64, found []*sessionsv1.Message) []*sessionsv1.Message {
 func segmentJump(ctx context.Context, q querier, id string, message int64, limit int) (jumpList, bool, error) {
 	var slot int64
 	var preview string
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(m.display_slot, m.id), `+previewFunction+`(m.content, m.api_content, m.display_kind, m.summary)
-		FROM messages m WHERE m.id = ? AND m.session_id = ? AND m.role = 'user' AND `+shownRow("m"), message, id).Scan(&slot, &preview)
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(m.display_slot, m.id), `+previewFunction+`(m.content, m.api_content, m.display_kind, m.summary,
+		m.display_metadata) FROM messages m WHERE m.id = ? AND m.session_id = ? AND m.role = 'user' AND `+shownRow("m"), message, id).Scan(&slot, &preview)
 	if errors.Is(err, sql.ErrNoRows) {
 		return jumpList{}, false, nil
 	}
@@ -440,8 +443,8 @@ func lineageJump(ctx context.Context, q querier, segments []string, message int6
 		return jumpList{}, false, nil
 	}
 	var preview string
-	err = q.QueryRowContext(ctx, `SELECT `+previewFunction+`(content, api_content, display_kind, summary) FROM messages WHERE id = ? AND role = 'user'`,
-		message).Scan(&preview)
+	err = q.QueryRowContext(ctx, `SELECT `+previewFunction+`(content, api_content, display_kind, summary, display_metadata) FROM messages
+		WHERE id = ? AND role = 'user'`, message).Scan(&preview)
 	if errors.Is(err, sql.ErrNoRows) {
 		return jumpList{}, false, nil
 	}

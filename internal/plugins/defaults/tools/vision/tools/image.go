@@ -16,15 +16,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/gen2brain/avif"
-	"golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
-	"golang.org/x/image/webp"
 
-	"github.com/nickheyer/icebath/v2/internal/heic"
+	imgs "github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -32,8 +30,6 @@ import (
 )
 
 const (
-	// maxPixels is the decoded pixel limit for an image. A larger image counts as a decompression bomb
-	maxPixels = 2 * 89478485
 	// Most frames and decoded pixels of an animation checked before it goes to the model
 	maxFrames      = 100
 	maxFramePixels = 100_000_000
@@ -41,44 +37,33 @@ const (
 	floor = 64
 )
 
-// readable has the formats that every vision API reads directly.
-var readable = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
-
 // prepError refuses an image that the model must not see, with text for the model.
 type prepError struct{ text string }
 
 func (e *prepError) Error() string { return e.text }
 
+// The error as the model reads it when it refuses the image itself, a decompression bomb among them, nil for any other
+func verbatim(err error) error {
+	var refused *prepError
+	var bomb *imgs.Bomb
+	switch {
+	case errors.As(err, &refused):
+		return refused
+	case errors.As(err, &bomb):
+		return &prepError{bomb.Error()}
+	}
+	return nil
+}
+
 // Type of an image from its first bytes, empty when it is none the tools read. A PNG must be whole to count
 func sniff(data []byte) string {
-	switch {
-	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+	mime := imgs.Sniff(data)
+	if mime == "image/png" {
 		if _, err := pngChunks(data); err != nil {
 			return ""
 		}
-		return "image/png"
-	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
-		return "image/jpeg"
-	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
-		return "image/gif"
-	case bytes.HasPrefix(data, []byte("BM")):
-		return "image/bmp"
-	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
-		return "image/webp"
-	case len(data) >= 12 && string(data[4:8]) == "ftyp":
-		brands := string(data[8:min(len(data), 64)])
-		for _, brand := range []string{"avif", "avis", "av01"} {
-			if strings.Contains(brands, brand) {
-				return "image/avif"
-			}
-		}
-		for _, brand := range []string{"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"} {
-			if strings.Contains(brands, brand) {
-				return "image/heic"
-			}
-		}
 	}
-	return ""
+	return mime
 }
 
 // Whether the bytes are an SVG document
@@ -133,157 +118,21 @@ func uint24(b []byte) int {
 	return int(b[0]) | int(b[1])<<8 | int(b[2])<<16
 }
 
-// bomb refuses an image with a size that marks it as a decompression bomb.
-func bomb(width, height int) error {
-	if pixels := width * height; pixels > maxPixels {
-		return &prepError{fmt.Sprintf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.", pixels, maxPixels)}
-	}
-	return nil
-}
-
-// decode returns the image's first frame, drawn on its full canvas.
-func decode(data []byte, mime string) (image.Image, error) {
-	switch mime {
-	case "image/png":
-		config, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := bomb(config.Width, config.Height); err != nil {
-			return nil, err
-		}
-		return png.Decode(bytes.NewReader(data))
-	case "image/jpeg":
-		config, err := jpeg.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := bomb(config.Width, config.Height); err != nil {
-			return nil, err
-		}
-		return jpeg.Decode(bytes.NewReader(data))
-	case "image/gif":
-		config, err := gif.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := bomb(config.Width, config.Height); err != nil {
-			return nil, err
-		}
-		all, err := gif.DecodeAll(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		canvas := image.NewNRGBA(image.Rect(0, 0, all.Config.Width, all.Config.Height))
-		if len(all.Image) > 0 {
-			draw.Draw(canvas, all.Image[0].Bounds(), all.Image[0], all.Image[0].Bounds().Min, draw.Over)
-		}
-		return canvas, nil
-	case "image/webp":
-		return decodeWebP(data)
-	case "image/bmp":
-		config, err := bmp.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := bomb(config.Width, config.Height); err != nil {
-			return nil, err
-		}
-		return bmp.Decode(bytes.NewReader(data))
-	case "image/heic":
-		return heic.Decode(bytes.NewReader(data))
-	case "image/avif":
-		return avif.Decode(bytes.NewReader(data))
-	}
-	return nil, fmt.Errorf("cannot identify image file (%s)", mime)
-}
-
-// decodeWebP decodes a WebP image, using an animation's first frame on its canvas.
-func decodeWebP(data []byte) (image.Image, error) {
-	chunks := webpChunks(data)
-	var width, height int
-	animated := false
-	for _, c := range chunks {
-		if c.kind == "VP8X" && len(c.data) >= 10 {
-			animated = c.data[0]&0x02 != 0
-			width, height = uint24(c.data[4:])+1, uint24(c.data[7:])+1
-		}
-	}
-	if !animated {
-		config, err := webp.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		if err := bomb(config.Width, config.Height); err != nil {
-			return nil, err
-		}
-		return webp.Decode(bytes.NewReader(data))
-	}
-	if err := bomb(width, height); err != nil {
-		return nil, err
-	}
-	canvas := image.NewNRGBA(image.Rect(0, 0, width, height))
-	for _, c := range chunks {
-		if c.kind != "ANMF" || len(c.data) < 16 {
-			continue
-		}
-		x, y := uint24(c.data[0:])*2, uint24(c.data[3:])*2
-		frame, err := webp.Decode(bytes.NewReader(still(c.data[16:], uint24(c.data[6:])+1, uint24(c.data[9:])+1)))
-		if err != nil {
-			return nil, err
-		}
-		draw.Draw(canvas, frame.Bounds().Add(image.Pt(x, y)), frame, frame.Bounds().Min, draw.Over)
-		break
-	}
-	return canvas, nil
-}
-
-// still returns a still WebP file built from one animation frame's bitstream chunks.
-func still(frame []byte, width, height int) []byte {
-	var body bytes.Buffer
-	body.WriteString("WEBP")
-	if bytes.HasPrefix(frame, []byte("ALPH")) {
-		header := make([]byte, 10)
-		header[0] = 0x10
-		put24(header[4:], width-1)
-		put24(header[7:], height-1)
-		writeChunk(&body, "VP8X", header)
-	}
-	body.Write(frame)
-	out := []byte("RIFF")
-	out = binary.LittleEndian.AppendUint32(out, uint32(body.Len()))
-	return append(out, body.Bytes()...)
-}
-
-func put24(b []byte, v int) {
-	b[0], b[1], b[2] = byte(v), byte(v>>8), byte(v>>16)
-}
-
-func writeChunk(b *bytes.Buffer, kind string, data []byte) {
-	b.WriteString(kind)
-	binary.Write(b, binary.LittleEndian, uint32(len(data)))
-	b.Write(data)
-	if len(data)%2 == 1 {
-		b.WriteByte(0)
-	}
-}
-
 // normalize returns the image in a format that the vision API reads: a readable format unchanged, an SVG drawn by a local rasterizer, and
 // any other format's first frame as a PNG.
 func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byte, mime string) ([]byte, string, error) {
-	if readable[mime] {
+	if slices.Contains(imgs.Universal, mime) {
 		return data, mime, nil
 	}
 	if mime == "image/svg+xml" {
 		drawn, err := r.rasterize(ctx, call, data)
 		return drawn, "image/png", err
 	}
-	img, err := decode(data, mime)
+	out, err := imgs.PNG(data, mime)
 	if err != nil {
-		var refused *prepError
-		switch {
-		case errors.As(err, &refused):
-			return nil, "", err
+		switch told := verbatim(err); {
+		case told != nil:
+			return nil, "", told
 		case mime == "image/heic":
 			return nil, "", &prepError{fmt.Sprintf("This is a HEIC/HEIF image (common for iPhone photos), which vision models cannot read directly, and its HEVC payload could not be decoded (%v). Convert the image to PNG/JPEG first and re-run vision_analyze.", err)}
 		case mime == "image/avif":
@@ -291,11 +140,7 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 		}
 		return nil, "", &prepError{fmt.Sprintf("Image format %q is not supported by the vision API and could not be converted to PNG. Convert it to PNG or JPEG and try again.", mime)}
 	}
-	var out bytes.Buffer
-	if err := png.Encode(&out, img); err != nil {
-		return nil, "", &prepError{fmt.Sprintf("Image format %q is not supported by the vision API and could not be converted to PNG. Convert it to PNG or JPEG and try again.", mime)}
-	}
-	return out.Bytes(), "image/png", nil
+	return out, "image/png", nil
 }
 
 // rasterize draws an SVG as a PNG with rsvg-convert or Inkscape from the session's search path, in the session's environment, with the
@@ -335,9 +180,8 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 // validate refuses an image that does not fully decode, or an animation that is too long or too large to check.
 func validate(data []byte, mime string) error {
 	failed := func(err error) error {
-		var refused *prepError
-		if errors.As(err, &refused) {
-			return err
+		if told := verbatim(err); told != nil {
+			return told
 		}
 		return &prepError{"Image could not be fully decoded: " + err.Error()}
 	}
@@ -350,15 +194,11 @@ func validate(data []byte, mime string) error {
 		}
 		return nil
 	}
+	if _, err := imgs.Decode(data, mime); err != nil {
+		return failed(err)
+	}
 	switch mime {
 	case "image/gif":
-		config, err := gif.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return failed(err)
-		}
-		if err := bomb(config.Width, config.Height); err != nil {
-			return err
-		}
 		all, err := gif.DecodeAll(bytes.NewReader(data))
 		if err != nil {
 			return failed(err)
@@ -370,7 +210,6 @@ func validate(data []byte, mime string) error {
 				return err
 			}
 		}
-		return nil
 	case "image/png":
 		chunks, err := pngChunks(data)
 		if err != nil {
@@ -398,9 +237,6 @@ func validate(data []byte, mime string) error {
 			}
 		}
 	}
-	if _, err := decode(data, mime); err != nil {
-		return failed(err)
-	}
 	return nil
 }
 
@@ -419,11 +255,10 @@ func crop(data []byte, mime string, region any) ([]byte, image.Point, error) {
 		}
 		box[i] = int(number)
 	}
-	img, err := decode(data, mime)
+	img, err := imgs.Decode(data, mime)
 	if err != nil {
-		var refused *prepError
-		if errors.As(err, &refused) {
-			return nil, image.Point{}, err
+		if told := verbatim(err); told != nil {
+			return nil, image.Point{}, told
 		}
 		return nil, image.Point{}, &prepError{"Failed to crop region: " + err.Error()}
 	}
@@ -446,26 +281,8 @@ func crop(data []byte, mime string, region any) ([]byte, image.Point, error) {
 
 // Size of the image, false when it can't be read
 func dimensions(data []byte, mime string) (int, int, bool) {
-	var config image.Config
-	var err error
-	switch mime {
-	case "image/png":
-		config, err = png.DecodeConfig(bytes.NewReader(data))
-	case "image/jpeg":
-		config, err = jpeg.DecodeConfig(bytes.NewReader(data))
-	case "image/gif":
-		config, err = gif.DecodeConfig(bytes.NewReader(data))
-	case "image/webp":
-		for _, c := range webpChunks(data) {
-			if c.kind == "VP8X" && len(c.data) >= 10 {
-				return uint24(c.data[4:]) + 1, uint24(c.data[7:]) + 1, true
-			}
-		}
-		config, err = webp.DecodeConfig(bytes.NewReader(data))
-	default:
-		return 0, 0, false
-	}
-	return config.Width, config.Height, err == nil
+	w, h, err := imgs.Size(data, mime)
+	return w, h, err == nil
 }
 
 // Downscale that was applied, from the original size to the one sent
@@ -480,7 +297,7 @@ func resize(data []byte, mime string, budget, longest int, forceJPEG bool) ([]by
 	if size(len(data), mime) <= budget && !(longest > 0 && known && max(w, h) > longest) {
 		return data, mime, nil, nil
 	}
-	img, err := decode(data, mime)
+	img, err := imgs.Decode(data, mime)
 	if err != nil {
 		return data, mime, nil, nil
 	}

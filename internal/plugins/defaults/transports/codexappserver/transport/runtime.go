@@ -412,7 +412,7 @@ func (t *thread) ready(ctx context.Context, cfg *config.Config, route provider.R
 	if prog == nil {
 		extra := map[string]string{}
 		if strings.TrimSpace(cfg.GetString(codexappconfig.Folder)) != "" {
-			extra["CODEX_HOME"] = home
+			extra["CODEX_HOME"] = c.errandHome(cfg)
 		}
 		env := c.terminal.Host().ChildEnv(cfg, extra)
 		if _, set := env["RUST_LOG"]; !set {

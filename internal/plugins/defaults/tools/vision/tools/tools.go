@@ -195,6 +195,7 @@ func (r *registrant) Tools() []tools.Def {
 			Search: tools.Listed,
 			// The results draw a card of the image looked at and what was seen in it, so they are never cut
 			Preview: tools.Preview{Whole: true},
+			Summary: imageSummary,
 		},
 		{
 			Name:    Video,
@@ -225,6 +226,12 @@ func (r *registrant) Tools() []tools.Def {
 			Preview: tools.Preview{Whole: true},
 		},
 	}
+}
+
+// Line a pruned result of an image look is kept as: the start of the question asked and the size of what came back
+func imageSummary(args map[string]any, content string, length, _ int) string {
+	return "[vision_analyze] '" + strs.Head(tools.SummaryText(args, "question", ""), 50) + "' (" + strs.Thousands(length) + " chars)" +
+		tools.SummaryFailure(content)
 }
 
 // work runs processor-heavy work in one of the slots the setting allows.

@@ -5,18 +5,20 @@ import (
 	"context"
 	"errors"
 	"mime"
-	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
@@ -64,14 +66,12 @@ func (c Chats) Send(ctx context.Context, session string, said gateway.Said) erro
 			continue
 		}
 		kind, _, _ := mime.ParseMediaType(file.MIME)
-		if !strings.HasPrefix(kind, "image/") {
-			if kind = mime.TypeByExtension(strings.ToLower(filepath.Ext(file.Path))); !strings.HasPrefix(kind, "image/") {
-				kind = http.DetectContentType(data)
-			}
+		fitted, converted, err := fitImage(data, kind, images.Universal)
+		if err != nil {
+			log.Warn().Str("session", session).Str("type", kind).Err(err).Msg("An image from a chat is no image a model can be handed, so it is left out")
+			continue
 		}
-		if strings.HasPrefix(kind, "image/") {
-			media = append(media, &sessionsv1.Media{MimeType: kind, Data: data})
-		}
+		media = append(media, &sessionsv1.Media{MimeType: fitted, Data: converted})
 	}
 	known := make([]string, len(said.Known))
 	answered := make([]slash.Command, len(said.Known))
@@ -80,10 +80,15 @@ func (c Chats) Send(ctx context.Context, session string, said gateway.Said) erro
 		answered[i] = slash.Command{Name: command.Name, Aliases: command.Aliases, Usage: command.Usage, Help: command.Help,
 			Steers: command.Steers}
 	}
-	// Speech from the user gets a spoken answer, and speech over a reply read aloud tells the model the reply was cut off
+	// The person or bot who wrote it in the chat is the author of the turn it starts, cleaned as any record of an author
+	author, _ := tools.CleanAuthor(said.From.ID, said.From.Name, said.From.Bot, 0, "")
+	// Speech from the user gets a spoken answer, and speech over a reply read aloud tells the model the reply was cut off. The words the
+	// user typed alone title the session and alone attach with @, and the message as they wrote it, without what the chat put above it,
+	// is what the session shows and the hooks and memory read
 	return c.Agent.wrote(ctx, session, writing{text: said.Text, voice: said.Spoken, interrupted: said.Cut, known: known, answered: answered,
 		commands: said.Commands, picks: true, media: media, grace: said.Grace, platform: said.ID, waits: said.Waits, surface: said.Platform,
-		asker: approvals.Asker{ID: said.From.ID, Name: said.From.Name, Chat: said.ChatType}})
+		asker:  approvals.Asker{ID: said.From.ID, Name: said.From.Name, Chat: said.ChatType},
+		byline: byline{author: author, typed: said.Typed, written: said.Written, chat: true}})
 }
 
 // The text a session keeps for a message its writer took back in a chat app
@@ -111,6 +116,8 @@ func (c Chats) Retract(ctx context.Context, session, id string, reworded map[str
 				a.settleAdmission(r, s.admission)
 			}
 		}
+		// A correction of the message that no step read yet is taken back too, and the stopped step starts again without it
+		a.retractRedirect(r, id)
 		r.queue = slices.DeleteFunc(r.queue, func(q queued) bool {
 			if q.platform != id {
 				return false
@@ -225,7 +232,8 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 				// sent meanwhile
 				if is && (told.Message != 0 || len(told.Calls) > 0 || told.Taken != "") {
 					r.mu.Lock()
-					told.Step, told.Steps, told.Model, told.Served = r.step, r.steps, r.asked, r.served
+					told.Step, told.Steps = r.step, r.steps
+					told.Model, told.Served = r.modelsAsked()
 					r.mu.Unlock()
 				}
 				// The end of the reply carries the line that closes it, which a chat app shows where its settings ask (spent.go)
@@ -251,17 +259,26 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 // Mark that starts an agent warning in its notices
 const warningMark = "⚠"
 
-// The tip a chat shows the first time a user's message sent while the agent worked was queued, read at the next step, or stopped the
-// reply. Each tip explains how /busy changes the handling of such a message
+// The tip a chat shows the first time a user's message sent while the agent worked was queued, read at the next step, corrected the reply
+// or stopped it. Each tip explains how /busy changes the handling of such a message
 var busyTips = map[string]string{
-	gateway.TakenQueued: "💡 Tip: your message was queued rather than stopping the reply. Send /busy " + agentconfig.BusyInterrupt +
-		" to make new messages stop the reply immediately, or /busy status to see the current mode. This tip shows once.",
+	gateway.TakenQueued: "💡 Tip: your message was queued rather than interrupting the reply. Send /busy " + agentconfig.BusyInterrupt +
+		" to make new messages interrupt the reply right away, or /busy status to see the current mode. This tip shows once.",
 	gateway.TakenSteered: "💡 Tip: your message was added to the current reply and is read at its next step, rather than stopping it. Send /busy " +
 		agentconfig.BusyInterrupt + " or /busy " + agentconfig.BusyQueue + " to change that, or /busy status to see the current mode. " +
 		"This tip shows once.",
 	gateway.TakenStopping: "💡 Tip: the reply was stopped to answer you. Send /busy " + agentconfig.BusyQueue +
 		" to make new messages wait for the reply, /busy " + agentconfig.BusySteer + " to have them read at its next step, or /busy " +
 		"status to see the current mode. This tip shows once.",
+	gateway.TakenRedirected: "💡 Tip: your message corrected the reply while it was being written, and the work it finished stays. Send " +
+		"/stop to end the reply, /busy " + agentconfig.BusyQueue + " to make new messages wait for a reply of their own, or /busy status " +
+		"to see the current mode. This tip shows once.",
+}
+
+// Whether a turn ended on the exit of a session that no longer fits the model's context window, however much it was shortened: its
+// compressions spent or timed out
+func exhaustedExit(exit string) bool {
+	return strings.HasPrefix(exit, agentfailure.ExitCompressionSpent) || strings.HasPrefix(exit, agentfailure.ExitCompressionTimeout)
 }
 
 // The chat event for an event in its session, false when a chat does not show that event
@@ -271,13 +288,20 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 		calls := chatCalls(e.Message)
 		var reasoning string
 		if e.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && !e.Message.GetRemoved() {
-			reasoning = strings.TrimSpace(e.Message.GetReasoning())
+			reasoning = strings.TrimSpace(cmp.Or(e.Message.GetShownReasoning(), e.Message.GetReasoning()))
 		}
-		if e.Message.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || strings.TrimSpace(e.Message.GetText()) == "" || e.Message.GetId() == 0 {
+		text := cmp.Or(e.Message.GetShown(), e.Message.GetText())
+		if notes := e.Message.GetCommentary(); len(notes) > 0 && len(e.Message.GetToolCalls()) > 0 {
+			text = strings.Join(notes, "\n\n")
+		}
+		if e.Message.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || strings.TrimSpace(text) == "" || e.Message.GetId() == 0 {
 			return gateway.Event{Calls: calls, Reasoning: reasoning}, len(calls) > 0
 		}
-		return gateway.Event{Message: e.Message.GetId(), Text: e.Message.GetText(), Interim: len(e.Message.GetToolCalls()) > 0,
+		return gateway.Event{Message: e.Message.GetId(), Text: text, Interim: len(e.Message.GetToolCalls()) > 0,
 			Calls: calls, Reasoning: reasoning}, true
+	case *agentv1.WatchResponse_Turn:
+		// A turn that failed because its session no longer fits the model moves the chat to a new session, once the failure was told
+		return gateway.Event{Exhausted: true}, exhaustedExit(e.Turn.GetExit())
 	case *agentv1.WatchResponse_Delta:
 		if e.Delta.GetText() == "" && !e.Delta.GetRestart() {
 			return gateway.Event{}, false
@@ -291,11 +315,13 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 		switch {
 		case strings.TrimSpace(e.Notice) == "":
 			return gateway.Event{}, false
-		case e.Notice == queuedNote:
+		case e.Notice == agentlaunch.Queued:
 			return gateway.Event{Taken: gateway.TakenQueued, Tip: busyTips[gateway.TakenQueued]}, true
-		case e.Notice == stoppingNote:
+		case e.Notice == agentlaunch.Stopping:
 			return gateway.Event{Taken: gateway.TakenStopping, Tip: busyTips[gateway.TakenStopping]}, true
-		case strings.HasPrefix(e.Notice, steeredLead):
+		case e.Notice == agentlaunch.Redirected:
+			return gateway.Event{Taken: gateway.TakenRedirected, Tip: busyTips[gateway.TakenRedirected]}, true
+		case strings.HasPrefix(e.Notice, agentlaunch.Steered):
 			return gateway.Event{Taken: gateway.TakenSteered, Tip: busyTips[gateway.TakenSteered]}, true
 		}
 		failed := strings.HasPrefix(e.Notice, agentlaunch.Failed)

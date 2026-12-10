@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Nudge for a background process nobody will hear of, almost always a bounded job missing its flag
@@ -56,19 +57,21 @@ func (r *registrant) background(ctx context.Context, call *tools.Call, lease *te
 		watch = nil
 	}
 	job, err := r.host.Jobs.Spawn(ctx, terminal.Launch{
-		Config:   cfg,
-		Session:  call.SessionID,
-		Command:  command,
-		Cwd:      lease.Folder(req.workdir),
-		Env:      lease.Env,
-		Pty:      req.pty && !ptyOff,
-		Persist:  req.persist,
-		Deliver:  send,
-		Notify:   notify,
-		Patterns: watch,
-		Vars:     tools.SessionVars(call),
-		Task:     cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID),
-		Call:     call.ToolCallID,
+		Config:      cfg,
+		Session:     call.SessionID,
+		Command:     command,
+		Cwd:         lease.Folder(req.workdir),
+		Env:         lease.Env,
+		Pty:         req.pty && !ptyOff,
+		Persist:     req.persist,
+		Deliver:     send,
+		Notify:      notify,
+		Patterns:    watch,
+		Vars:        tools.SessionVars(call),
+		Task:        cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID),
+		DataUse:     hooks.TurnOf(ctx).DataUse,
+		Call:        call.ToolCallID,
+		Attribution: attribution(call.Env.Delegated),
 	})
 	if err != nil {
 		return failure(terminal.RedactError(fmt.Sprintf("Failed to start background process: %s", err)), -1, "")
@@ -103,4 +106,24 @@ func (r *registrant) background(ctx context.Context, call *tools.Call, lease *te
 		out.WatchPatterns = watch
 	}
 	return tools.JSON(out)
+}
+
+// Most characters of a subagent's task an attribution quotes
+const attributedGoal = 120
+
+// Line naming the subagent that starts a process and its task, which the notices of the process carry once they reach the agent that
+// delegated to it. Empty for a process of a session of its own
+func attribution(delegated *tools.Delegated) string {
+	if delegated == nil {
+		return ""
+	}
+	line := "Started by subagent " + delegated.ID
+	if delegated.Delegation != "" {
+		line += " of delegation " + delegated.Delegation
+	}
+	line += "."
+	if goal := strs.Fit(strs.Line(delegated.Goal), attributedGoal, "..."); goal != "" {
+		line += " Task: \"" + goal + "\""
+	}
+	return line
 }

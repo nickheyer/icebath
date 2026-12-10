@@ -14,6 +14,7 @@ import (
 // The word index covers a tool result up to the host's ToolContentPrefix characters and every other message whole, so the store and
 // the host name one limit: a word past the limit of a tool result is in the index only for the message that is not a tool result
 func TestWordIndexKeepsTheHostToolPrefix(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	session := authoritySession(t, st)
 	long := "headword " + strings.Repeat("x ", sessions.ToolContentPrefix) + "tailword"
@@ -66,6 +67,7 @@ func indexedRowIDs(t *testing.T, st *store, table string) []int64 {
 // detach leaves it in place. The declared search fragments are the statements that each index makes again (upstream
 // test_fts_trigger_subsets_match_the_ddl)
 func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	if err := registerFunctions(); err != nil {
 		t.Fatal(err)
@@ -118,6 +120,7 @@ func TestEachSearchIndexMakesTheObjectsItIsDroppedBy(t *testing.T) {
 // a rebuild from the stored rows nor the backfill after the store makes the indexes again brings those rows in (upstream
 // test_fts_trigram_cron_exclusion and test_fts_trigram_subagent_exclusion)
 func TestTrigramIndexLeavesOutCronAndSubagentRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
@@ -178,6 +181,7 @@ func TestTrigramIndexLeavesOutCronAndSubagentRows(t *testing.T) {
 // the index held never meets a row it no longer reads, so the store never takes the index for damaged. A row a pending backfill has yet to
 // reach is left to the backfill
 func TestTrigramIndexFollowsTheSourceOfASession(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
@@ -222,6 +226,7 @@ func TestTrigramIndexFollowsTheSourceOfASession(t *testing.T) {
 // reason finds every trigram trigger and leaves the index as it is (upstream
 // test_missing_trigram_trigger_still_repairs_where_the_tokenizer_exists)
 func TestOpenRemakesTheTrigramIndexOnceForAMissingTrigger(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
@@ -281,6 +286,7 @@ func TestOpenRemakesTheTrigramIndexOnceForAMissingTrigger(t *testing.T) {
 // being a tool result and leave it out again as it becomes one (upstream test_fts_tool_write_bounds and
 // test_strict_integrity_probe_survives_tool_row_churn)
 func TestWordIndexBoundsToolRowsThroughEveryChange(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
 	write(`INSERT INTO sessions (id, profile, source, started_at) VALUES ('bounds', 'default', 'cli', 1)`)

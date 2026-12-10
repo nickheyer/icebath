@@ -11,6 +11,7 @@ import (
 // asked runs at that generation under the epoch, proven by the claim of its scope. A claim whose head moved reserves nothing, and a
 // reservation the store refuses leaves the input queued and the generation where it was
 func TestClaimTurnClaimsReservesAndAdoptsInOneWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	l, facet := ledger{st}, executions{st}
@@ -66,6 +67,7 @@ func TestClaimTurnClaimsReservesAndAdoptsInOneWrite(t *testing.T) {
 // A turn no admission holds moves the generation of its session by one and registers its execution there in one write, refuses while
 // another turn of the conversation runs, and runs past a turn cut short
 func TestStartTurnMovesTheGenerationAndRegisters(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	l, facet := ledger{st}, executions{st}

@@ -101,6 +101,7 @@ func storedSameKeys(ids ...int64) []sessions.PageKey {
 // and leave out a message whose newest row of any kind was taken back; a newer model-only row keeps a message shown. The reactions of the
 // rows come with them (upstream display_generations and its drop_removed dedupe)
 func TestGenerationsFoldTheLineageByUID(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root, tip := storedSession(t, st, nil), storedSession(t, st, nil)
@@ -150,6 +151,7 @@ func TestGenerationsFoldTheLineageByUID(t *testing.T) {
 // place is where the cursor's message shows now, so a stale position is corrected, and a cursor whose message was taken back keeps its
 // position (upstream transcript_segment_page and segment_page_messages)
 func TestSegmentPageKeysetsBySlot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -215,6 +217,7 @@ func TestSegmentPageKeysetsBySlot(t *testing.T) {
 // finds its live copy, the next page skips nothing and shows nothing twice, and the key of a copy holds the first row stored of its message
 // (upstream test_a_compaction_between_the_cursor_lookup_and_the_page_read_skips_nothing)
 func TestSegmentPageFollowsACompaction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	list := []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, "question 1"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "answer 1"),
 		plainMessage(sessionsv1.Role_ROLE_USER, "question 2"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "answer 2"),
@@ -308,6 +311,7 @@ func storedHeldIDs(found map[int64][]*sessionsv1.Message) map[int64][]int64 {
 // segment, folded and taken back in the tip, and a later copy, which an earlier shown row never holds (upstream
 // test_the_handoff_lookup_finds_what_one_join_over_the_shown_rows_found)
 func TestHandoffRowsFindWhatOneJoinFinds(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root, tip := storedSession(t, st, nil), storedSession(t, st, nil)
@@ -375,6 +379,7 @@ func TestHandoffRowsFindWhatOneJoinFinds(t *testing.T) {
 // Over a long segment the lookup finds the one carrier among every shown row, and the shown row holds its own whole body (upstream
 // test_the_handoff_lookup_for_every_row_of_a_long_segment_stays_linear and test_an_ordinary_shown_row_is_read_for_its_id_uid_and_flag_only)
 func TestHandoffRowsOverALongSegment(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -407,6 +412,7 @@ func TestHandoffRowsOverALongSegment(t *testing.T) {
 // themselves, and the reactions of what it found. A large ordinary row is never read whole a second time (upstream
 // test_the_handoff_lookup_for_every_row_of_a_long_segment_stays_linear and test_an_ordinary_shown_row_is_read_for_its_id_uid_and_flag_only)
 func TestHandoffRowsReadBodiesOfHoldersAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -466,6 +472,7 @@ func TestHandoffRowsReadBodiesOfHoldersAlone(t *testing.T) {
 // transcript read, as a resume reads it, and the calls and the stored text stay (upstream _strip_stale_tool_call_markers in
 // display_generations and segment_page_messages, and test_sql_paged_rows_get_the_resumes_normalization_across_a_page_edge)
 func TestStoredReadsBlankABareToolMarker(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -501,6 +508,7 @@ func TestStoredReadsBlankABareToolMarker(t *testing.T) {
 // one by its stored text among the copies without a uid alone, in id order (upstream transcript_handoffs_shown_before and
 // test_a_handoff_shown_before_a_slot_is_found_by_its_uid)
 func TestHandoffsBeforeFindHeldCopies(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := storedSession(t, st, nil)
@@ -558,6 +566,7 @@ func TestHandoffsBeforeFindHeldCopies(t *testing.T) {
 // The calls before a row are the calls with their uids of the newest assistant rows that call tools, over every segment and every
 // visibility, nearest first and at most the limit, CallsLimit when none is named (upstream transcript_tool_calls_before)
 func TestCallsBeforeReadNearestFirst(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root, tip := storedSession(t, st, nil), storedSession(t, st, nil)
@@ -609,6 +618,7 @@ func TestCallsBeforeReadNearestFirst(t *testing.T) {
 // A cursor's counts tell an append from every other change: the session's own active rows count up to the cursor, the other segments'
 // active rows count whole, every row that is not active counts, and the revisions add up (upstream transcript_cursor_state)
 func TestCursorStateCountsTheLineage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	root, tip := storedSession(t, st, nil), storedSession(t, st, nil)
@@ -663,6 +673,7 @@ func TestCursorStateCountsTheLineage(t *testing.T) {
 // The transcript of a subagent session reads its resume lineage, and every other session reads itself alone, so a session reserved for a
 // subagent never reads its parent's earlier segments as its own (upstream transcript_lineage_ids)
 func TestTranscriptLineageOfASubagent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := ownedTestSession(t, st)

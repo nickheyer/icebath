@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -548,7 +549,9 @@ func checkEntry(model string, value any) error {
 
 // Fields an entry of limits and abilities sets
 var overrideFields = []string{modelsconfig.OverrideContext, modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning,
-	modelsconfig.OverrideCaching, modelsconfig.OverrideAnswer, modelsconfig.OverrideDeveloper}
+	modelsconfig.OverrideCaching, modelsconfig.OverrideAnswer, modelsconfig.OverrideDeveloper, modelsconfig.OverrideStopCut,
+	modelsconfig.OverrideCapField, modelsconfig.OverrideSystemRole, modelsconfig.OverrideCacheKey, modelsconfig.OverrideStreamUsage,
+	modelsconfig.OverrideUnsupported}
 
 // Why a field of an entry of limits and abilities can't take the value
 func checkField(field string, value any) error {
@@ -560,10 +563,26 @@ func checkField(field string, value any) error {
 		if n, ok := config.Whole(value); !ok || n < 0 {
 			return errors.New("The context window is a whole number of tokens.")
 		}
-	case modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning, modelsconfig.OverrideCaching,
-		modelsconfig.OverrideAnswer, modelsconfig.OverrideDeveloper:
+	case modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning:
+		if _, ok := models.Flag(value); !ok {
+			return fmt.Errorf("%s takes true or false.", field)
+		}
+	case modelsconfig.OverrideCaching, modelsconfig.OverrideAnswer, modelsconfig.OverrideDeveloper, modelsconfig.OverrideStopCut,
+		modelsconfig.OverrideCacheKey, modelsconfig.OverrideStreamUsage:
 		if _, ok := value.(bool); !ok {
 			return fmt.Errorf("%s takes true or false.", field)
+		}
+	case modelsconfig.OverrideCapField:
+		if text, _ := value.(string); text != modelsconfig.CapTokens && text != modelsconfig.CapCompletion {
+			return fmt.Errorf("%s takes %s or %s.", field, modelsconfig.CapTokens, modelsconfig.CapCompletion)
+		}
+	case modelsconfig.OverrideSystemRole:
+		if text, _ := value.(string); text != modelsconfig.RoleSystem && text != modelsconfig.RoleDeveloper {
+			return fmt.Errorf("%s takes %s or %s.", field, modelsconfig.RoleSystem, modelsconfig.RoleDeveloper)
+		}
+	case modelsconfig.OverrideUnsupported:
+		if _, ok := models.Params(value); !ok {
+			return fmt.Errorf("%s takes a list of request parameter names, none of them empty.", field)
 		}
 	default:
 		return fmt.Errorf("%s is not something a limit sets. A limit sets %s.", field, strings.Join(overrideFields, ", "))

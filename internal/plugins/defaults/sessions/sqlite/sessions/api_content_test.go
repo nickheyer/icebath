@@ -11,6 +11,7 @@ import (
 // revision. Another text, another role, a rewound row, a row of another session and a row id below 1 change nothing (upstream
 // test_message_verbs_contract.py:138)
 func TestSetSentStampsOneUserRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "u1"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "a1"}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "u2"})
@@ -56,6 +57,7 @@ func TestSetSentStampsOneUserRow(t *testing.T) {
 // The stamp addresses its row, so an older user row with the same text keeps its own sent text, and an id the session does not hold and a
 // row a compaction folded change nothing (upstream test_api_content_row_addressed_backfill.py)
 func TestSetSentLeavesEveryOtherRowAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "ok", Sent: "ok\n\nTURN-1"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "reply"}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "ok"})
@@ -81,6 +83,7 @@ func TestSetSentLeavesEveryOtherRowAlone(t *testing.T) {
 // The sent text is stored as UTF-8: a lone surrogate a scraped page left in it, which reaches Go as its three bytes, becomes the replacement
 // character, and the stamp lands (upstream test_set_latest_user_api_content_survives_lone_surrogate)
 func TestSetLatestSentStoresALoneSurrogateAsText(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "turn text"})
 	if changed, err := st.SetLatestSent(t.Context(), id, "turn text", "scraped \xed\xa0\xb5 price"); err != nil || !changed {
 		t.Fatalf("SetLatestSent = %v, %v", changed, err)
@@ -92,6 +95,7 @@ func TestSetLatestSentStoresALoneSurrogateAsText(t *testing.T) {
 
 // The positional stamp lands on the newest active user row only while it holds the text, so an older row with the same text keeps its own
 func TestSetLatestSentStampsTheNewestUserRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "ok"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "sure"}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "next"})
@@ -113,6 +117,7 @@ func TestSetLatestSentStampsTheNewestUserRow(t *testing.T) {
 // A stamp with an empty sent text clears the sidecar the way insert stores none, so the column holds NULL and a copy insert stores of the
 // row holds the same value
 func TestSetSentStoresAnEmptySentTextAsNone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "u", Sent: "u [api]"})
 	row := pruneRows(t, st, id, sessions.Model)[0]

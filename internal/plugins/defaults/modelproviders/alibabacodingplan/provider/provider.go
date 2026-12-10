@@ -3,6 +3,7 @@ package provider
 import (
 	alibabacodingplanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibabacodingplan/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 type specs struct{}
@@ -27,6 +28,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{alibabacodingplanconfig.CodingPlanAPIKeyEnv, alibabacodingplanconfig.DashScopeAPIKeyEnv},
 		Aliases:            []string{"alibaba_coding", "alibaba-coding", "dashscope-coding", "alibaba_coding_plan"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 	}, {
 		Name:               alibabacodingplanconfig.CNName,
 		Shape:              shape,
@@ -42,5 +44,6 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{alibabacodingplanconfig.CodingPlanCNAPIKeyEnv, alibabacodingplanconfig.CodingPlanAPIKeyEnv, alibabacodingplanconfig.DashScopeAPIKeyEnv},
 		Aliases:            []string{"alibaba-coding-cn", "dashscope-coding-cn"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 	}}
 }

@@ -130,8 +130,8 @@ type desk struct {
 	// from a window that later closed, for the summary that the app shows when it quits (parting.go)
 	home, here string
 	visited    visits
-	// tipping reports whether a window has shown the long tool tip, or started to show it, since the app opened (tips.go)
-	tipping bool
+	// tipped marks each tip a window showed, or began to show, in a profile since the app opened (tips.go)
+	tipped map[shownTip]bool
 	// Name of this computer, which tells a process here from one on another computer
 	host string
 }

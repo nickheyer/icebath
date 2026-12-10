@@ -2,7 +2,6 @@ package models
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/models"
@@ -103,13 +102,14 @@ func priced(pricing map[string]any) *provider.Price {
 	amount := func(key string) string {
 		entry, _ := pricing[key].(map[string]any)
 		decimal := strings.TrimSpace(text(entry["price_per_m_decimal"]))
-		if n, err := strconv.ParseFloat(decimal, 64); err == nil && n >= 0 {
+		if _, ok := models.Rate(decimal); ok {
 			return decimal
 		}
 		return ""
 	}
 	price := provider.Price{Input: amount("prompt"), Output: amount("completion"), CacheRead: amount("input_cache_read"),
-		CacheWrite: amount("input_cache_write"), URL: "https://novita.ai/pricing", Version: models.FromProvider}
+		CacheWrite: amount("input_cache_write"), CacheWriteLong: amount("input_cache_write_1h"), URL: "https://novita.ai/pricing",
+		Version: models.FromProvider}
 	if price.Input == "" && price.Output == "" {
 		return nil
 	}

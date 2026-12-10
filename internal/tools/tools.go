@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,12 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -109,6 +112,12 @@ type Def struct {
 	Untrusted bool
 	// The tool is polled, so calling it again with the same arguments is no sign of being stuck
 	Polls bool
+	// The tool drives a live screen, such as a browser or the desktop, so a call repeated with the same result is no sign of being stuck
+	Live bool
+	// Keys of a JSON result a run again changes, dotted inside an object, such as kernel.execution_count, left out when results compare
+	Volatile []string
+	// Cap of a turn a call counts against, one of the Cap names, and how many it counts. nil for a tool whose calls count against none
+	Counted func(args map[string]any) (string, int)
 	// Longest a call may take when longer than the agent's own limit, for a tool with a budget of its own. Negative for a tool that
 	// watches its own liveness and is given no limit. Such a call runs alone
 	Timeout time.Duration
@@ -136,7 +145,28 @@ type Def struct {
 	// object they are. A read takes these declarations from the tools and hands them to the store, which names no tool. Nothing declared for
 	// most tools
 	Preview Preview
+	// A reply whose calls all go to tools that take no step, such as code that calls other tools itself, gives the turn its step back
+	Stepless bool
+	// The tool works with no skill, so the skills index names it as a first resort
+	Basic bool
+	// Name of the extension whose code registered the tool, empty for every other tool
+	Extension string
+	// Folders a call that did not fail worked in, such as the checkouts a command ran in. None for a tool on a container or remote machine
+	Worked func(env *Env, args map[string]any, result string) []string
+	// Decides before the run whether a call may go, for calls of one reply asked about together. false when it can't be decided ahead
+	Prepare func(ctx context.Context, call *Call) (Prepared, bool)
+	// Line a pruned result is kept as, from the call's arguments, the result, its characters and its lines. nil keeps the general line
+	Summary func(args map[string]any, content string, length, lines int) string
+	// The session's requests carry the tool from an earlier turn though this turn's tools left it out (Refit), so it runs only while the
+	// session may use it now
+	carried bool
 }
+
+// Caps of a turn's calls that a tool's Counted counts a call against
+const (
+	CapSearches  = "searches"
+	CapSubagents = "subagents"
+)
 
 // How a read of a transcript that asks for previews treats the results of a tool. A result longer than the preview length is cut inside the
 // store to its first characters and marked cut, and the whole of it is read back one message at a time. A result of a tool that declares
@@ -292,6 +322,31 @@ type Call struct {
 	// Tells the user how far a long call got: progress out of total, total nil when not known, and what it is doing now. nil where
 	// nobody watches
 	Progress func(progress float64, total *float64, message string)
+	// Approval decided for the call before it ran, by the tool's Prepare. nil asks as it runs
+	Prepared *Prepared
+	// How the source of the result lets its data be used, such as no_training or zero_retention, which a request carrying it honours
+	DataUse []string
+	// What each middleware that changed the call's arguments did, in order, which the hooks set on tool calls hear as its middleware trace
+	Trace []map[string]any
+	// The tools host refused the call before its tool ran: a hook by its own block or by an approval it asked for that was refused, or Screen
+	Refused bool
+	// Checks the arguments the pre_tool_call hooks left before the tool runs, a refusal standing as the result. nil checks nothing
+	Screen func(args map[string]any) *Screened
+}
+
+// A Screen's refusal: the result the model reads, and the error type and message post_tool_call hears
+type Screened struct {
+	Result, Type, Message string
+}
+
+// Adds the data use limits given to those of the call, each once and blanks left out, sorted
+func (c *Call) Uses(more ...string) {
+	for _, use := range more {
+		if use = strings.TrimSpace(use); use != "" && !slices.Contains(c.DataUse, use) {
+			c.DataUse = append(c.DataUse, use)
+		}
+	}
+	slices.Sort(c.DataUse)
 }
 
 type Env struct {
@@ -302,9 +357,9 @@ type Env struct {
 	Approve func(ctx context.Context, action, reason string) error
 	// Asks as Approve does, with the options of the gate, such as asking every time
 	Gate func(ctx context.Context, gate Gate) error
-	// Checks a shell command against the approval rules before it runs, asking the user when they flag it. Isolated for a backend whose
-	// commands can't reach this machine, where only the always-deny patterns apply
-	Command func(ctx context.Context, command string, isolated bool) Verdict
+	// Checks a shell command against the approval rules before it runs, asking the user when they flag it. Cwd is the folder the command
+	// starts in, empty when not known. Isolated for a backend whose commands can't reach this machine, where only the always-deny patterns apply
+	Command func(ctx context.Context, command, cwd string, isolated bool) Verdict
 	// Asks the user the questions and waits for the answers, nil where no one can be asked
 	Clarify func(ctx context.Context, questions []Question) (Reply, error)
 	// Helper models of the session's profile, routed from its main model. nil where no session runs
@@ -320,6 +375,13 @@ type Env struct {
 	// Where a session of a chat app talks, the chat and the user, which the commands the session runs are told of: for a subagent that
 	// of the session that delegated to it. nil or empty for a session of no chat app
 	Peer *sessionsv1.Peer
+	// Who wrote the message the turn answers, zero for the person at the window
+	Author Author
+	// The turn answers a notice icebath sent the session itself, such as the end of a background process or of a delegation, rather than
+	// anyone's message
+	Notice bool
+	// Records the folders a call that did not fail worked in, nil where nothing records them
+	Worked func(dirs []string)
 	// The turn answers one query and the session ends, such as a one-shot run of the command line: what tools wait on to set up gets
 	// longer
 	OneShot bool
@@ -413,8 +475,12 @@ type Delegated struct {
 	Parent string
 	// Its id in the spawn tree, such as sa-0-1a2b3c4d
 	ID string
+	// Delegation it runs in, whose live transcripts show its work, such as deleg_1a2b. Empty where none was recorded
+	Delegation string
 	// How deep it nests: 1 for a child of a session of its own
 	Depth int
+	// Task it was given, as the agent that delegated wrote it
+	Goal string
 	// Background processes of the session handed over to the parent so far, and records one more, which the parent hears the end of in its
 	// place
 	Handoffs func() int
@@ -450,6 +516,92 @@ type Notice struct {
 	Text string
 	// Short line the user sees for it, none when empty
 	Title string
+	// What it tells of, which a surface shows it by: process_complete, async_delegation_complete, heartbeat or internal_notification
+	Kind string
+	// A notice of the same key still waiting is replaced by this one, such as heartbeat:<process> for the ticks of one process
+	Key string
+	// An early warning about background work rather than its result, whose turn a surface that hides warnings runs without showing it
+	Diagnostic bool
+	// A result the session asked to hear of and carries on from, such as a process that exited, so it runs as a turn while nobody watches
+	Resumes bool
+	// A delegation whose subagent failed, which wakes the session while nobody watches so it can dispatch again or report
+	Wakes bool
+	// Output of a running process since its last heartbeat, nil for any other notice
+	Beat *Beat
+	// Data use limits of what the text tells, such as the work of subagents that read a connector's data, which its row in the session keeps
+	DataUse []string
+}
+
+// Most characters of output a heartbeat carries, its newest
+const beatChars = 2000
+
+// One heartbeat of a background process that still runs: the output it printed since the last one
+type Beat struct {
+	// Id of the process and its command as the model is shown it
+	Process, Command string
+	// Number of the heartbeat and the seconds to the next one
+	Seq, Interval int
+	// How long the process has run
+	Elapsed time.Duration
+	// Newest output, and the characters of older output left out before it
+	Output  string
+	Omitted int
+	// Line saying who started the process when the agent hearing of it did not, such as the subagent that did. Empty for its own
+	Attribution string
+}
+
+// What the model reads of the heartbeat, with the line that says who started the process, if any
+func (b Beat) Text(attribution string) string {
+	output := b.Output
+	if b.Omitted > 0 {
+		output = fmt.Sprintf("...(%d earlier characters omitted)\n%s", b.Omitted, output)
+	}
+	if attribution = strings.TrimSpace(attribution); attribution != "" {
+		attribution += "\n"
+	}
+	return fmt.Sprintf("[Background process %s heartbeat #%d: still running after %s (next in %ds when there is new output, and you will also be "+
+		"told when it exits).\n%sCommand: %s\nOutput since last heartbeat:\n%s]", b.Process, b.Seq, beatAge(b.Elapsed), b.Interval, attribution,
+		b.Command, output)
+}
+
+// Two heartbeats of a process that waited in turn as one, the later one with the output of both cut the same way, every character either
+// left out counted. A later heartbeat that was cut itself keeps none of the earlier output
+func JoinBeats(earlier, later Beat) Beat {
+	joined := later
+	if later.Omitted > 0 {
+		joined.Output, joined.Omitted = beatTail(later.Output, earlier.Omitted+utf8.RuneCountInString(earlier.Output)+later.Omitted)
+	} else {
+		joined.Output, joined.Omitted = beatTail(earlier.Output+later.Output, earlier.Omitted)
+	}
+	return joined
+}
+
+// Output cut to its newest beatChars characters, with the count of those left out before it
+func beatTail(output string, omitted int) (string, int) {
+	if n := utf8.RuneCountInString(output); n > beatChars {
+		return strs.Tail(output, beatChars), omitted + n - beatChars
+	}
+	return output, omitted
+}
+
+// How long a process has run in its largest units: 45s, 18m, 18m5s, 2h, 2h3m
+func beatAge(elapsed time.Duration) string {
+	seconds := int(max(elapsed, 0) / time.Second)
+	if seconds < 60 {
+		return strconv.Itoa(seconds) + "s"
+	}
+	minutes, seconds := seconds/60, seconds%60
+	if minutes < 60 {
+		if seconds > 0 {
+			return fmt.Sprintf("%dm%ds", minutes, seconds)
+		}
+		return strconv.Itoa(minutes) + "m"
+	}
+	hours, minutes := minutes/60, minutes%60
+	if minutes > 0 {
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	}
+	return strconv.Itoa(hours) + "h"
 }
 
 type Registrant interface {
@@ -541,10 +693,79 @@ type Registry struct {
 	registrants []Registrant
 	// Host the registry is nested in, nil for one of no host
 	host *Tools
+	// Listeners of the notes Announce tells, which Hear adds
+	live listeners
+	// Changes Generation saw in the tools the registrants offer, reprobes counted among them
+	changes atomic.Uint64
+	// Mark of the tools the registrants offered when Generation last looked
+	marking sync.Mutex
+	marked  [sha256.Size]byte
 }
 
 func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
+}
+
+// Count that moves with every registrant registered, every change of the tools the registrants offer, such as an MCP server that
+// connected, left or changed a tool, and every Reprobe
+func (r *Registry) Generation() uint64 {
+	root := r.root()
+	mark := root.offeredMark()
+	root.marking.Lock()
+	if mark != root.marked {
+		root.marked = mark
+		root.changes.Add(1)
+	}
+	root.marking.Unlock()
+	return root.registrations() + root.changes.Load()
+}
+
+// Name of every tool the registrants offer, before checks, settings or profiles leave any out
+func (r *Registry) Registered() map[string]bool {
+	names := map[string]bool{}
+	for _, def := range r.root().Tools() {
+		if def.Schema != nil && def.Handler != nil {
+			names[def.Name] = true
+		}
+	}
+	return names
+}
+
+// Moves Generation as an explicit reload of the tools asks, so what their checks say now counts as a change of the tools, such as a tool
+// whose check lets it run since
+func (r *Registry) Reprobe() {
+	r.root().changes.Add(1)
+}
+
+// Registrants of the registry and of the registries nested in it
+func (r *Registry) registrations() uint64 {
+	n := uint64(len(r.registrants))
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			n += nested.registrations()
+		}
+	}
+	return n
+}
+
+// Mark of the tools the registrants offer, the same whatever order they give them in
+func (r *Registry) offeredMark() [sha256.Size]byte {
+	defs := r.Tools()
+	sums := make([][sha256.Size]byte, len(defs))
+	for i, def := range defs {
+		schema, err := json.Marshal(def.Schema)
+		if err != nil {
+			schema = []byte(err.Error())
+		}
+		identity := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00", def.Name, def.Toolset, def.Profile, def.MCP, def.Extension, def.Search)
+		sums[i] = sha256.Sum256(append([]byte(identity), schema...))
+	}
+	slices.SortFunc(sums, func(a, b [sha256.Size]byte) int { return bytes.Compare(a[:], b[:]) })
+	whole := sha256.New()
+	for _, sum := range sums {
+		whole.Write(sum[:])
+	}
+	return [sha256.Size]byte(whole.Sum(nil))
 }
 
 func (r *Registry) Tools() []Def {
@@ -791,15 +1012,37 @@ func (r *Registry) Run(ctx context.Context, def Def, call *Call) string {
 	if def.Name == CallTool {
 		return r.bridged(call, func(def Def, inner *Call) string { return r.Run(ctx, def, inner) })
 	}
-	budget := BudgetFor(call.Env.Config, call.Env.Window)
-	result := strings.ToValidUTF8(r.run(ctx, def, call), "�")
-	if result == "" {
-		return "(no output)"
+	return Kept(def, call, r.Whole(ctx, def, call))
+}
+
+// Runs the call on the tool as Run does, the result whole: nothing of it saved aside, which the caller leaves to Kept once it read the
+// result, such as to compare it with the results of earlier calls. A tool_call runs each tool it names through Run
+func (r *Registry) Whole(ctx context.Context, def Def, call *Call) string {
+	if def.Name == CallTool {
+		return r.Run(ctx, def, call)
 	}
+	if result := strings.ToValidUTF8(r.run(ctx, def, call), "�"); result != "" {
+		return result
+	}
+	return "(no output)"
+}
+
+// The session's copy of the result of the call Whole ran: the result when it fits the share of the model's context one result of the tool
+// may take, otherwise a block pointing at the file it was saved to, with its start
+func Kept(def Def, call *Call, result string) string {
+	budget := BudgetFor(call.Env.Config, call.Env.Window)
 	return Spill(call.Env, result, def.Name, call.ToolCallID, budget.Threshold(def), budget.Preview)
 }
 
 func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
+	// A tool only a pin of the session's tools still carries never runs while its check, its settings or its profile say no, such as a tool
+	// whose setting was turned off after the requests first carried it
+	if def.carried && call.Env != nil && call.Env.Config != nil {
+		if why := r.root().lacked(call.Env, def); why != "" {
+			call.Refused = true
+			return ErrorResult(errors.New(why))
+		}
+	}
 	if err := parse(def, call); err != nil {
 		return ErrorResult(err)
 	}
@@ -813,6 +1056,7 @@ func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 			// A value the vault filled into a page never reaches the model, whatever echoes it
 			result := redact.Filled(call.Env.Config.Profile(), def.Handler(ctx, call))
 			r.Finished(call, result)
+			worked(def, call, result)
 			return result
 		})
 	}
@@ -836,6 +1080,16 @@ func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 		}
 	}
 	return inner(ctx)
+}
+
+// Hands the folders a call that did not fail worked in to what records them for the session, nothing when no one records them
+func worked(def Def, call *Call, result string) {
+	if def.Worked == nil || call.Env == nil || call.Env.Worked == nil || Failed(result) {
+		return
+	}
+	if dirs := def.Worked(call.Env, call.Args, result); len(dirs) > 0 {
+		call.Env.Worked(dirs)
+	}
 }
 
 // Registry every registrant of the host is in, this one for a registry of no host
@@ -1065,13 +1319,17 @@ func Unwrapped(result string) string {
 const repeatLead = "[icebath note: this result is byte-identical to the "
 
 // Note the model is handed in place of a result byte-identical to one it got earlier in the turn: the tool, the call that got the first,
-// empty when not known, and the arguments of the call
-func Repeated(tool, first, args string) string {
+// empty when not known, the arguments of the call, and the file the first result was saved to, empty when it was kept whole
+func Repeated(tool, first, args, spilled string) string {
 	ref := ""
 	if first != "" {
 		ref = fmt.Sprintf(" (tool_call_id %s)", first)
 	}
-	return fmt.Sprintf(repeatLead+"%s result earlier this turn%s. Refer to that result. It has not changed. Args: %s]", tool, ref, args)
+	note := fmt.Sprintf(repeatLead+"%s result earlier this turn%s. Refer to that result. It has not changed. Args: %s]", tool, ref, args)
+	if spilled != "" {
+		note += fmt.Sprintf("\n[The referenced result was persisted to: %s — page through it with read_file if you need the full content.]", spilled)
+	}
+	return note
 }
 
 // Whether a result is the note Repeated hands the model in place of one it got before

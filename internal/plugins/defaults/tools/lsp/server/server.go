@@ -60,7 +60,7 @@ func (s *service) Status(ctx context.Context, request *lspv1.StatusRequest) (*ls
 	for _, srv := range report.Servers {
 		response.Servers = append(response.Servers, &lspv1.Server{Id: srv.ID, Description: srv.Description, Extensions: srv.Extensions, State: srv.State,
 			Path: srv.Path, Install: srv.Install, Installable: srv.Installable, Added: srv.Added, Command: srv.Command, UntrustedSafe: srv.UntrustedSafe,
-			Running: srv.Running, Failed: srv.Failed, Skipped: srv.Skipped, Retry: srv.Retry})
+			Running: srv.Running, Failed: srv.Failed, Skipped: srv.Skipped, Retry: srv.Retry, StandsInFor: srv.StandsInFor, Declined: srv.Declined})
 	}
 	return response, nil
 }

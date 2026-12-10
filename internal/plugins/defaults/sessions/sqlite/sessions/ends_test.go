@@ -45,6 +45,7 @@ func endsOneWrite(t *testing.T, st *store, what string, call func()) {
 // stale_epoch and change nothing. The reads answer the stored record and every close ordered by session (upstream
 // test_viewer_close_writes_are_one_write, test_a_stale_owner_cannot_delete_a_stored_close)
 func TestViewerClosesAreStoredAndForgottenUnderTheFence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	st, _ := openTestStore(t, dir)
@@ -103,6 +104,7 @@ func TestViewerClosesAreStoredAndForgottenUnderTheFence(t *testing.T) {
 // neither the session nor the target has a live worker. A close without a receipt stays, settled work holds nothing back, and a stale
 // epoch forgets nothing (upstream forget_finished_closes, _FINISHED_CLOSES_SQL)
 func TestForgetFinishedViewerClosesDropsOnlyFinishedOnes(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "owner")
@@ -156,6 +158,7 @@ func TestForgetFinishedViewerClosesDropsOnlyFinishedOnes(t *testing.T) {
 // The ledger status of a key is the status of an unsettled input sent to it, else the status of an unsettled worker on it, and empty
 // when the key has neither or names no session (upstream pending_ledger_status, _CANONICAL_PENDING_SQL)
 func TestPendingLedgerStatusReadsUnsettledWork(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	for _, id := range []string{"quiet", "settled", "queued", "both", "worker"} {
@@ -178,6 +181,7 @@ func TestPendingLedgerStatusReadsUnsettledWork(t *testing.T) {
 // The pending probe seeks the live rows of the session in the session and status index of each table, so a session with a long settled
 // history is answered without reading that history (upstream test_pending_and_idle_probes_do_not_scan_finished_history)
 func TestPendingProbeReadsOnlyLiveRows(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	rows, err := readDB(t, st).QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+pendingProbe, "s")
 	if err != nil {
@@ -215,6 +219,7 @@ func TestPendingProbeReadsOnlyLiveRows(t *testing.T) {
 // test_end_unless_ledger_busy_refuses_while_work_is_pending, test_end_unless_ledger_busy_is_one_write, _end_unless_ledger_busy,
 // local_lineage_owner, _end_and_bump)
 func TestEndUnlessLedgerBusyWaitsForTheLedger(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	ended := func(id string) string {
@@ -345,6 +350,7 @@ func endsBumpRefused(t *testing.T, st *store, refused bool) {
 // test_end_after_settlement_ends_only_a_settled_quiet_session, test_end_after_settlement_answers_false_on_a_stale_epoch,
 // test_end_after_settlement_is_one_write, finalize_webhook)
 func TestEndAfterSettlementEndsOnlyASettledQuietSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	st, _ := openTestStore(t, dir)

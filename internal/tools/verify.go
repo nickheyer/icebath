@@ -92,6 +92,8 @@ type Ending struct {
 	Final string
 	// Files the turn's writes landed in, sorted
 	Changed []string
+	// Data use limits of the content the turn's model read, which the answer may carry
+	DataUse []string
 }
 
 // Registrant that may send the agent back once more before a turn that changed code ends, after the verification evidence said nothing

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -51,6 +52,13 @@ type entry struct {
 	FailureResetsAt *float64 `json:"failure_resets_at,omitempty"`
 	// How the subagent may be continued, absent when it completed or a person stopped it
 	ResumeMode string `json:"resume_mode,omitempty"`
+	// The automatic resume its stop promised it, and why the automatic resumes of it gave up, each absent when none
+	AutoResume *autoPromise `json:"auto_resume,omitempty"`
+	AutoGaveUp string       `json:"auto_gave_up,omitempty"`
+	// It is listed while it waits for an automatic resume, and an automatic resume of it was cancelled before it started, so the parent is
+	// told nothing of this run
+	WaitingToResume bool `json:"waiting_to_resume,omitempty"`
+	UnstartedAuto   bool `json:"unstarted_auto,omitempty"`
 	// Whether the final answer satisfied the output schema of its task, after how many correction turns, and what failed
 	SchemaValid   *bool    `json:"schema_valid,omitempty"`
 	SchemaRetries int      `json:"schema_retries,omitempty"`
@@ -80,6 +88,15 @@ type entry struct {
 	cost float64
 	// Summary as the files and memory of the profile keep it, its secrets always masked
 	forced string
+}
+
+// The automatic resume a stopped subagent was promised: at a time or once icebath is back up, the attempt it is, and when the automatic
+// resumes give up. Times are seconds since the epoch
+type autoPromise struct {
+	At        *float64 `json:"at,omitempty"`
+	OnBoot    bool     `json:"on_boot,omitempty"`
+	Attempt   int      `json:"attempt"`
+	GivesUpAt float64  `json:"gives_up_at,omitempty"`
 }
 
 type usage struct {
@@ -285,21 +302,30 @@ func lastIndex(runes []rune, r rune) int {
 	return -1
 }
 
+// Characters of the command of a process handed to the parent, and of one a subagent left running or never read, its lines carry
+const (
+	handedCommand = 120
+	leftCommand   = 100
+)
+
 // Lines telling the parent what became of the background processes of one subagent: those handed to it, those killed with it, and those
-// that finished without the subagent reading them
-func processLines(e *entry) []string {
+// that finished without the subagent reading them. What the subagent wrote is masked as its other text is, each on its line, and an output
+// it never read is fenced
+func processLines(cfg *config.Config, e *entry) []string {
 	var lines []string
+	// The commands are cut to their start, as the parent's context budget keeps them
 	for _, h := range e.HandedOff {
 		lines = append(lines, fmt.Sprintf("Handed off to you: %s (%s). Note: %s. You own it now, and its completion notice will arrive here.", h.Process,
-			h.Command, h.Note))
+			strs.Head(strs.Line(childText(cfg, h.Command, false)), handedCommand), strs.Line(childText(cfg, h.Note, false))))
 	}
 	if len(e.Orphaned) > 0 {
 		var parts []string
 		for _, o := range e.Orphaned {
-			parts = append(parts, fmt.Sprintf("%s `%s` (%ds)", o.Process, o.Command, o.Runtime))
+			parts = append(parts, fmt.Sprintf("%s `%s` (%ds)", o.Process, strs.Head(strs.Line(childText(cfg, o.Command, false)), leftCommand),
+				o.Runtime))
 		}
 		lines = append(lines, fmt.Sprintf("Child left %d background process(es) running that were TERMINATED with it (subagent process notices never "+
-			"reach you): %s. Re-launch in this session anything you still need.", len(e.Orphaned), strings.Join(parts, ", ")))
+			"reach you): %s. Re-launch in this session anything you still need.", len(e.Orphaned), strings.Join(parts, "; ")))
 	}
 	for _, u := range e.Unread {
 		finished := "finished"
@@ -307,15 +333,33 @@ func processLines(e *entry) []string {
 			finished = fmt.Sprintf("finished (exit code %d)", *u.Code)
 		}
 		lines = append(lines, fmt.Sprintf("Child's process %s `%s` %s but the child never read its result. Output tail:\n%s", u.Process,
-			u.Command, finished, u.Tail))
+			strs.Head(strs.Line(childText(cfg, u.Command, false)), leftCommand), finished, asData(childText(cfg, u.Tail, false))))
 	}
 	return lines
 }
 
-// Errors a provider gives for a model id it doesn't know
-var modelNotFound = []string{"is not a valid model", "model not found", "model_not_found"}
+// asData returns text a subagent or its work produced inside a fence of backticks that nothing in it closes: one longer than its longest
+// run of them, three at the least
+func asData(text string) string {
+	longest, run := 0, 0
+	for _, r := range text {
+		if r != '`' {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	return fence + "\n" + text + "\n" + fence
+}
 
-// Lines warning that the subagent model of the settings was refused as an unknown model, nil when it wasn't
+// Errors a provider gives for a model id it doesn't know, the words the failover's classifier reads them by
+var modelNotFound = []string{"is not a valid model", "invalid model", "model not found", "model_not_found", "does not exist", "no such model",
+	"unknown model", "unsupported model", "no endpoints found that support tool use", "is no longer free"}
+
+// Lines warning that the subagent model of the settings was refused as an unknown model, nil when it wasn't: a subagent whose failure names
+// that model was refused for a model the provider does not know, as the failover classified it or as its words say
 func (a *Agent) modelRejected(cfg *config.Config, results []*entry) []string {
 	model := strings.ToLower(strings.TrimSpace(cfg.GetString(delegationconfig.Model)))
 	if model == "" {
@@ -323,7 +367,8 @@ func (a *Agent) modelRejected(cfg *config.Config, results []*entry) []string {
 	}
 	rejected := slices.ContainsFunc(results, func(e *entry) bool {
 		text := strings.ToLower(e.Error + " " + e.summaryText())
-		return strings.Contains(text, model) && slices.ContainsFunc(modelNotFound, func(p string) bool { return strings.Contains(text, p) })
+		return strings.Contains(text, model) && (e.FailureReason == string(provider.ReasonModelNotFound) ||
+			slices.ContainsFunc(modelNotFound, func(p string) bool { return strings.Contains(text, p) }))
 	})
 	if !rejected {
 		return nil

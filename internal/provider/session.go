@@ -8,9 +8,9 @@ import "context"
 type Session struct {
 	// Folder the session works in
 	Folder string
-	// Whether the command may run, as the session's rules and approvals decide before the agent's own commands: whether the user was
-	// asked, and nil when it may run, otherwise the refusal as the model reads it
-	Command func(ctx context.Context, command string) (bool, error)
+	// Whether the command may run from the folder, the session's when empty, as the session's rules and approvals decide before the
+	// agent's own commands: whether the user was asked, and nil when it may run, otherwise the refusal as the model reads it
+	Command func(ctx context.Context, command, cwd string) (bool, error)
 	// Whether the action may go ahead, asked through the session's approvals unless an answer of theirs or the session's mode settles it:
 	// nil when it may, otherwise the refusal as the model reads it
 	Approve func(ctx context.Context, action Action) error

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
@@ -37,8 +39,14 @@ const Source = "memory_review"
 // Most model calls of a review
 const steps = 16
 
-// How often a review held for a quiet session looks again, and a review going on is looked at for what it sent
-const tick = 2 * time.Second
+// Times a review that a turn came before is queued again before it is dropped
+const requeues = 3
+
+// Longest a turn that came before reviews waits for them to stop before it goes on
+const preemptWait = 2 * time.Second
+
+// Name of the memory tool, whose writes start the turns toward a memory review again
+const memoryTool = "memory"
 
 // Input tokens a whole review may send when the profile names no budget: a share of the model's window, at most the cap, and the budget
 // when the window is not known
@@ -71,14 +79,41 @@ type Review struct {
 	Attended bool
 }
 
-// A review the host follows: the profile it is of, the run it goes on in once it started, what stops its wait for a quiet session, and
-// what closes once it ended
+// A review the host follows: the profile it is of, what it looks at, the run it goes on in once it started, what stops its wait for a
+// quiet session, and what closes once its run ended
 type review struct {
 	Review
 	profile string
+	scope   Scope
+	focus   string
 	run     *runner.Run
 	cancel  context.CancelFunc
 	done    chan struct{}
+	// Where the requests of its run go, and whether a model server of this machine or its network serves them, once its run started
+	endpoint provider.Identity
+	local    bool
+	// Session whose turn stopped its run, empty while none did
+	preempted string
+	// Times a turn that came before had it queued again, and the session of the last such turn, which it waits to be quiet too
+	attempts int
+	after    string
+}
+
+// Closes what says the review's run ended, once, r.mu held
+func (h *review) end() {
+	select {
+	case <-h.done:
+	default:
+		close(h.done)
+	}
+}
+
+// Sessions the review waits to be quiet before its run starts: the one whose turn stopped it before, then its own
+func (h *review) waits() []string {
+	if h.after == "" || h.after == h.Session {
+		return []string{h.Session}
+	}
+	return []string{h.after, h.Session}
 }
 
 // Context the run of the review goes on in: a review whose skill changes the agent makes, one the user attends when they asked for it,
@@ -91,9 +126,17 @@ func (h *review) scoped(ctx context.Context) context.Context {
 	return ctx
 }
 
-// Counts of a session since its last review: turns since the memory tool last wrote, tool calls since skill_manage last did
+// Counts of a session toward its reviews: turns since the memory tool last wrote, tool-calling model steps since skill_manage last did, the
+// tool-calling steps of the turn running, which its end counts, and whether the turn running wrote memory
 type count struct {
-	turns, calls int
+	turns, iterations, steps int
+	wrote                    bool
+}
+
+// What a turn of the session that ended is due for, as its end decided it: a review of memory, of the skills, and whether a due review runs
+// in the background for the session
+type verdict struct {
+	memory, skills, background bool
 }
 
 // The reviews of every session, each run through the runner host on the model the review task is held to
@@ -105,6 +148,10 @@ type Reviews struct {
 	models    *models.Registry
 	mu        sync.Mutex
 	counts    map[string]*count
+	// What the end of each session's last turn decided, until the turn's end acts on it
+	decided map[string]verdict
+	// Session a compaction continued each session in, whose counts go on there
+	continued map[string]string
 	// Reviews going on, by the session they review
 	running map[string]*review
 }
@@ -112,7 +159,7 @@ type Reviews struct {
 func Register(registry *runner.Registry, toolset *tools.Registry, stores *sessions.Registry, providers *provider.Registry,
 	catalog *models.Registry) *Reviews {
 	r := &Reviews{registry: registry, tools: toolset, sessions: stores, providers: providers, models: catalog, counts: map[string]*count{},
-		running: map[string]*review{}}
+		decided: map[string]verdict{}, continued: map[string]string{}, running: map[string]*review{}}
 	registry.Register(r)
 	stores.OnRelease(r.release)
 	return r
@@ -125,23 +172,30 @@ func (*Reviews) Sources() []runner.Source {
 // Key of a setting of the review task
 func taskKey(name string) string { return auxiliary.Task{Name: memoryconfig.ReviewTask}.Key(name) }
 
-// Counts a call of the session: the memory tool and skill_manage reset what the reviews wait for, every other call counts toward a review
-// of the skills
+// Starts again what the reviews of the session wait for once a call wrote what they would: the memory tool the turns toward a memory
+// review, from the end of its turn, and skill_manage the tool-calling model steps toward a review of the skills, at once
 func (r *Reviews) Called(session, tool string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c := r.count(session)
 	switch tool {
-	case "memory":
-		c.turns = 0
+	case memoryTool:
+		r.count(session).wrote = true
 	case skills.ManageTool:
-		c.calls = 0
-	default:
-		c.calls++
+		c := r.count(session)
+		c.iterations, c.steps = 0, 0
 	}
 }
 
+// Counts a model step of the session that made tool calls, which the end of its turn counts toward a review of the skills
+func (r *Reviews) Iterated(session string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.count(session).steps++
+}
+
+// Counts of the session, those of the session a compaction continued it in, r.mu held
 func (r *Reviews) count(session string) *count {
+	session = r.key(session)
 	c := r.counts[session]
 	if c == nil {
 		c = &count{}
@@ -150,40 +204,159 @@ func (r *Reviews) count(session string) *count {
 	return c
 }
 
-// Lets go of the counts of a session closed or deleted
+// Session the counts of the session are kept under: the last a compaction continued it in, r.mu held
+func (r *Reviews) key(session string) string {
+	for next, ok := r.continued[session]; ok; next, ok = r.continued[session] {
+		session = next
+	}
+	return session
+}
+
+// Carries the counts of a session over to the session a compaction continued it in, so the turns and steps before it count toward the
+// reviews of the conversation as it goes on there
+func (r *Reviews) Continued(from, to string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, already := r.continued[from]; already || from == to || r.key(to) == from {
+		return
+	}
+	old, counted := r.counts[from]
+	due, decided := r.decided[from]
+	delete(r.counts, from)
+	delete(r.decided, from)
+	r.continued[from] = to
+	if counted {
+		c := r.count(to)
+		c.turns, c.iterations, c.steps, c.wrote = c.turns+old.turns, c.iterations+old.iterations, c.steps+old.steps, c.wrote || old.wrote
+	}
+	if _, has := r.decided[r.key(to)]; decided && !has {
+		r.decided[r.key(to)] = due
+	}
+}
+
+// Lets go of the counts of a session closed or deleted, and of the sessions continued in it. Those of a session a compaction continued
+// elsewhere live on there, and the turn of the session still ending counts there
 func (r *Reviews) release(_ context.Context, session string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, continued := r.continued[session]; continued {
+		return
+	}
 	delete(r.counts, session)
+	delete(r.decided, session)
+	var gone []string
+	for from := range r.continued {
+		if r.key(from) == session {
+			gone = append(gone, from)
+		}
+	}
+	for _, from := range gone {
+		delete(r.continued, from)
+	}
 }
 
-// Counts the finished turn and starts a review once enough turns or tool calls passed since the agent last wrote memory or a skill
-func (r *Reviews) Tick(cfg *config.Config, session string) {
+// Whether the session is one a person's turns go on in, which memory keeps and reviews: not a subagent's, nor one a run of a feature made,
+// such as a review or a scheduled job. A session that can't be looked up is not
+func (r *Reviews) Personal(ctx context.Context, cfg *config.Config, session string) bool {
+	record, err := r.record(ctx, cfg, session)
+	return err == nil && !r.fed(record.GetSource())
+}
+
+// Whether sessions of the source are a subagent's or a run's of a feature
+func (r *Reviews) fed(source string) bool {
+	return source == sessions.SourceSubagent ||
+		slices.ContainsFunc(r.registry.Host().Sources(), func(s runner.Source) bool { return s.Name == source })
+}
+
+func (r *Reviews) record(ctx context.Context, cfg *config.Config, session string) (*sessionsv1.Session, error) {
+	store, err := r.store(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return store.Get(ctx, session)
+}
+
+// The review signals the turn of the session that ended gives, decided once for the turn and kept for its end (Tick): the turn counted,
+// each review due as the profile's intervals say for the tools the turn offered, and whether a due review runs in the background for a
+// session of the source
+func (r *Reviews) Review(cfg *config.Config, session, source string, offered []string) hooks.ReviewSignals {
+	background := cfg.GetBool(taskKey(memoryconfig.ReviewEnabled)) && !r.fed(source) &&
+		r.Personal(r.registry.Host().Context(), cfg, session)
+	return r.decide(cfg, session, offered, background)
+}
+
+// Counts the turn of the session that ended and decides the reviews it is due for, kept for the turn's end. With the memory tool and a
+// store of it offered the turn counts toward a memory review, and a turn that wrote memory ends with none counted. With skill_manage
+// offered the turn's tool-calling model steps count toward a review of the skills. A due review starts its count again; the signals give
+// the steps counted before that
+func (r *Reviews) decide(cfg *config.Config, session string, offered []string, background bool) hooks.ReviewSignals {
 	memoryEvery, skillsEvery := cfg.GetInt(memoryconfig.NudgeInterval), cfg.GetInt(skillsconfig.CreationNudge)
+	remembers := memoryEvery > 0 && slices.Contains(offered, memoryTool) && len(memory.StoreOf(cfg).On()) > 0
+	learns := skillsEvery > 0 && slices.Contains(offered, skills.ManageTool)
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	c := r.count(session)
-	c.turns++
-	notes := memoryEvery > 0 && c.turns >= memoryEvery && len(memory.StoreOf(cfg).On()) > 0
-	learned := skillsEvery > 0 && c.calls >= skillsEvery
-	if notes {
-		c.turns = 0
+	due := verdict{background: background}
+	if remembers {
+		if c.turns++; c.turns >= memoryEvery {
+			due.memory, c.turns = true, 0
+		}
 	}
-	if learned {
-		c.calls = 0
+	if c.wrote {
+		c.turns, c.wrote = 0, false
 	}
-	r.mu.Unlock()
-	if !cfg.GetBool(taskKey(memoryconfig.ReviewEnabled)) || !notes && !learned {
+	if learns {
+		c.iterations += c.steps
+	}
+	c.steps = 0
+	iterations := c.iterations
+	if learns && c.iterations >= skillsEvery {
+		due.skills, c.iterations = true, 0
+	}
+	r.decided[r.key(session)] = due
+	return hooks.ReviewSignals{SkillIterations: iterations, MemoryTurns: c.turns, SkillDue: due.skills, MemoryDue: due.memory,
+		Background: background, SkillEvery: skillsEvery, MemoryEvery: memoryEvery}
+}
+
+// Takes what the end of the session's last turn decided, false when it decided nothing
+func (r *Reviews) take(session string) (verdict, string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	session = r.key(session)
+	due, ok := r.decided[session]
+	delete(r.decided, session)
+	return due, session, ok
+}
+
+// Ends the turn of the session for its reviews: the turn's end decided the reviews it is due for (Review), or for a turn the agent decided
+// none for they are decided now, as the agent would on the tools the session's surface is offered. Those due start in the background when
+// the turn answered, of the session the conversation goes on in
+func (r *Reviews) Tick(ctx context.Context, cfg *config.Config, session string, answered bool) {
+	due, current, decided := r.take(session)
+	if !decided {
+		source, personal := "", false
+		if record, err := r.record(ctx, cfg, current); err == nil {
+			source, personal = sessions.Surface(record), !r.fed(record.GetSource())
+		}
+		var offered []string
+		for _, def := range r.tools.Offered(&tools.Env{Config: cfg, Platform: source}) {
+			offered = append(offered, def.Name)
+		}
+		r.decide(cfg, current, offered, cfg.GetBool(taskKey(memoryconfig.ReviewEnabled)) && personal && !r.fed(source))
+		due, current, _ = r.take(current)
+	}
+	if !answered || !due.background || !due.memory && !due.skills {
 		return
 	}
 	scope := Both
 	switch {
-	case !learned:
+	case !due.skills:
 		scope = Memory
-	case !notes:
+	case !due.memory:
 		scope = Skills
 	}
-	if _, err := r.Start(cfg, session, scope, "", false); err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("a review of the session did not start")
+	if _, err := r.Start(cfg, current, scope, "", false); err != nil {
+		log.Debug().Str("session", current).Err(err).Msg("a review of the session did not start")
 	}
 }
 
@@ -211,28 +384,135 @@ func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus s
 		r.mu.Unlock()
 		return false, nil
 	}
-	held := &review{Review: Review{Session: session, Attended: attended}, profile: cfg.Profile(), done: make(chan struct{})}
+	held := &review{Review: Review{Session: session, Attended: attended}, profile: cfg.Profile(), scope: scope, focus: focus,
+		done: make(chan struct{})}
 	r.running[session] = held
 	r.mu.Unlock()
-	host.Go(cfg.Profile(), func(ctx context.Context) {
+	r.launch(cfg, held)
+	return true, nil
+}
+
+// Goes on with the review in the background: one the user did not ask for waits for quiet sessions, as the profile says, and starts only
+// while the profile's reviews are still on, then its run starts
+func (r *Reviews) launch(cfg *config.Config, held *review) {
+	r.registry.Host().Go(held.profile, func(ctx context.Context) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		r.mu.Lock()
 		held.cancel = cancel
 		r.mu.Unlock()
-		if !attended && !r.quiet(ctx, cfg, session) {
-			r.forget(held)
-			return
+		if !held.Attended {
+			if !r.quiet(ctx, cfg, held) {
+				r.forget(held)
+				return
+			}
+			if !cfg.GetBool(taskKey(memoryconfig.ReviewEnabled)) {
+				log.Info().Str("session", held.Session).Msg("A held review of the session was dropped, as reviews were turned off while it waited")
+				r.forget(held)
+				return
+			}
 		}
-		if err := r.dispatch(ctx, cfg, held, scope, focus); err != nil {
+		if err := r.dispatch(ctx, cfg, held); err != nil {
 			r.forget(held)
-			log.Warn().Str("session", session).Err(err).Msg("a review of the session did not start")
-			if attended {
-				r.note(cfg, session, "The review of this session did not start. "+strs.Sentence(err.Error()))
+			log.Warn().Str("session", held.Session).Err(err).Msg("a review of the session did not start")
+			if held.Attended {
+				r.note(cfg, held.Session, "The review of this session did not start. "+strs.Sentence(err.Error()))
 			}
 		}
 	})
-	return true, nil
+}
+
+// Stops each review of the profile that a turn starting in the session comes before: one the user did not ask for, held for quiet sessions
+// as the profile says, whose run goes on on the model server of this machine or its network the session's own requests go to. Each is
+// queued again (requeue), and the turn waits a short while for their runs to stop. The turns of a review stop none
+func (r *Reviews) Preempt(ctx context.Context, cfg *config.Config, session string) {
+	if cfg.GetString(taskKey(memoryconfig.ReviewDefer)) == memoryconfig.DeferNever {
+		return
+	}
+	if _, reviewing := r.Of(session); reviewing {
+		return
+	}
+	profile := cfg.Profile()
+	r.mu.Lock()
+	var local []*review
+	for _, held := range r.running {
+		if held.run != nil && held.local && !held.Attended && held.preempted == "" && held.profile == profile {
+			local = append(local, held)
+		}
+	}
+	r.mu.Unlock()
+	if len(local) == 0 {
+		return
+	}
+	record, err := r.record(ctx, cfg, session)
+	if err != nil {
+		return
+	}
+	// The session keeps its address as the settings wrote it, every ${NAME} kept, which is read for use as it is sent
+	base, _ := cfg.Expanded(record.GetBaseUrl()).(string)
+	address, _ := r.endpoint(cfg, record.GetProvider(), base)
+	turn := identity(record.GetProvider(), address)
+	var stopped []*review
+	r.mu.Lock()
+	for _, held := range local {
+		if r.running[held.Session] == held && held.preempted == "" && provider.SameEndpoint(turn, held.endpoint) {
+			held.preempted = session
+			stopped = append(stopped, held)
+		}
+	}
+	r.mu.Unlock()
+	host := r.registry.Host()
+	for _, held := range stopped {
+		host.CancelOf(held.profile, Source, held.Session, "A turn on the same model server came first, so the review waits to run again.")
+	}
+	wait := time.NewTimer(preemptWait)
+	defer wait.Stop()
+	for _, held := range stopped {
+		select {
+		case <-held.done:
+		case <-ctx.Done():
+			return
+		case <-wait.C:
+			log.Warn().Str("session", session).Dur("waited", preemptWait).
+				Msg("A background review did not stop in time for a turn that came first, so the turn goes on beside it")
+			return
+		}
+	}
+}
+
+// Queues a review whose run a turn stopped again, to wait for quiet sessions and run as it would have, three times at most: past that it
+// is dropped. A review of the session that started meanwhile stands in its place
+func (r *Reviews) requeue(cfg *config.Config, held *review, after string) {
+	if held.attempts >= requeues {
+		log.Info().Str("session", held.Session).Msgf("Preempted background review dropped after %d requeues", requeues)
+		return
+	}
+	again := &review{Review: held.Review, profile: held.profile, scope: held.scope, focus: held.focus, attempts: held.attempts + 1,
+		after: after, done: make(chan struct{})}
+	r.mu.Lock()
+	if current, ok := r.running[held.Session]; ok && current != held {
+		r.mu.Unlock()
+		return
+	}
+	r.running[held.Session] = again
+	r.mu.Unlock()
+	log.Info().Str("session", held.Session).Int("attempt", again.attempts).Msg("A background review a turn came before waits to run again")
+	r.launch(cfg, again)
+}
+
+// Address the requests of a route of the provider go to, the provider's own where the route names none, and whether a model server of this
+// machine or its network serves them
+func (r *Reviews) endpoint(cfg *config.Config, name, base string) (string, bool) {
+	local := false
+	if instance, ok := r.providers.Instance(cfg, name); ok {
+		base, local = cmp.Or(base, instance.Spec.BaseURL), instance.Spec.Local
+	}
+	return base, local || models.Local(base)
+}
+
+// Backend the requests of the provider at the address reach, as two routes are told to share their address by
+func identity(name, address string) provider.Identity {
+	return provider.Identity{Provider: strings.ToLower(strings.TrimSpace(name)), Address: provider.RouteAddress(address)}
 }
 
 // Gives up the reviews of the profile still waiting for a quiet session before its folder moves or goes. Those running are runs, which the
@@ -248,19 +528,23 @@ func (r *Reviews) Stop(profile string) error {
 	return nil
 }
 
-// Waits while the session replies, when the profile says a review waits for that, at most as long as it says. false when icebath stops
-// first
-func (r *Reviews) quiet(ctx context.Context, cfg *config.Config, session string) bool {
+// Waits while the sessions the review waits for reply, when the profile says a review waits for that, at most as long as it says. Each
+// reply running is waited for once, to its end; where nothing tells when a session goes quiet only the limit ends the wait. false when
+// icebath stops first
+func (r *Reviews) quiet(ctx context.Context, cfg *config.Config, held *review) bool {
 	if cfg.GetString(taskKey(memoryconfig.ReviewDefer)) == memoryconfig.DeferNever {
 		return true
 	}
 	host := r.registry.Host()
-	deadline := time.Now().Add(cfg.GetDuration(taskKey(memoryconfig.ReviewDeferAge)))
-	for !host.Idle(session) && time.Now().Before(deadline) {
+	deadline := time.NewTimer(cfg.GetDuration(taskKey(memoryconfig.ReviewDeferAge)))
+	defer deadline.Stop()
+	for _, session := range held.waits() {
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(tick):
+		case <-deadline.C:
+			return true
+		case <-host.Quiet(session):
 		}
 	}
 	return true
@@ -273,23 +557,29 @@ func (r *Reviews) store(cfg *config.Config) (sessions.Store, error) {
 // Starts the run of the review: a session made from the session reviewed, which no list of sessions shows, as much of it carried over
 // as the budget allows, on the model the review task is held to, with every tool off but those the review may call. The skill tools hold
 // its writes to the guards of a review
-func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review, scope Scope, focus string) error {
-	store, err := r.store(cfg)
-	if err != nil {
-		return err
-	}
-	record, err := store.Get(ctx, held.Session)
+func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review) error {
+	record, err := r.record(ctx, cfg, held.Session)
 	if err != nil {
 		return err
 	}
 	route, effort, speed := r.route(cfg, record)
 	budget := r.budget(ctx, cfg, route)
-	text, allowed := scope.prompt(cfg, focus)
+	address, local := r.endpoint(cfg, route.Provider, route.BaseURL)
+	text, allowed := held.scope.prompt(cfg, held.focus)
+	// Each reply the review's session stores is what wakes the look at what it sent
+	replied := make(chan struct{}, 1)
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: held.Session, Title: "Memory review", From: held.Session,
 		// As many characters of the session as the budget has tokens, about a quarter of it, leaving room for the review's own calls
 		FromLimit: budget, Text: text, Display: "Reviewing the session for what to keep", Provider: route.Provider, Model: route.Model,
 		Effort: effort, Speed: speed, Settings: map[string]any{toolsconfig.Disabled: r.disabled(cfg, allowed)}, Unattended: true, Hidden: true,
-		Steps: steps, Scope: held.scoped}
+		Steps: steps, Scope: held.scoped, Watch: func(step runner.Step) {
+			if step.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+				select {
+				case replied <- struct{}{}:
+				default:
+				}
+			}
+		}}
 	host := r.registry.Host()
 	// The lock is held until the run is known, so the memory tool asking whose run a session is waits for it
 	r.mu.Lock()
@@ -298,8 +588,8 @@ func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review
 	if err != nil {
 		return err
 	}
-	held.run = run
-	host.Go(cfg.Profile(), func(ctx context.Context) { r.watch(ctx, cfg, held, budget) })
+	held.run, held.endpoint, held.local = run, identity(route.Provider, address), local
+	host.Go(cfg.Profile(), func(ctx context.Context) { r.watch(ctx, cfg, held, budget, replied) })
 	return nil
 }
 
@@ -346,22 +636,20 @@ func (r *Reviews) disabled(cfg *config.Config, allowed []string) []string {
 	return disabled
 }
 
-// Looks at what the review's session sent every so often until the review ended, stopping it once that passes the budget
-func (r *Reviews) watch(ctx context.Context, cfg *config.Config, held *review, budget int) {
+// Looks at what the review's session sent each time it stored a reply, until the review ended, stopping it once that passes the budget
+func (r *Reviews) watch(ctx context.Context, cfg *config.Config, held *review, budget int, replied <-chan struct{}) {
 	host := r.registry.Host()
 	store, err := r.store(cfg)
 	if err != nil {
 		return
 	}
-	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-held.done:
 			return
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-replied:
 		}
 		id := held.run.Current()
 		if id == "" {
@@ -379,9 +667,14 @@ func (r *Reviews) watch(ctx context.Context, cfg *config.Config, held *review, b
 	}
 }
 
-// Tells the session what the review saved, counts what it spent to the session reviewed, and deletes the review's own session
+// Tells the session what the review saved, counts what it spent to the session reviewed, and deletes the review's own session. A review
+// whose run a turn that came before stopped is queued again instead
 func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 	defer r.forget(held)
+	r.mu.Lock()
+	held.end()
+	preempted := held.preempted
+	r.mu.Unlock()
 	ctx := context.WithoutCancel(r.registry.Host().Context())
 	session := cmp.Or(run.Reply.Session, run.Current())
 	var messages []*sessionsv1.Message
@@ -393,6 +686,10 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 		if _, err := store.Delete(ctx, session); err != nil {
 			log.Debug().Str("session", session).Err(err).Msg("the session of a review was not deleted")
 		}
+	}
+	if preempted != "" && run.Reply.Halt == runner.HaltAsked {
+		r.requeue(cfg, held, preempted)
+		return
 	}
 	mode := cfg.GetString(memoryconfig.Notices)
 	note := ""
@@ -431,11 +728,7 @@ func (r *Reviews) forget(held *review) {
 	if r.running[held.Session] == held {
 		delete(r.running, held.Session)
 	}
-	select {
-	case <-held.done:
-	default:
-		close(held.done)
-	}
+	held.end()
 }
 
 // Messages the review wrote: those after the last message of the user, which is the review's own prompt

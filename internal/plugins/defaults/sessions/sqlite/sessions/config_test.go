@@ -51,6 +51,7 @@ func invalidParams(err error) bool {
 // The goal's index comes first, then one index for each key a registrant names that a JSON path can hold, each once, and a store made
 // without a registry names no key beside the goal
 func TestKeyIndexes(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(keyNames{"inbox", "in-box", goalKey, "", "drafts", "inbox"})
 	if keys := st.indexedKeys(); !slices.Equal(keys, []string{"", goalKey, "drafts", "in-box", "inbox"}) {
@@ -78,6 +79,7 @@ func TestKeyIndexes(t *testing.T) {
 // A key that differs in letter case alone from the goal key or from a key sorted before it gets no index of its own, because SQLite reads
 // index names without regard to case, and Holding reads such a key without an index and finds the sessions that hold it
 func TestKeysDifferingInCaseAloneGetNoIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(keyNames{"inbox", "Inbox", "_GOAL"})
@@ -101,6 +103,7 @@ func TestKeysDifferingInCaseAloneGetNoIndex(t *testing.T) {
 // included, and RecentKeyed the newest live ones up to the limit; a key holding null and a cell that is not JSON hold nothing
 // (upstream session_ids_with_model_config_key and recent_model_config_key_ids)
 func TestKeyedListings(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	ids := map[string]string{}
@@ -161,6 +164,7 @@ func TestKeyedListings(t *testing.T) {
 // The listing of the newest live sessions holding a key states the condition of the key's index word for word, so SQLite can read it
 // along that index, with and without a profile, and the read gives what RecentKeyed gives
 func TestRecentKeyedReadsAlongTheKeyIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, statement := range keyIndexes("inbox") {
@@ -203,6 +207,7 @@ func TestRecentKeyedReadsAlongTheKeyIndex(t *testing.T) {
 // A rescued copy holds the same indexes, so the check of its layout finds no drift with the store's keys and names the extra index without
 // them
 func TestStoreMakesAndReadsAlongTheKeyIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	st.registry.Register(keyNames{"inbox"})
@@ -266,6 +271,7 @@ func TestStoreMakesAndReadsAlongTheKeyIndexes(t *testing.T) {
 // back as it is with nothing written, and a session the store does not have gives no tip (upstream update_conversation_model_config_value
 // and test_onboarding_advance_contract)
 func TestUpdateAtTipWritesTheConversationTip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, _, _ := compressionStore(t, `{"keep":1,"inbox":{"n":1}}`, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "hello"})
 	child, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, []*sessionsv1.Message{compressionSummary("so far")})
@@ -331,6 +337,7 @@ func TestUpdateAtTipWritesTheConversationTip(t *testing.T) {
 // Settings that are not a JSON object, a JSON null among them, hold no value, so the edit reads nothing and its value replaces the cell
 // whole
 func TestUpdateAtTipStartsOverFromUnreadableSettings(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, cell := range []any{nil, "", "   ", "{not json", `{"model": "x"`, "[1, 2]", "null"} {
@@ -354,6 +361,7 @@ func TestUpdateAtTipStartsOverFromUnreadableSettings(t *testing.T) {
 // A patch at the tip writes each key in a write of its own at the tip and drops a key given nil; an empty patch, an empty id and a session
 // the store does not have write nothing and give back the id (upstream patch_model_config_at_tip)
 func TestPatchAtTip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, _, _ := compressionStore(t, `{"keep":1,"gone":true}`, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "hello"})
 	child, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, []*sessionsv1.Message{compressionSummary("so far")})
@@ -392,6 +400,7 @@ func TestPatchAtTip(t *testing.T) {
 // A read of one key gives its JSON, and nothing for a key that is not set, a key holding null, settings that are not a JSON object and a
 // session the store does not have (upstream get_model_config_value and test_model_config_corrupt_contract)
 func TestConfigValue(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, c := range []struct {
 		cell any
@@ -413,6 +422,7 @@ func TestConfigValue(t *testing.T) {
 // A replace takes the settings whole, keeps the model when none is given and sets the model column alone when one is, and an empty config
 // keeps no settings (upstream replace_session_config)
 func TestReplaceConfig(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "model-a", `{"old":1,"gone":true}`)
@@ -456,6 +466,7 @@ func TestReplaceConfig(t *testing.T) {
 // under the chosen route key with its model and drops the lock; a switch without a provider leaves the route and still drops the lock
 // (upstream set_runtime_lock and update_model)
 func TestSetModelAndLock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "model-a", `{"keep":1}`)
@@ -550,6 +561,7 @@ func TestSetModelAndLock(t *testing.T) {
 // the model and provider the switch replaced: a switch, a replacement of the settings with a model and a lock with a model each keep their
 // own model (upstream test_replace_session_config_after_usage_delta_lands_on_flushed_state)
 func TestModelSwitchesLandAfterTheUsageQueuedBeforeThem(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := usageStore(t)
 	before := sessions.BillingRoute{Model: "model-x", HasModel: true, Provider: "provider-x", BaseURL: "https://x.example"}
@@ -591,6 +603,7 @@ func TestModelSwitchesLandAfterTheUsageQueuedBeforeThem(t *testing.T) {
 // Pinned tool definitions come back byte for byte, are kept once however many sessions pin them, and go from the store once no session
 // pins them (upstream update_tool_pin)
 func TestPinTools(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	first, second := configSession(t, st, "", nil), configSession(t, st, "", nil)
@@ -639,6 +652,7 @@ func TestPinTools(t *testing.T) {
 // Each directory change claims a newer git generation; the same directory keeps the git facts a failed probe did not give, another
 // directory or a move replaces both, and a missing session claims nothing (upstream update_cwd)
 func TestSetDirectory(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "", nil)
@@ -694,6 +708,7 @@ func TestSetDirectory(t *testing.T) {
 // A probe's facts land only while the directory and the generation it was given are still the session's, and never when it has nothing
 // to write or its generation can't be one (upstream publish_git_metadata)
 func TestPublishGit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "", nil)

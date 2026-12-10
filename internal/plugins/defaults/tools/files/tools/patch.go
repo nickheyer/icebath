@@ -61,7 +61,7 @@ func (o *ops) patch(c patchCall) string {
 	if refusal := o.approveInstructions(paths, values); refusal != "" {
 		return failure(refusal)
 	}
-	if refusal := o.approveSSHConfig(paths, values); refusal != "" {
+	if refusal := o.approveAsked(paths, values); refusal != "" {
 		return failure(refusal)
 	}
 	entry := map[string]string{}

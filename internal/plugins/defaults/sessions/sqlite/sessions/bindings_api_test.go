@@ -25,6 +25,7 @@ func apiBindingFor(session, route string) authority.NewAPIBinding {
 // receipt is kept and checked: the same bind writes nothing, another storage source is permission_denied and another declared key is
 // admission_conflict
 func TestBindAPIPublishesAndKeepsItsReceipt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -106,6 +107,7 @@ func TestBindAPIPublishesAndKeepsItsReceipt(t *testing.T) {
 // Every refusal writes nothing, and the order holds: malformed fields before the store, the epoch first in the write and before a stored
 // receipt, the gate right after it, then the deletion fence, the moved chain, the declared key and the row of another source
 func TestBindAPIRefusalsWriteNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -179,6 +181,7 @@ func TestBindAPIRefusalsWriteNothing(t *testing.T) {
 
 // A room binding hides its row and owns its title: a row with another title and another session that holds the title refuse
 func TestBindAPIRoomOwnsItsTitle(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -204,6 +207,7 @@ func TestBindAPIRoomOwnsItsTitle(t *testing.T) {
 // A row on another session key adopts only the declared or the checked key, which the registry then keeps, and a route that an unbound
 // session holds is taken back while one that a bound session holds refuses
 func TestBindAPIAdoptsTheKeyAndTakesTheRouteBack(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -245,6 +249,7 @@ func TestBindAPIAdoptsTheKeyAndTakesTheRouteBack(t *testing.T) {
 // their own hidden session, and a second session of one profile is refused it and writes nothing. The stored receipt reads back the
 // room's storage source and the identity its session id is derived from
 func TestBindAPIRoomTitleIsHeldWithinItsProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -289,6 +294,7 @@ func TestBindAPIRoomTitleIsHeldWithinItsProfile(t *testing.T) {
 // with its own reason, field and detail before anything is written, a stale epoch is refused without asking it, and a gate that answers
 // nil lets the bind through
 func TestBindAPIAsksTheGateInsideTheWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -331,6 +337,7 @@ func TestBindAPIAsksTheGateInsideTheWrite(t *testing.T) {
 // A bind is one write: when the statement that stores its receipt fails, nothing of the write stays, neither the row, the route, the
 // declared key nor the receipt, and the same bind then publishes all four
 func TestBindAPIFailedPublicationLeavesNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -364,6 +371,7 @@ func TestBindAPIFailedPublicationLeavesNothing(t *testing.T) {
 // The routing index keeps the routing entry whole as the binding gave it, a stamp without an offset, a number and a flag included, and
 // the row is found again by its source and its route with the origin it was bound with
 func TestBindAPIKeepsTheWholeRoutingEntry(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	binding := apiBindingFor("api-rich", "agent:main:api_server:dm:api-rich")
@@ -401,6 +409,7 @@ func TestBindAPIKeepsTheWholeRoutingEntry(t *testing.T) {
 // A stored receipt that leaves the storage source out is an API server's, and one that stores null names no source, so no later bind
 // of the session matches it, whatever source the bind names
 func TestBindAPIRefusesAStoredNullSource(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -429,6 +438,7 @@ func TestBindAPIRefusesAStoredNullSource(t *testing.T) {
 // like a generation, the key of a conversation whose key starts with the same text and a key that LIKE would match are keys of their
 // own, and a store that holds none gives an empty map
 func TestDeclaredGenerations(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -480,6 +490,7 @@ func TestDeclaredGenerations(t *testing.T) {
 // local conversations keep naming the routes, routing entries and keys that moved. A declared key the new name holds already refuses the
 // move, which then changes nothing
 func TestRekeyMovesDeclaredKeys(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}
@@ -590,6 +601,7 @@ func TestRekeyMovesDeclaredKeys(t *testing.T) {
 // A removed profile takes the declared keys of its namespace along, also one whose session moved to another profile, so a rename onto
 // the removed name finds none of them in the way
 func TestClearRemovesDeclaredKeys(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "api")
 	facet := bindings{st}

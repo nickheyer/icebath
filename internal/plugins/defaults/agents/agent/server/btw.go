@@ -11,10 +11,12 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
@@ -206,8 +208,9 @@ func (a *Agent) sideFork(ctx context.Context, r *run, question, tag string) (Sid
 	if sent == nil || sent.request.Session != nil || a.transports.Holds(sent.route) {
 		return Side{}, errNoFork
 	}
-	if _, route, err := a.current(r); err != nil || route.Provider != sent.route.Provider || route.Model != sent.route.Model ||
-		route.BaseURL != sent.route.BaseURL || route.Mode != sent.route.Mode {
+	instance, route, err := a.current(r)
+	if err != nil || route.Provider != sent.route.Provider || route.Model != sent.route.Model || route.BaseURL != sent.route.BaseURL ||
+		route.Mode != sent.route.Mode {
 		return Side{}, errNoFork
 	}
 	messages := settledPrefix(sent.request.Messages)
@@ -215,29 +218,34 @@ func (a *Agent) sideFork(ctx context.Context, r *run, question, tag string) (Sid
 		return Side{}, errNoFork
 	}
 	messages = append(messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: forkRules + "\n\nSide question: " + question})
+	messages = a.routeImages(r, instance.Spec, messages)
 	client, err := a.transports.Client(sent.route)
 	if err != nil {
 		return Side{}, err
 	}
 	asked := sent.request
+	// The side question asks over the same content, so it carries the limits that content puts on its use, those of the request too
+	uses := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(asked.DataUse), contexts.DataUse(messages)...))))
+	settings := a.settings(r)
 	side := Side{Forked: true}
 	for round := 0; round < sideRounds; round++ {
-		request := &provider.Request{Model: asked.Model, Messages: messages, Tools: asked.Tools, Temperature: asked.Temperature,
-			MaxTokens: asked.MaxTokens, Reasoning: asked.Reasoning, SessionID: asked.SessionID, CacheScope: asked.CacheScope,
-			StaticSystemPrefix: asked.StaticSystemPrefix, Extra: asked.Extra, Config: asked.Config, Source: asked.Source}
+		request := &provider.Request{Model: asked.Model, Messages: a.healRequest(r, settings, messages), Tools: asked.Tools,
+			Temperature: asked.Temperature, MaxTokens: asked.MaxTokens, Reasoning: asked.Reasoning, SessionID: asked.SessionID,
+			CacheScope: asked.CacheScope, StaticSystemPrefix: asked.StaticSystemPrefix, WebSearch: asked.WebSearch, Extra: asked.Extra,
+			Config: asked.Config, Source: asked.Source, SessionSystem: asked.SessionSystem, CacheTier: asked.CacheTier, DataUse: uses}
 		started := time.Now()
 		response, err := client.Stream(ctx, request, func(provider.StreamEvent) error { return nil })
 		if err != nil {
 			return Side{}, err
 		}
-		a.countUsage(r, sent.route, tag, response.Usage, time.Since(started))
+		a.countReply(r, sent.route, tag, response, time.Since(started))
 		if response.Usage != nil {
 			side.Usage = side.Usage.Add(*response.Usage)
 		}
 		reply := response.Message
 		calls := reply.GetToolCalls()
 		if len(calls) == 0 {
-			side.Text = strings.TrimSpace(thinkBlocks.ReplaceAllString(reply.GetText(), ""))
+			side.Text = strings.TrimSpace(transport.StripReasoning(reply.GetText()))
 			return side, nil
 		}
 		messages = append(messages, reply)
@@ -280,11 +288,12 @@ func (a *Agent) sideAnswer(ctx context.Context, r *run, question string, history
 		most = sideTokens
 	}
 	ask := "Conversation transcript (snapshot):\n-----\n" + sideTranscriptOf(history, sideTranscript) + "\n-----\n\nSide question: " + question
-	text, err := helpers.Complete(ctx, auxiliary.Request{Task: sideTask, Messages: auxiliary.Prompt(sideInstructions, ask), MaxTokens: most})
+	text, err := helpers.Complete(ctx, auxiliary.Request{Task: sideTask, Messages: auxiliary.Prompt(sideInstructions, ask), MaxTokens: most,
+		DataUse: contexts.DataUse(history)})
 	if err != nil {
 		return "", err
 	}
-	if text = strings.TrimSpace(thinkBlocks.ReplaceAllString(text, "")); text == "" {
+	if text = strings.TrimSpace(transport.StripReasoning(text)); text == "" {
 		return "The model did not answer.", nil
 	}
 	return text, nil

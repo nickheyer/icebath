@@ -236,6 +236,19 @@ func (h *Extensions) Turn(cfg *config.Config, name string, on bool) error {
 	if err := cfg.Set(extensionsconfig.Of(name, extensionsconfig.Enabled), on); err != nil {
 		return err
 	}
+	err := h.turned(cfg, name, on)
+	// The open sessions of the profile hear what went live of one turned on, and lose a note still waiting of one turned off
+	if e, ok := h.Extension(cfg, name); ok && on {
+		h.announce(cfg, e)
+	} else {
+		h.withdraw(cfg.Profile(), name)
+	}
+	return err
+}
+
+// What follows an extension of the profile turned on or off: it is read again from its folder, stopped when it turned off, and the
+// listeners told
+func (h *Extensions) turned(cfg *config.Config, name string, on bool) error {
 	h.folders.forget(filepath.Join(Folder(cfg), name))
 	var err error
 	if !on {

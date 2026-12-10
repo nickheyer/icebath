@@ -116,6 +116,9 @@ type summaryLock struct {
 	// session is the session the lock is on, and holder the text it is held under: the process key, then the session and an id of this
 	// summary, so two summaries of the session in this process hold it apart
 	session, holder string
+	// ttl is how long the lock lasts from a take or a renewal, and clock what its waits are timed on
+	ttl   time.Duration
+	clock agentClock
 	// parent is the context the lock was taken under, whose values the release keeps after it ended
 	parent context.Context
 	ctx    context.Context
@@ -131,8 +134,11 @@ type summaryLock struct {
 func (a *Agent) compressionOf(ctx context.Context, store sessions.Store, session string) (*summaryLock, string, error) {
 	coordination := store.Coordination()
 	holder := authority.LeaseHolder(a.processKey(), session+":"+strs.Random(8))
-	taken, err := coordination.TryCompressionLock(ctx, session, holder, authority.CompressionLockTTL)
+	l := newSummaryLock(ctx, coordination, session, holder)
+	l.clock = a.timing()
+	taken, err := coordination.TryCompressionLock(ctx, session, holder, l.ttl)
 	if err != nil {
+		l.end(nil)
 		// A take that failed may have been written before it reported, and the release deletes a lock of this holder alone
 		if err := coordination.ReleaseCompressionLock(context.WithoutCancel(ctx), session, holder); err != nil {
 			log.Debug().Str("session", session).Err(err).Msg("Could not let go of a compression lock whose take failed")
@@ -140,22 +146,23 @@ func (a *Agent) compressionOf(ctx context.Context, store sessions.Store, session
 		return nil, "", err
 	}
 	if !taken {
+		l.end(nil)
 		other, err := coordination.CompressionLockHolder(ctx, session)
 		if err != nil {
 			log.Debug().Str("session", session).Err(err).Msg("Could not read who holds the compression lock of the session")
 		}
 		return nil, other, nil
 	}
-	l := newSummaryLock(ctx, coordination, session, holder)
-	go l.keep(lockRenewal(authority.CompressionLockTTL))
+	go l.keep(lockRenewal(l.ttl))
 	return l, "", nil
 }
 
-// newSummaryLock returns the lock that holder took on the session, with the context the summary runs under, before its refresher starts.
+// newSummaryLock returns the lock of holder on the session, lasting authority.CompressionLockTTL from each take or renewal and timed on real
+// time, with the context the summary runs under, before its refresher starts.
 func newSummaryLock(ctx context.Context, coordination authority.Coordination, session, holder string) *summaryLock {
 	held, end := context.WithCancelCause(ctx)
-	return &summaryLock{coordination: coordination, session: session, holder: holder, parent: ctx, ctx: held, end: end,
-		done: make(chan struct{})}
+	return &summaryLock{coordination: coordination, session: session, holder: holder, ttl: authority.CompressionLockTTL, clock: realClock{},
+		parent: ctx, ctx: held, end: end, done: make(chan struct{})}
 }
 
 // lockRenewal returns how often a lock of the lifetime is renewed, half its lifetime but at least every second and at most every minute,
@@ -170,16 +177,15 @@ func lockRenewal(ttl time.Duration) (time.Duration, int) {
 // lock gone or the store failing. A renewal that returns an error, from a store whose file was replaced, ends the summary with that error.
 func (l *summaryLock) keep(every time.Duration, most int) {
 	defer close(l.done)
-	ttl := authority.CompressionLockTTL
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for missed := 0; ; {
+	for missed, wait := 0, time.Duration(0); ; wait = every {
+		due, stop := l.clock.NewTimer(wait)
 		select {
 		case <-l.ctx.Done():
+			stop()
 			return
-		case <-timer.C:
+		case <-due:
 		}
-		kept, err := l.coordination.RefreshCompressionLock(l.ctx, l.session, l.holder, ttl)
+		kept, err := l.coordination.RefreshCompressionLock(l.ctx, l.session, l.holder, l.ttl)
 		switch {
 		case l.ctx.Err() != nil:
 			return
@@ -196,7 +202,6 @@ func (l *summaryLock) keep(every time.Duration, most int) {
 				return
 			}
 		}
-		timer.Reset(every)
 	}
 }
 
@@ -207,7 +212,7 @@ func (l *summaryLock) renew(ctx context.Context) error {
 	if l.ctx.Err() != nil {
 		return l.failure(ctx, l.ctx.Err())
 	}
-	kept, err := l.coordination.RefreshCompressionLock(ctx, l.session, l.holder, authority.CompressionLockTTL)
+	kept, err := l.coordination.RefreshCompressionLock(ctx, l.session, l.holder, l.ttl)
 	switch {
 	case err != nil:
 		return err

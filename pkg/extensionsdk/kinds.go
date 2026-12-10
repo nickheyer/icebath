@@ -102,6 +102,8 @@ type ToolCall struct {
 	SessionID string
 	// Working folder of the session
 	Cwd string
+	// Data use limits the handler named, which the answer carries
+	use *[]string
 }
 
 // Reads the arguments into a value as encoding/json reads an object, such as a struct with json tags
@@ -111,6 +113,14 @@ func (c ToolCall) Decode(into any) error {
 		return err
 	}
 	return json.Unmarshal(data, into)
+}
+
+// Limits names the data use limits of what the call read, such as no_training or zero_retention, which every request that carries its
+// result honours
+func (c ToolCall) Limits(uses ...string) {
+	if c.use != nil {
+		*c.use = append(*c.use, uses...)
+	}
 }
 
 func (t Tool) bind() (*binding, error) {
@@ -133,9 +143,10 @@ func (t Tool) bind() (*binding, error) {
 	return &binding{noun: "tool", key: name, spec: spec, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
 		switch asked := request.(type) {
 		case *protocolv1.ToolRun:
+			var use []string
 			text, err := t.Handler(ctx, ToolCall{Args: asked.GetArgs().AsMap(), CallID: asked.GetCall(), SessionID: asked.GetSession(),
-				Cwd: asked.GetCwd()})
-			return &protocolv1.Text{Text: text}, err
+				Cwd: asked.GetCwd(), use: &use})
+			return &protocolv1.ToolResult{Text: text, DataUse: use}, err
 		case *protocolv1.ToolCheck:
 			return &protocolv1.Ready{Ok: t.Check == nil || t.Check(ctx)}, nil
 		}

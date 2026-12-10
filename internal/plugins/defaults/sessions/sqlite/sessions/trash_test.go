@@ -34,6 +34,7 @@ func virtualTables(t *testing.T, st *store, name string) int {
 // before. Clearing the trash in the foreground then tells each table in its turn up to all of its rows, drops every trash table with its
 // marker, and leaves indexes that pass their check (upstream test_fts_optimize_progress.py, teardown rows)
 func TestRebuildTakesTheIndexesOutAsTrashThatTheClearingDrops(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("lex", "cli", searchStart)
 	f.rows("lex", 1, lexicon)
@@ -92,6 +93,7 @@ func TestRebuildTakesTheIndexesOutAsTrashThatTheClearingDrops(t *testing.T) {
 // with its marker. A table with a composite key loses its first rows rows in each chunk and is dropped once empty, and with no trash left
 // the clearing reports that nothing is left
 func TestClearTrashClearsByRowsPastItsMarker(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
 	data := "fts_trash_a_messages_fts_data"
@@ -145,6 +147,7 @@ func TestClearTrashClearsByRowsPastItsMarker(t *testing.T) {
 // Before the reconcile, an index whose table in the file differs from the declared one is taken out as trash, with its triggers and its
 // view, while an index of the declared statement stays as it is
 func TestTrashChangedTakesOutAChangedIndexBeforeTheReconcile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	upkeepRows(t, st, 3)
@@ -179,6 +182,7 @@ func TestTrashChangedTakesOutAChangedIndexBeforeTheReconcile(t *testing.T) {
 // chunk past the gap still indexes its full count of messages, and the last chunk takes what is left (upstream
 // test_fts_optimize_progress.py, chunks by rows across id gaps)
 func TestChunkCoversRowsAcrossIdGaps(t *testing.T) {
+	t.Parallel()
 	f := newSearchFixture(t)
 	f.session("kept", "cli", searchStart)
 	f.session("gone", "cli", searchStart)

@@ -89,6 +89,13 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants.Register(registrant)
 }
 
+// Snapshot returns a registry of the registrants registered so far, which no registrant registered later joins
+func (r *Registry) Snapshot() *Registry {
+	out := &Registry{}
+	out.registrants.Register(r.registrants.All()...)
+	return out
+}
+
 // Every command of the profile of the settings, in the order they were registered, a name or alias an earlier command took never given to
 // a later one. The user's own commands come after all the others, so none of them shadows one, and one that names another in any case
 // is left out. Those of projects come last, so a repository's command never takes a name from one every session has

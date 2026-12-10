@@ -13,7 +13,8 @@ func regions() []config.Option {
 
 // Regions of Vertex AI, each with the place Google names it after
 var vertexRegions = [][2]string{
-	{"global", "Google picks the region"}, {"us-central1", "Iowa"}, {"us-east1", "South Carolina"}, {"us-east4", "Northern Virginia"},
+	{"global", "Google picks the region"}, {"us", "Google picks a region in the United States"},
+	{"eu", "Google picks a region in the European Union"}, {"us-central1", "Iowa"}, {"us-east1", "South Carolina"}, {"us-east4", "Northern Virginia"},
 	{"us-east5", "Columbus"}, {"us-south1", "Dallas"}, {"us-west1", "Oregon"}, {"us-west4", "Las Vegas"},
 	{"northamerica-northeast1", "Montreal"}, {"southamerica-east1", "Sao Paulo"}, {"europe-west1", "Belgium"}, {"europe-west2", "London"},
 	{"europe-west3", "Frankfurt"}, {"europe-west4", "Netherlands"}, {"europe-west6", "Zurich"}, {"europe-west8", "Milan"},

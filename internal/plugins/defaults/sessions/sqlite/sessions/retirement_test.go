@@ -74,6 +74,7 @@ func retiredSession(t *testing.T, st *store, id, source string) {
 // other work session_busy, and nothing is removed or retired. Once the work settled the same delete goes through and keeps a settled copy
 // of each record (upstream retire_terminal_receipts and require_idle; defect 7.8)
 func TestDeleteRefusesLiveWork(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	for _, c := range []struct {
@@ -143,6 +144,7 @@ func TestDeleteRefusesLiveWork(t *testing.T) {
 // test_deleted_history_is_not_recoverable_from_worker_or_mutation_receipts,
 // test_mutation_receipts_naming_a_deleted_physical_target_drop_its_text)
 func TestDeleteKeepsTombstonesForExactRetries(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	id := settledInput(t, st, l, epoch, session, "r1", now())
@@ -273,6 +275,7 @@ func TestDeleteKeepsTombstonesForExactRetries(t *testing.T) {
 // A delete drops every route, in any scope, that names a removed session, and keeps the routes of other sessions. A later save of a
 // route to the deleted id writes nothing, because the marker fences it (rulings 3.9 and 3.30; defect 7.9)
 func TestDeleteDropsRoutesNamingTheDeletedIDs(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	root := authoritySession(t, st)
@@ -311,6 +314,7 @@ func TestDeleteDropsRoutesNamingTheDeletedIDs(t *testing.T) {
 // retirement time (upstream prune_retired_tombstones; test_a_swept_session_fence_ages_out_at_the_horizon,
 // test_a_deleted_session_is_never_recreated_after_the_horizon)
 func TestPruneTombstonesReapsWhatAgedPastTheHorizon(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	old, fresh := beyondHorizon(), now()
 	live := authoritySession(t, st)
@@ -370,6 +374,7 @@ func TestPruneTombstonesReapsWhatAgedPastTheHorizon(t *testing.T) {
 // create of one of the ids is refused as session_deleted (upstream discard_unadmitted_session;
 // test_discard_with_terminal_admission_deletes_and_retires)
 func TestDiscardUnadmittedRetiresASessionInUse(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "discard")
@@ -409,6 +414,7 @@ func TestDiscardUnadmittedRetiresASessionInUse(t *testing.T) {
 // horizon again, and a user's delete makes a sweep's marker permanent (upstream _mark_retired;
 // test_a_permanent_marker_an_earlier_release_wrote_for_a_swept_api_session_stays)
 func TestRetireNeverShortensAMarker(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	old := beyondHorizon()
 	retiredMarker(t, st, "kept", old, false)
@@ -441,6 +447,7 @@ func TestRetireNeverShortensAMarker(t *testing.T) {
 // Session or an A2A conversation, a hosted room member and an API session of a later generation; a caller-named API id ages out like any
 // other (upstream retire_prunable; test_a_swept_api_session_keeps_its_fence_only_when_a_door_derived_its_id)
 func TestRetirePrunableSkipsLiveWorkAndKeepsConversationsWhole(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	for id, source := range map[string]string{"idle": "tui", "busy": "tui", "bot": "tui", "room_1": authority.RoomSource,
@@ -505,6 +512,7 @@ func TestRetirePrunableSkipsLiveWorkAndKeepsConversationsWhole(t *testing.T) {
 // conversation, one under a live turn lease and a missing id are left as they are, and an empty session with a queued input refuses as
 // session_busy (upstream delete_session_if_empty; test_a_swept_session_fence_ages_out_at_the_horizon)
 func TestDeleteIfEmptyRemovesOnlyAnUnusedSession(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	empty := authoritySession(t, st)
@@ -546,6 +554,7 @@ func TestDeleteIfEmptyRemovesOnlyAnUnusedSession(t *testing.T) {
 // display snapshot; test_a_live_lease_anywhere_in_the_cascade_refuses_the_guarded_delete, test_a_display_drift_after_capture_fails_closed,
 // test_the_guarded_delete_of_an_unknown_id_removes_nothing)
 func TestDeleteCheckedDeletesOnlyWhatTheCallerSaw(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	root := authoritySession(t, st)
@@ -602,6 +611,7 @@ func TestDeleteCheckedDeletesOnlyWhatTheCallerSaw(t *testing.T) {
 // the retry horizon fails as a permanent store error and changes nothing, also when tried again, and once the kept record aged past the
 // horizon the delete goes through (upstream test_worker_tombstone_collision_rolls_back_retirement)
 func TestTombstoneCollisionRollsTheDeleteBack(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	first := authoritySession(t, st)
@@ -647,6 +657,7 @@ func TestTombstoneCollisionRollsTheDeleteBack(t *testing.T) {
 // pins, and otherwise removes the walk: the chat of each removed session moves to its next conversation generation, and a branch of a
 // removed session loses its parent and moves to its next revision (upstream delete_in_transaction; test_delete_keep_pinned)
 func TestDeleteInTransactionKeepsPinsAndAdvancesWhatItLeaves(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	endsSession(t, st, "root", "chat-1", "")
@@ -682,6 +693,7 @@ func TestDeleteInTransactionKeepsPinsAndAdvancesWhatItLeaves(t *testing.T) {
 // A profile delete refuses while a session of the profile has live work and removes nothing. Once the work settled every session of
 // the profile goes with its ids retired for good and its inputs kept, and the sessions of other profiles stay (defect 7.8)
 func TestClearRefusesLiveWorkAndRetiresTheProfile(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	work := besideSession(t, st, "work", "")
@@ -704,6 +716,7 @@ func TestClearRefusesLiveWorkAndRetiresTheProfile(t *testing.T) {
 // first record of a path winning: attachments, native text media, the documents a hosted prompt names under the media root and the media
 // of an API turn. An item that is not an object or has no path is left out and stops nothing (upstream retire_media)
 func TestDeleteRecordsTheMediaOfRemovedInputs(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	root := t.TempDir()
@@ -746,6 +759,7 @@ func TestDeleteRecordsTheMediaOfRemovedInputs(t *testing.T) {
 // sweeps and leaves no input in the ledger, and the document is recorded as a media candidate whose path reads back byte for byte under
 // the digest of the path (upstream test_runtime_admission.py test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep)
 func TestSweepRecordsADocumentPathWithALoneSurrogate(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, first := admOpen(t)
 	ctx := t.Context()
 	second := authoritySession(t, st)
@@ -788,6 +802,7 @@ func TestSweepRecordsADocumentPathWithALoneSurrogate(t *testing.T) {
 // test_a_delete_retires_the_hosted_documents_under_the_given_media_root and the media roots of
 // test_a_runtime_delete_retires_the_hosted_documents_under_its_media_root)
 func TestDeleteRecordsTheHostedDocumentsUnderItsMediaRoot(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, first := admOpen(t)
 	ctx := t.Context()
 	second := authoritySession(t, st)
@@ -843,6 +858,7 @@ func TestDeleteRecordsTheHostedDocumentsUnderItsMediaRoot(t *testing.T) {
 // test_legacy_delete_publishes_the_full_retirement_fence, test_legacy_delete_retires_terminal_ledger_rows_and_refuses_live_work,
 // test_late_accounting_backfill_cannot_resurrect_a_retired_session)
 func TestEveryDeletePublishesTheWholeFence(t *testing.T) {
+	t.Parallel()
 	unowned := func(t *testing.T, st *store, id string) {
 		fencedExec(t, st, `UPDATE sessions SET owner = '' WHERE id = ?`, id)
 	}
@@ -962,6 +978,7 @@ func TestEveryDeletePublishesTheWholeFence(t *testing.T) {
 // test_tombstones_past_the_retry_horizon_are_reclaimed_by_the_prune_pass, test_a_deleted_session_is_never_recreated_after_the_horizon,
 // test_a_deleted_compressed_root_leaves_its_branch_and_no_reusable_id)
 func TestReapedTombstonesLeaveTheDeletedIDsFenced(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, old := admOpen(t)
 	ctx := t.Context()
 	young := authoritySession(t, st)
@@ -1020,6 +1037,7 @@ func TestReapedTombstonesLeaveTheDeletedIDsFenced(t *testing.T) {
 // never stop the user's delete, the runtime delete or the prune sweep of a session, and each is left as it was (upstream
 // test_a_malformed_unrelated_route_or_policy_row_cannot_abort_a_delete)
 func TestUnrelatedMalformedRowsNeverStopADelete(t *testing.T) {
+	t.Parallel()
 	for _, remove := range []string{"Delete", "the runtime delete", "the prune sweep"} {
 		t.Run(remove, func(t *testing.T) {
 			st, _ := openTestStore(t, t.TempDir())
@@ -1075,6 +1093,7 @@ func TestUnrelatedMalformedRowsNeverStopADelete(t *testing.T) {
 // executions, so a session with a long settled history is answered without reading that history (upstream _LIVE_LEDGER_SQL;
 // test_pending_and_idle_probes_do_not_scan_finished_history, its prune_live_check and require_idle probes)
 func TestLiveWorkProbeSeeksOnlyLiveRows(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, queued := range []bool{true, false} {
 		trace := &lineageTrace{db: readDB(t, st)}
@@ -1103,6 +1122,7 @@ func TestLiveWorkProbeSeeksOnlyLiveRows(t *testing.T) {
 // or request id is refused, and a write of the execution is refused without bringing a row back (upstream
 // test_used_history_retirement_is_atomic_and_exact)
 func TestRuntimeDeleteIsOneWrite(t *testing.T) {
+	t.Parallel()
 	st, l, epoch, id := admOpen(t)
 	ctx := t.Context()
 	input := settledInput(t, st, l, epoch, id, "once", now())

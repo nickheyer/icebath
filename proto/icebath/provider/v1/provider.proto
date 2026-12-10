@@ -259,6 +259,8 @@ message ModelsResponse {
   // Why the provider gave no list of models of its own and what to do, in sentences a user reads: the address it could not reach, the
   // error it answered with, or a list with nothing in it. Empty when it gave one
   string unlisted = 4;
+  // Every account the provider may take is at its limit until then; unset when one can take a request
+  google.protobuf.Timestamp account_limited_until = 5;
 }
 
 // What is known of one model a provider offers
@@ -281,6 +283,8 @@ message Model {
   repeated string efforts = 10;
   // Its reasoning can't be turned off
   bool mandatory_reasoning = 11;
+  // Every account the provider may take has this model set aside until then; unset when none
+  google.protobuf.Timestamp limited_until = 12;
 }
 
 message GuardRequest {
@@ -554,6 +558,17 @@ message Limit {
   optional bool prompt_caching = 9;
   optional bool answer_in_reasoning = 10;
   optional bool developer_instructions = 11;
+  // Whether it ends a reply cut at its output limit with the finish reason stop. Unset for what icebath finds
+  optional bool reports_cut_as_stop = 12;
+  // The request field of the output cap, max_tokens or max_completion_tokens, and the role of the leading system message, system or
+  // developer. Empty for what icebath finds
+  string max_tokens_param = 13;
+  string system_role = 14;
+  // Whether its requests carry a prompt cache key and ask for usage at the end of the stream. Unset for what icebath finds
+  optional bool prompt_cache_key = 15;
+  optional bool stream_usage = 16;
+  // Request parameters it refuses, which its requests leave out
+  repeated string unsupported_params = 17;
 }
 
 message LimitsRequest {

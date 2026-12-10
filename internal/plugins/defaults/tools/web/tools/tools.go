@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/document"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	webareaconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const toolset = "web"
@@ -79,8 +80,12 @@ func (r *registrant) Tools() []tools.Def {
 			Parallel:  true,
 			Untrusted: true,
 			Search:    tools.Listed,
+			Basic:     true,
+			// Every call is one search of the turn's cap
+			Counted: func(map[string]any) (string, int) { return tools.CapSearches, 1 },
 			// The results draw a card of every page found, so they are never cut
 			Preview: tools.Preview{Whole: true},
+			Summary: searchSummary,
 		},
 		{
 			Name:           Extract,
@@ -103,8 +108,33 @@ func (r *registrant) Tools() []tools.Def {
 			Search:    tools.Listed,
 			// The text of pages read is long, so a cut keeps its start
 			Preview: tools.Preview{Long: true},
+			Summary: extractSummary,
 		},
 	}
+}
+
+// Line a pruned result of a search is kept as: the query and the size of what came back
+func searchSummary(args map[string]any, content string, length, _ int) string {
+	return fmt.Sprintf("[web_search] query='%s' (%s chars result)", tools.SummaryText(args, "query", "?"), strs.Thousands(length)) +
+		tools.SummaryFailure(content)
+}
+
+// Line a pruned result of a page read is kept as: the first address asked for, how many more there were and the size of what came back
+func extractSummary(args map[string]any, content string, length, _ int) string {
+	urls, _ := args["urls"].([]any)
+	first := "?"
+	if len(urls) > 0 {
+		switch u := urls[0].(type) {
+		case string:
+			first = u
+		case map[string]any:
+			first = tools.SummaryText(u, "url", tools.SummaryText(u, "href", "?"))
+		}
+	}
+	if len(urls) > 1 {
+		first += fmt.Sprintf(" (+%d more)", len(urls)-1)
+	}
+	return "[web_extract] " + first + " (" + strs.Thousands(length) + " chars)" + tools.SummaryFailure(content)
 }
 
 // web_extract as the session's settings describe it, the character budget of a page its profile keeps quoted

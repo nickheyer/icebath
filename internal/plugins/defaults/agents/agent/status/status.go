@@ -142,6 +142,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		sessions = append(sessions, row)
 	}
+	sessions = append(sessions, healRow(cfg, r.agent.HealStats()))
 	return []status.Section{{Name: status.Models, Rows: settings}, {Name: status.Sessions, Rows: sessions}}
 }
 

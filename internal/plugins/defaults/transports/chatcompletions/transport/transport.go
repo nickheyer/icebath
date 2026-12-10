@@ -53,6 +53,12 @@ func Register(registry *transport.Registry, cfg *config.Config, providers *provi
 	registry.Register(newRegistrant(registry, cfg, providers, m))
 }
 
+// Rebuild closes the pooled connections of the wire after a transient transport failure on a route of its mode, so the next request dials
+// new ones. false when the route is not the wire's or the pool held none
+func (r *registrant) Rebuild(route provider.Route) bool {
+	return route.Mode == provider.ModeChatCompletions && r.pool.Reset()
+}
+
 func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	return map[provider.APIMode]provider.Factory{
 		provider.ModeChatCompletions: func(route provider.Route) (provider.Client, error) {
@@ -90,8 +96,11 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			sent = body
 			return response, body, err
 		})
-		if err == nil && response != nil && slower.Refused() {
-			response.Refused = "flex"
+		if err == nil && response != nil {
+			shortened(known, sent, response.Usage)
+			if slower.Refused() {
+				response.Refused = "flex"
+			}
 		}
 		if err == nil || ctx.Err() != nil {
 			return response, err
@@ -143,19 +152,20 @@ func (c *client) sent(ctx context.Context, p *prepared, fn provider.StreamFunc) 
 			log.Info().Msgf("Endpoint rejected stream_options (HTTP %d), so it is retried without them for this client.", failure.StatusCode)
 			continue
 		}
-		// A llama.cpp server that can't make a grammar of a tool's schema takes it without its regular expressions and formats, from then on
-		if p.llamacpp && attempt < 2 && failure != nil && refusesGrammar(failure) {
+		// A server that can't make a grammar of a tool's schema, or turns down a pattern in it, takes it without its regular expressions and
+		// formats, from then on
+		if attempt < 2 && failure != nil && refusesGrammar(failure) {
 			if plain, changed := grammarless(p.body); changed {
 				c.r.grammarless.Store(c.base(), true)
-				p.body, p.tokens = plain, transport.Tokens(plain)
-				log.Info().Msgf("A llama.cpp server could not make a grammar from the tools' schemas (HTTP %d), so they are sent without patterns "+
+				p.body, p.tokens = plain, p.known.Tokens(plain)
+				log.Info().Msgf("The server could not make a grammar from the tools' schemas (HTTP %d), so they are sent without patterns "+
 					"and formats.", failure.StatusCode)
-				transport.Say(fn, provider.EventStatus, "The local server could not follow the tools' argument patterns, so the tools are sent "+
+				transport.Say(fn, provider.EventStatus, "The server could not follow the tools' argument patterns, so the tools are sent "+
 					"without them. Trying again.")
 				continue
 			}
 		}
-		if !p.llamacpp {
+		if !p.progress {
 			if stream, ok := errors.AsType[*transport.StreamError](err); ok && streamCode(stream) == transport.CodeEmptyFrame {
 				c.r.unstreamed.Store(c.key(), true)
 				log.Warn().Msgf("Provider stream returned an empty SSE frame (keepalive, no payload) before any delta, so %s/%s switches "+
@@ -253,12 +263,14 @@ func unsupportedStreaming(failure *provider.APIError) bool {
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	body := maps.Clone(p.body)
 	body["stream"] = true
-	if _, refused := c.r.refused.Load(c.base()); !refused && !p.nativeGemini {
+	// stream_options is left out where the address refused it, where a source states or a refusal taught the model takes no stream_options,
+	// and on the native Gemini address
+	if _, refused := c.r.refused.Load(c.base()); !refused && !p.nativeGemini && p.call.Facts.Sends("stream_options") {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	} else {
 		delete(body, "stream_options")
 	}
-	if _, set := body["return_progress"]; p.llamacpp && !set {
+	if _, set := body["return_progress"]; p.progress && !set {
 		body["return_progress"] = true
 	}
 	payload, err := json.Marshal(body)
@@ -276,6 +288,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	if err != nil {
 		return nil, false, err
 	}
+	call = transport.Pin(call, p.call, p.spec, p.hosted)
 	stop := watch.Headers(cancel)
 	response, err := transport.Send(c.r.pool.Client(p.settings, timeouts.Connect, true), call, payload, true)
 	stop()
@@ -301,6 +314,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return c.final(ctx, p, fn, reader, response)
 	}
 	s := newStream(c, p, fn, response)
+	s.watch, s.hear = watch, transport.Reading(ctx)
 	events := transport.NewEvents(reader)
 	if err := watch.Run(ctx, events.Next, s.frame); err != nil {
 		return nil, s.delivered, failed(ctx, p, sent, err)
@@ -346,7 +360,7 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 	log.Info().Msgf("Streaming request returned a final response object instead of an iterator, so %s/%s switches to non-streaming for "+
 		"this session.", cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
 	c.r.unstreamed.Store(c.key(), true)
-	reply, err := c.normalize(p, payload, response.Header)
+	reply, err := c.reply(p, payload, response.Header, response.StatusCode)
 	if err != nil {
 		return nil, false, err
 	}
@@ -358,19 +372,6 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 func opened(fn provider.StreamFunc, response *http.Response) {
 	if fn != nil {
 		_ = fn(provider.StreamEvent{Kind: provider.EventOpened, Header: response.Header})
-	}
-}
-
-// serial passes the events on one at a time, for a request whose answer opens on another goroutine than the one telling its wait
-func serial(fn provider.StreamFunc) provider.StreamFunc {
-	if fn == nil {
-		return nil
-	}
-	var mu sync.Mutex
-	return func(event provider.StreamEvent) error {
-		mu.Lock()
-		defer mu.Unlock()
-		return fn(event)
 	}
 }
 
@@ -397,7 +398,6 @@ func decoded(response *http.Response) (io.Reader, error) {
 
 // One request that isn't streamed, waited on for its answer under the silent request limit
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
-	fn = serial(fn)
 	body := maps.Clone(p.body)
 	delete(body, "stream")
 	delete(body, "stream_options")
@@ -405,13 +405,13 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	if err != nil {
 		return nil, fmt.Errorf("The request to the provider could not be built: %w", err)
 	}
-	timeouts, quiet := p.limits.Stream(ctx), transport.Timeouts{Stale: p.limits.Call(ctx, p.call.Ask.Requested(), 1)}
+	timeouts, quiet := p.limits.Stream(ctx), p.limits.Quiet(ctx, p.call.Ask.Requested(), p.hops)
 	if p.call.Facts.AskedTier(body) == "flex" {
 		timeouts, quiet = timeouts.Flex(), quiet.Flex()
 	}
 	watch := &transport.Watch{Timeouts: quiet, Model: p.request.Model, Tokens: p.tokens, Emit: fn, Known: p.known}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
-		return c.once(ctx, p, payload, timeouts, fn)
+		return c.once(ctx, p, payload, timeouts, watch.Tell)
 	})
 	if err != nil {
 		return nil, err
@@ -422,6 +422,17 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 // The request sent once and its whole answer read, within its time limit, its answer told to fn as it opens
 func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts transport.Timeouts, fn provider.StreamFunc) (*provider.Response,
 	error) {
+	reply, response, err := c.whole(ctx, p, payload, timeouts, fn)
+	if err != nil {
+		return nil, err
+	}
+	return c.reply(p, reply, response.Header, response.StatusCode)
+}
+
+// whole sends the request once and reads its whole answer within its time limit, telling fn of the answer as it opens: the completion the
+// answer holds, and the answer, its body read and closed. A refusal, or an answer that is no completion, is the error
+func (c *client) whole(ctx context.Context, p *prepared, payload []byte, timeouts transport.Timeouts, fn provider.StreamFunc) (map[string]any,
+	*http.Response, error) {
 	limit := timeouts.Request
 	connect := 30 * time.Second
 	if timeouts.Configured {
@@ -431,7 +442,7 @@ func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts
 	defer cancel()
 	call, err := c.request(bounded, p, payload)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	timedOut := func(err error) error {
 		if ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
@@ -439,31 +450,32 @@ func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts
 		}
 		return err
 	}
+	call = transport.Pin(call, p.call, p.spec, p.hosted)
 	response, err := transport.Send(c.r.pool.Client(p.settings, connect, true), call, payload, false)
 	if err != nil {
-		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseConnect))
+		return nil, nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseConnect))
 	}
 	defer response.Body.Close()
 	opened(fn, response)
 	reader, err := decoded(response)
 	if err != nil {
-		return nil, p.refused.Transport(ctx, err)
+		return nil, nil, p.refused.Transport(ctx, err)
 	}
 	data, err := io.ReadAll(reader)
 	if err != nil {
-		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))
+		return nil, nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, p.refused.HTTP(response.StatusCode, data, response.Header)
+		return nil, nil, p.refused.HTTP(response.StatusCode, data, response.Header)
 	}
 	var reply map[string]any
 	if err := json.Unmarshal(data, &reply); err != nil {
 		failure := p.refused.HTTP(response.StatusCode, data, response.Header)
 		failure.Message = "Provider returned a non-JSON completion body: " + strings.TrimSpace(transport.FrameError(string(data), nil).Text)
 		failure.Err = err
-		return nil, failure
+		return nil, nil, failure
 	}
-	return c.normalize(p, reply, response.Header)
+	return reply, response, nil
 }
 
 // HTTP request of the prepared body with its headers

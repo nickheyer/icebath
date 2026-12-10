@@ -113,6 +113,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 		if def.Name == "" {
 			continue
 		}
+		def.Extension = e.Name
 		if tool.GetCheck() {
 			def.Check = func(env *tools.Env) bool {
 				if env == nil || env.Config == nil {
@@ -208,7 +209,8 @@ func (s *service) Started(ctx context.Context, session string, turn memory.Turn)
 		return nil
 	}
 	return s.call(ctx, "turn", &protocolv1.MemoryTurn{Session: session, Number: int32(turn.Number), Message: turn.Message,
-		AuthorId: turn.Author.ID, AuthorName: turn.Author.Name, AuthorBot: turn.Author.Bot}, nil, recallLimit)
+		AuthorId: turn.Author.ID, AuthorName: turn.Author.Name, AuthorBot: turn.Author.Bot, Model: turn.Model, PreviousMessage: turn.Previous}, nil,
+		recallLimit)
 }
 
 // Has the extension recall in the background for the session's next turn, when its registration queues recalls
@@ -258,12 +260,13 @@ func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	if call.Env != nil {
 		cwd = call.Env.Cwd
 	}
-	var text protocolv1.Text
+	var answer protocolv1.ToolResult
 	run := &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}
-	if err := s.call(ctx, "tool", &protocolv1.MemoryToolRun{Tool: call.Name, Run: run}, &text, 0); err != nil {
+	if err := s.call(ctx, "tool", &protocolv1.MemoryToolRun{Tool: call.Name, Run: run}, &answer, 0); err != nil {
 		return tools.ErrorResult(err)
 	}
-	return text.GetText()
+	call.Uses(answer.GetDataUse()...)
+	return answer.GetText()
 }
 
 // Lets the extension close what it holds while its code runs. Code that stopped holds nothing, so it is not started for this

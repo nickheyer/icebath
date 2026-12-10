@@ -69,7 +69,7 @@ func TestBoundaryOfReadsTheEndOfTheTranscript(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
 	rig.run(t)
-	boundary := func(mark int64) *authority.TurnBoundary { return boundaryOf(ctx, rig.store, rig.id, mark) }
+	boundary := func(mark int64) *authority.TurnBoundary { return boundaryOf(ctx, rig.store, rig.id, mark, false) }
 	appended := func(m *sessionsv1.Message) int64 {
 		t.Helper()
 		if err := rig.store.Append(ctx, rig.id, m); err != nil {
@@ -184,7 +184,7 @@ func TestSettleTurnClosesWhatTheTurnLeftOpen(t *testing.T) {
 	r.mu.Unlock()
 	row = settle(c, turnComplete)
 	if result := stored(t, rig, row.ID); row.Outcome != authority.OutcomeCompleted || result.Value("final_response") != "the final answer" ||
-		result.Value("failed") != nil {
+		result.Value("failed") != false {
 		t.Fatalf("a turn that ended well settled %s keeping %v", row.Outcome, result)
 	}
 	// A turn without a claim settles nothing
@@ -374,7 +374,7 @@ func TestAnInputNothingHoldsLeavesTheFrontOfTheQueue(t *testing.T) {
 	ctx := t.Context()
 	r := rig.run(t)
 	key := inputKey(rig.local(), authority.RequestID(""))
-	if err := admitIn(ctx, rig.store, &r.ledger, rig.id, key, payloadOf("on its way", nil), nil); err != nil {
+	if err := admitIn(ctx, rig.store, &r.ledger, rig.id, key, payloadOf("on its way", nil, byline{}), nil); err != nil {
 		t.Fatal(err)
 	}
 	row, failure := r.ledger.known(key)
@@ -495,7 +495,7 @@ func TestATurnStoppedBeforeItsClaimGivesItsInputBack(t *testing.T) {
 			rig := ledgered(t, false)
 			ctx := t.Context()
 			r := rig.run(t)
-			key, err := rig.a.admitNow(r, rig.local(), "", "stopped early", nil, nil)
+			key, err := rig.a.admitNow(r, rig.local(), "", "stopped early", nil, nil, byline{})
 			if err != nil {
 				t.Fatal(err)
 			}

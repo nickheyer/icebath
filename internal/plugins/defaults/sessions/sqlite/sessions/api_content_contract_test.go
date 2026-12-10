@@ -25,6 +25,7 @@ func messagesContractSent(t *testing.T, st *store, id string) []string {
 // The stamp of one row replays as given, and an empty sent text takes it off again (upstream
 // test_set_message_api_content_is_a_guarded_row_addressed_stamp, the stamp replayed verbatim and None clearing it)
 func TestSetSentReplaysAsGivenAndClears(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	if changed, err := st.SetSent(ctx, id, list[2].GetId(), "u2", "u2 [exact api bytes]"); err != nil || !changed {
@@ -45,6 +46,7 @@ func TestSetSentReplaysAsGivenAndClears(t *testing.T) {
 // an older row the newest, a repeated turn takes the stamp meant for its older twin, and a session the store does not have stamps
 // nothing (upstream test_set_latest_user_api_content_addresses_only_the_newest_active_user_row)
 func TestSetLatestSentFollowsTheNewestActiveUserRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	if changed, err := st.SetLatestSent(ctx, id, "u2", "x"); err != nil || changed {

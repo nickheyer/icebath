@@ -78,6 +78,7 @@ func epochIs(t *testing.T, st *store, want authority.Epoch) {
 // A store numbers epochs from 1 and reads back the newest, refuses an instance that is not an identity text before it reads anything,
 // refuses a process without a key, and declares the Fences capability. The fence passes only the live epoch of this process
 func TestBeginEpochNumbersFromOneAndCurrentEpochReadsIt(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	if !st.Capabilities().Fences {
 		t.Fatal("the store with the epoch fence does not declare Fences")
@@ -116,6 +117,7 @@ func TestBeginEpochNumbersFromOneAndCurrentEpochReadsIt(t *testing.T) {
 // it retired the earlier epoch leaves that epoch live and in the fence (upstream test_begin_epoch_is_one_write,
 // test_real_sqlite_full_aborts_admission_and_epoch_failure_is_atomic)
 func TestBeginEpochIsOneWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	var epoch authority.Epoch
 	for _, instance := range []string{"first", "again"} {
@@ -138,6 +140,7 @@ func TestBeginEpochIsOneWrite(t *testing.T) {
 
 // Epochs belong to one store file, so a store in another settings folder has none
 func TestEpochsAreScopeLocal(t *testing.T) {
+	t.Parallel()
 	here, _ := openTestStore(t, t.TempDir())
 	there, _ := openTestStore(t, t.TempDir())
 	begunEpoch(t, here, "here")
@@ -148,6 +151,7 @@ func TestEpochsAreScopeLocal(t *testing.T) {
 // epoch of one process never passes the fence of another. When this process begins again, its earlier epoch is retired and the turn of
 // that epoch becomes unknown, while its sessions stay its own and the other process keeps its epoch
 func TestAnotherProcessBeginLeavesThisEpochValid(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	first, _ := openTestStore(t, dir)
@@ -205,6 +209,7 @@ func TestAnotherProcessBeginLeavesThisEpochValid(t *testing.T) {
 // leases go, its delivery claims are released or dropped at the cap, and its sessions are released. The work of a third live process,
 // the running delegation unit and subagent of the dead process, and its delivery obligations stay
 func TestDeadHolderWriteIsStaleAfterTakeover(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	first, firstSelf := openTestStore(t, dir)
@@ -313,6 +318,7 @@ func TestDeadHolderWriteIsStaleAfterTakeover(t *testing.T) {
 
 // A dead owner met by check is released with its epoch, so its late write is stale_epoch even before another process begins an epoch
 func TestReleaseTakesOverTheEpochOfADeadOwner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	first, firstSelf := openTestStore(t, dir)
@@ -341,6 +347,7 @@ func TestReleaseTakesOverTheEpochOfADeadOwner(t *testing.T) {
 // The housekeeping takeover writes nothing while every epoch holder runs, takes over the epoch of a process that ended, and finds nothing
 // left the next time
 func TestTakeOverEndedLeavesLiveEpochs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, firstSelf := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -365,6 +372,7 @@ func TestTakeOverEndedLeavesLiveEpochs(t *testing.T) {
 // An epoch number is never given twice: numbers grow across processes and begins, also after the reaper deleted the retired epochs and
 // after every row is gone
 func TestEpochNumbersNeverRepeat(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)

@@ -17,7 +17,7 @@ import (
 //   - oneof:<a>,<b>,...: the field takes only the values named, so the value asked is moved onto them;
 //   - on: the provider refuses the field's off form, so the field is never sent turned off;
 //   - off: the provider refuses the field's feature, so the field is sent only in its off form;
-//   - until:<RFC 3339 time>: the provider refused the field for now, such as a faster tier with no room on the account, so the field is
+//   - until:<RFC 3339 time>: the provider refused the field for a while, such as a faster tier with no room on the account, so the field is
 //     left out until the time and sent again after it.
 const (
 	RemedyDrop   = "drop"
@@ -51,8 +51,29 @@ const (
 	FieldThinkingTokens = "thinkingConfig.thinkingBudget"
 )
 
+// Request fields of the messages a wire builds, kept under a path that names the messages list and no key in a body, so ApplyRefused
+// leaves them alone and the wire that builds the messages applies each remedy itself.
+const (
+	// FieldAlternation is the order of the messages' roles. Remedy on: adjacent user messages are sent merged into one.
+	FieldAlternation = "messages.alternate"
+	// FieldToolPartMarkers is the cache markers on the content parts of tool messages. Remedy drop: tool messages carry no part marker.
+	FieldToolPartMarkers = "messages.tool.cache_control"
+)
+
+// RoleField returns the path a refusal of the message role is kept under, such as messages.role.system. Remedy value:"<role>": the
+// messages are sent with that role instead; drop: their text goes at the start of the first user message.
+func RoleField(role string) string {
+	return "messages.role." + role
+}
+
+// CarrierField returns the path a refusal of a key that replayed messages carry beside their text is kept under, such as
+// messages.carrier.reasoning_content. Remedy drop: the wire that owns the key sends no message with it.
+func CarrierField(name string) string {
+	return "messages.carrier." + name
+}
+
 // TierRefusal returns the key that Facts.Refused keeps a refused speed or service tier under, such as tier:flex. Its remedy is drop for a
-// tier the provider does not serve the model at, which then goes at the usual tier, or until for a tier with no room for now.
+// tier the provider does not serve the model at, which then goes at the usual tier, or until for a tier with no room at the moment.
 func TierRefusal(tier string) string {
 	return "tier:" + tier
 }

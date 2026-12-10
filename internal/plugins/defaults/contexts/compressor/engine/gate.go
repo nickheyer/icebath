@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -42,17 +43,31 @@ func (c *compressor) blockReasonQuiet() string {
 	return c.blockReason(false)
 }
 
-// Whether automatic compression is held off, the stored guards read again first since another process may have cleared them
-func (c *compressor) blocked(ctx context.Context, ignoreCooldown bool) bool {
-	if !c.blockedHere(ignoreCooldown) {
-		return false
+// Why automatic compression is held off, empty when it is not, the stored guards read again first since another process may have cleared
+// them. Called without the lock
+func (c *compressor) blocked(ctx context.Context, ignoreCooldown bool) string {
+	ctx, cancel := context.WithTimeout(ctx, c.bounds().store)
+	defer cancel()
+	c.mu.Lock()
+	held := c.blockedHere(ignoreCooldown)
+	c.mu.Unlock()
+	c.flush(ctx)
+	if !held {
+		return ""
 	}
 	c.refresh(ctx)
-	return c.blockedHere(ignoreCooldown)
+	c.mu.Lock()
+	why := ""
+	if c.blockedHere(ignoreCooldown) {
+		why = cmp.Or(c.blockReason(ignoreCooldown), "blocked")
+	}
+	c.mu.Unlock()
+	c.flush(ctx)
+	return why
 }
 
 // Whether automatic compression is held off by what this process holds, arming or spending the one probe the tripped guard lets through
-// after its recovery window
+// after its recovery window. Called with the lock held
 func (c *compressor) blockedHere(ignoreCooldown bool) bool {
 	for _, gate := range []struct {
 		until time.Time
@@ -122,26 +137,24 @@ func (c *compressor) completed(usedFallback, skipped bool) {
 	} else {
 		c.fallbackStreak = 0
 	}
-	ctx := context.Background()
-	c.persistFallback(ctx)
-	c.resetOverload(ctx)
+	c.persistFallback()
+	c.resetOverload()
 }
 
 // Whether the summarising model sits this compaction out after two fallback summaries in a row, one probe let through per recovery window
 func (c *compressor) benched() bool {
-	ctx := context.Background()
 	if c.fallbackStreak < 2 {
-		c.setProbeAt(ctx, time.Time{})
+		c.setProbeAt(time.Time{})
 		return false
 	}
 	now := time.Now()
 	if !c.probeAt.IsZero() && !now.Before(c.probeAt) {
-		c.setProbeAt(ctx, time.Time{})
+		c.setProbeAt(time.Time{})
 		log.Info().Msgf("Compression: probing the summary model again after %d fallback summaries in a row", c.fallbackStreak)
 		return false
 	}
 	if c.probeAt.IsZero() || c.probeAt.Sub(now) > recoveryWindow {
-		c.setProbeAt(ctx, now.Add(recoveryWindow))
+		c.setProbeAt(now.Add(recoveryWindow))
 	}
 	c.feasibilitySkip = true
 	c.record.Failure = "summary_model_benched"

@@ -27,11 +27,11 @@ type scriptedEngine struct {
 	settled  []contexts.Outcome
 }
 
-func (e *scriptedEngine) Due(int) (bool, string)                 { return e.due, "" }
-func (e *scriptedEngine) Announce(string, string) string         { return "" }
-func (e *scriptedEngine) Compressed(string, string)              {}
-func (e *scriptedEngine) Status() contexts.Status                { return contexts.Status{} }
-func (e *scriptedEngine) TimedOut(string, string, time.Duration) {}
+func (e *scriptedEngine) Due(context.Context, int) (bool, string) { return e.due, "" }
+func (e *scriptedEngine) Announce(string, string) string          { return "" }
+func (e *scriptedEngine) Compressed(string, string)               {}
+func (e *scriptedEngine) Status() contexts.Status                 { return contexts.Status{} }
+func (e *scriptedEngine) TimedOut(string, string, time.Duration)  {}
 
 func (e *scriptedEngine) Compress(ctx context.Context, _ *contexts.Env, request *contexts.Request) (*contexts.Result, error) {
 	return e.compress(ctx, request)
@@ -338,8 +338,12 @@ func TestADeferredSummaryHearsTheHolderAndIsToldOnce(t *testing.T) {
 // session, the trigger, whether the user asked, and the holder (upstream _abort_lease with "lock_contended",
 // agent/conversation_compression.py:2604, and _emit_aborted_attempt_telemetry, agent/conversation_compression_telemetry.py:160)
 func TestTheContendedRecord(t *testing.T) {
+	contended := func(session, holder string, ask compressing) map[string]any {
+		return newAttempt(&contexts.Env{Session: session}, nil, ask, "icebath").record(attemptEnd{status: "aborted", split: "aborted",
+			failure: "lock_contended", holder: holder}, 0)
+	}
 	record := contended("s1", "holder-a", compressing{trigger: "preflight"})
-	for key, want := range map[string]any{"session_id": "s1", "holder": "holder-a", "trigger": "preflight", "manual": false,
+	for key, want := range map[string]any{"session_id": "s1", "holder": "holder-a", "trigger_source": "turn_start_threshold", "manual": false,
 		"commit_status": "aborted", "split_status": "aborted", "failure_class": "lock_contended", "method": "none"} {
 		if record[key] != want {
 			t.Errorf("the record has %s %v, not %v", key, record[key], want)
@@ -348,7 +352,7 @@ func TestTheContendedRecord(t *testing.T) {
 	if id, _ := record["attempt_id"].(string); len(id) != 32 || id == contended("s1", "", compressing{})["attempt_id"] {
 		t.Errorf("the record names the attempt %q", id)
 	}
-	if manual := contended("s1", "", compressing{trigger: "manual", force: true}); manual["manual"] != true || manual["holder"] != "" {
+	if manual := contended("s1", "", compressing{trigger: "manual", force: true}); manual["manual"] != true || manual["holder"] != nil {
 		t.Errorf("a summary the user asked for is recorded as %v", manual)
 	}
 }

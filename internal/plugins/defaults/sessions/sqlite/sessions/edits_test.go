@@ -25,6 +25,7 @@ func editsRow(t *testing.T, st *store, row int64) (text, sent, display, metadata
 // SetUserText rewrites one active user row of the session and nothing else, and with metadata merges it into the display metadata, where
 // a null value removes a key and the keys another writer set stay, and clears the text sent to the model. Each rewrite moves the revision
 func TestSetUserTextRewritesOneActiveUserRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, other := ownedTestSession(t, st), ownedTestSession(t, st)
@@ -120,6 +121,7 @@ func TestSetUserTextRewritesOneActiveUserRow(t *testing.T) {
 // revision, and answers false outside the session. DeactivateKind does it for every active row of a display kind and counts them. Both
 // count the session's messages again
 func TestDeactivateTakesRowsOutOfTheTranscript(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, other := ownedTestSession(t, st), ownedTestSession(t, st)
@@ -183,6 +185,7 @@ func TestDeactivateTakesRowsOutOfTheTranscript(t *testing.T) {
 // Restamp sets the display kind and replaces the display metadata of the newest active row with the role and exactly the text, and nil
 // metadata clears it. Empty arguments and a row that matches nothing answer false
 func TestRestampMarksTheNewestMatchingRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -232,6 +235,7 @@ func TestRestampMarksTheNewestMatchingRow(t *testing.T) {
 
 // Every edit refuses a session that another live process runs, and changes nothing in it
 func TestEditsRefuseASessionAnotherProcessRuns(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)

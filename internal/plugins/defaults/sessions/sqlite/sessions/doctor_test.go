@@ -87,6 +87,7 @@ func writeRefused(t *testing.T, path string) bool {
 // live writer, no removed log, a clean open, no structural damage, an ok quick check, the journal mode, a passing write check, the row
 // counts, a change stamp, the ledger table without rows, and the read counts of the readers while the store had the file open
 func TestAdminProbesAQuietFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
@@ -160,6 +161,7 @@ func TestAdminProbesAQuietFile(t *testing.T) {
 // A file that is not there yet answers absent from the quick check, a zero epoch floor, unknown row counts and stamp, an emergency copy
 // with a message and no path, and a diagnosis that ran nothing else, and none of them makes the file
 func TestAdminLeavesAMissingFileAlone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
@@ -214,6 +216,7 @@ func doctorStaleSegment(t *testing.T, path string) {
 // not structural, and a torn table fails the clean open, is structural and is the first problem the quick check names, with or without a
 // deadline. A file nothing damaged passes every probe
 func TestAdminProbesTheDamageKinds(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, c := range []struct {
 		name       string
@@ -248,6 +251,7 @@ func TestAdminProbesTheDamageKinds(t *testing.T) {
 
 // A quick check that runs past its deadline answers incomplete with the deadline in seconds
 func TestIntegrityCheckStopsAtItsDeadline(t *testing.T) {
+	t.Parallel()
 	st, _ := quietStore(t)
 	got := st.Admin().IntegrityCheck(t.Context(), time.Nanosecond)
 	if !strings.HasPrefix(got, sessions.IntegrityIncomplete+": exceeded ") || !strings.HasSuffix(got, "s") {
@@ -259,6 +263,7 @@ func TestIntegrityCheckStopsAtItsDeadline(t *testing.T) {
 // check, no structural damage and the change stamp, which its checks leave where it was, because they write nothing. A profile that does
 // not exist is refused
 func TestDiagnoseFillsTheRecord(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	a := st.Admin()
@@ -286,6 +291,7 @@ func TestDiagnoseFillsTheRecord(t *testing.T) {
 // as the empty log a connection that can't write leaves behind, never moves it, a log with frames counts also without the database, and
 // a file that is not there, or that left only an empty log, has none
 func TestChangeStampCountsOnlyALogWithFrames(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	wal := path + "-wal"
 	if _, ok := changeStamp(path); ok {
@@ -332,6 +338,7 @@ func TestChangeStampCountsOnlyALogWithFrames(t *testing.T) {
 // The journal mode switches to delete and back to wal on a file nothing holds, a file already in the mode answers that mode twice, a
 // mode that is neither is refused as permanent, and a file that is not a database is refused before anything opens it
 func TestSetJournalModeSwitchesAQuietFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	a := st.Admin()
@@ -371,6 +378,7 @@ func TestSetJournalModeSwitchesAQuietFile(t *testing.T) {
 // The WAL reset bug is in every SQLite from 3.7.0 through 3.51.2 except the fixed 3.44.6 and 3.50.7 lines, and a version that does not
 // read counts as one with the bug
 func TestResetBugVersions(t *testing.T) {
+	t.Parallel()
 	for version, want := range map[string]bool{
 		"3.6.23": false, "3.7.0": true, "3.44.5": true, "3.44.6": false, "3.44.9": false, "3.45.0": true, "3.50.6": true, "3.50.7": false,
 		"3.51.0": true, "3.51.2": true, "3.51.3": false, "3.53.4": false, "4.0": false, "": true, "3": true, "3.x.1": true, "3.1.2.3": true,
@@ -430,6 +438,7 @@ func doctorLeftFrames(t *testing.T, path string) {
 // The guard keeps every other writer out of the file until its release, which runs once however often it is called, and its passive
 // checkpoint copies the frames a log kept into the database on its own connection while it holds the file
 func TestExclusiveGuardKeepsWritersOut(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	doctorLeftFrames(t, path)
@@ -474,6 +483,7 @@ func TestExclusiveGuardKeepsWritersOut(t *testing.T) {
 // Another connection with the file open keeps the guard from it: the refusal is contention with SQLite's busy answer in its chain, no
 // release comes back, and the store works again once the other connection let the file go
 func TestExclusiveGuardRefusesAHeldFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)")
@@ -511,6 +521,7 @@ func TestExclusiveGuardRefusesAHeldFile(t *testing.T) {
 // The integrity check runs under an armed startup watchdog, whose progress lease it takes and renews while it runs, and it ends the
 // renewals before it answers
 func TestIntegrityCheckUnderAWatchdog(t *testing.T) {
+	t.Parallel()
 	_, path := quietStore(t)
 	watchdog := launch.NewStartup()
 	ctx := launch.WithStartup(t.Context(), watchdog)
@@ -527,6 +538,7 @@ func TestIntegrityCheckUnderAWatchdog(t *testing.T) {
 // The epoch floor of a file without epochs is 0, an empty file too, and a file whose epochs can't be read refuses the restore with its
 // failure's kind and the way to the rescue
 func TestEpochFloorOfFilesWithoutEpochs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
@@ -555,6 +567,7 @@ func TestEpochFloorOfFilesWithoutEpochs(t *testing.T) {
 // missing file, a file too small for a header, a file with no header and a file with a header and nothing readable fail, each with its
 // size when it has one
 func TestVerifyFileChecksAnArchivedCopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := quietStore(t)
 	a := st.Admin()
@@ -595,6 +608,7 @@ func TestVerifyFileChecksAnArchivedCopy(t *testing.T) {
 
 // An emergency copy takes its name only once whole and checked, and the two newest copies stay
 func TestPreflightKeepsTheNewestTwo(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, path := quietStore(t)
 	a := st.Admin()
@@ -633,6 +647,7 @@ func TestPreflightKeepsTheNewestTwo(t *testing.T) {
 // it once, keeps the epoch numbers from going back, gives the store the snapshot's permissions and leaves the snapshot as it was
 // (upstream _backup.py _restore_epoch_source and _restore_db_pages chmod the restored file to the snapshot's mode)
 func TestRestoreKeepsTheEpochFloor(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	madeSession(t, st)
@@ -704,6 +719,7 @@ func TestRestoreKeepsTheEpochFloor(t *testing.T) {
 // A file that is not a database fails the ledger table read and the session count with the corruption kind, has no ledger rows, and
 // answers its file as not there in the ledger rows of a path that does not exist
 func TestLedgerProbesOfFilesThatAreNoStore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
@@ -731,6 +747,7 @@ func TestLedgerProbesOfFilesThatAreNoStore(t *testing.T) {
 // and messages, or that holds no database, has no row counts, which never means zero rows (upstream test_has_runtime_ledger_rows_matches,
 // test_has_runtime_ledger_table_answers_the_downgrade_guard_snapshot_probe, test_session_row_counts_match)
 func TestLedgerProbesAndRowCountsOfOtherFiles(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	made := func(path string, statements ...string) {
 		t.Helper()
@@ -791,6 +808,7 @@ func TestLedgerProbesAndRowCountsOfOtherFiles(t *testing.T) {
 // The deferral record of a waiting rebuild reads back with its counts, holders and futility, beside the mark of detached indexes, and a
 // file without either has none
 func TestRebuildDeferralReadsTheRecord(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, path := quietStore(t)
 	if detached, record, err := RebuildDeferral(ctx, path); err != nil || detached || record != nil {

@@ -23,6 +23,7 @@ func ShedImported(ctx context.Context, store sessions.Store, transports *transpo
 	type carrying struct {
 		row     int64
 		shedder transport.Shedder
+		carrier []byte
 	}
 	rewritten := 0
 	for _, id := range ids {
@@ -41,12 +42,12 @@ func ShedImported(ctx context.Context, store sessions.Store, transports *transpo
 					continue
 				}
 				if shedder := transports.Shedder(key, carrier); shedder != nil {
-					carriers[key] = carrying{row: m.GetId(), shedder: shedder}
+					carriers[key] = carrying{row: m.GetId(), shedder: shedder, carrier: carrier}
 				}
 			}
 		}
 		for key, held := range carriers {
-			shed := func(old []byte) ([]byte, bool) { return held.shedder.Shed(key, old) }
+			shed := func(old []byte) ([]byte, bool) { return held.shedder.Shed(key, held.carrier, old) }
 			n, err := store.ShedCarriers(ctx, id, held.row, key, shed)
 			if err != nil {
 				log.Warn().Str("session", id).Err(err).Msg("The older checkpoints of the provider's compaction could not be dropped")

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -160,6 +161,9 @@ type Author struct {
 	Origin string
 	// Session of this icebath the answer goes back into, empty when nothing goes back
 	Session string
+	// Message of an exchange between bots it is, as the chain of the bot that sent it counted it: 0 for the first, or for one no exchange
+	// carried. Written by icebath alone, never by the model
+	Hops int
 }
 
 // What a delivery carries as it is admitted
@@ -191,7 +195,7 @@ func (m Mail) lane() string {
 // Digest of what a delivery carries, which the same id must carry again to be the same delivery
 func (m Mail) digest() string {
 	encoded, _ := json.Marshal([]string{m.Target, m.Peer, m.Bot, m.Session, m.Author.Kind, m.Author.Profile, m.Author.Handle,
-		m.Author.Origin, m.Author.Session, m.Category, m.Message})
+		m.Author.Origin, m.Author.Session, strconv.Itoa(m.Author.Hops), m.Category, m.Message})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
@@ -302,6 +306,8 @@ type Sender struct {
 	Icebath string `json:"icebath,omitempty"`
 	// A person of that icebath wrote it, on the profile of the handle, rather than its bot
 	Person bool `json:"person,omitempty"`
+	// Message of an exchange between bots it is, as the chain of the bot that sent it counted it: none for the first
+	Hops int `json:"hops,omitempty"`
 }
 
 // How a delivery stands as the routes of the bots tell it to a program or to another icebath

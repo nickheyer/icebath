@@ -64,7 +64,7 @@ func (landShedWire) Checkpointed(key string, carrier []byte) bool {
 	return key == "wire" && string(carrier) == "checkpoint"
 }
 
-func (landShedWire) Shed(key string, carrier []byte) ([]byte, bool) {
+func (landShedWire) Shed(key string, _, carrier []byte) ([]byte, bool) {
 	if key != "wire" || string(carrier) != "checkpoint" {
 		return carrier, false
 	}

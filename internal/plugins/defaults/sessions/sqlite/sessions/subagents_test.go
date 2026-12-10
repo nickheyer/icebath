@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,8 +45,6 @@ type subagentFixture struct {
 func newSubagentFixture(t *testing.T) *subagentFixture {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
-	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
 	self, err := running.Join(dir, running.Process{Purpose: running.AsServer})
@@ -163,6 +160,7 @@ func subagentRefused(t *testing.T, err error, reason, field string) {
 // A put inserts the typed columns and a document without the run-only keys, stamps both times, and applies only while the stored row equals
 // the expected one. An update keeps the created time
 func TestSubagentPutInsertsThenUpdatesUnderCompareAndSwap(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	if f.get("sa-1") != nil {
@@ -201,6 +199,7 @@ func TestSubagentPutInsertsThenUpdatesUnderCompareAndSwap(t *testing.T) {
 
 // Limits given with a put apply in the same write
 func TestSubagentPutAppliesLimitsInTheSameWrite(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	old := subagentWriteOf(authority.SubagentResumable)
 	old.Expires = subagentAt(10)
@@ -218,6 +217,7 @@ func TestSubagentPutAppliesLimitsInTheSameWrite(t *testing.T) {
 
 // In flight is running or claimed, and continuable is resumable by unit_id, else delegation_id, oldest created first
 func TestSubagentInflightAndContinuable(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	f.seed("run", subagentWriteOf(authority.SubagentRunning), 1)
 	f.seed("clm", subagentWriteOf(authority.SubagentClaimed), 0)
@@ -236,6 +236,7 @@ func TestSubagentInflightAndContinuable(t *testing.T) {
 
 // The pinned read keeps pinned records in the live states that have not expired, newest first, capped, and none for a cap below one
 func TestSubagentPinnedReadFiltersOrdersAndCaps(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	f.seed("a", subagentWriteOf(authority.SubagentResumable), 1)
 	f.seed("b", subagentWriteOf(authority.SubagentRunning), 3)
@@ -264,6 +265,7 @@ func TestSubagentPinnedReadFiltersOrdersAndCaps(t *testing.T) {
 // Candidates are resumable records and owed expired ones, oldest updated first, and owedOnly keeps the owed. Waiting records are owed
 // resumable records that have not expired
 func TestSubagentOwedReads(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.seed("owed", subagentWriteOf(authority.SubagentResumable, "auto_promised", true), 2)
@@ -305,6 +307,7 @@ func TestSubagentOwedReads(t *testing.T) {
 // The pinned read and the owed probe only read: a database file that is not there answers no records and false and is not created, and a
 // database without the table answers no records and true
 func TestSubagentProbesNeverCreateTheFile(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	path, err := f.st.file()
@@ -347,6 +350,7 @@ func TestSubagentProbesNeverCreateTheFile(t *testing.T) {
 // upstream's connect_tracked registers it, so a raw read of the file's bytes, whose close would drop the connection's locks, is refused
 // meanwhile, and the count ends with the connection
 func TestSubagentProbeCountsItsConnection(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.seed("sa-1", subagentWriteOf(authority.SubagentResumable), 0)
@@ -378,6 +382,7 @@ func TestSubagentProbeCountsItsConnection(t *testing.T) {
 // The live tip of the compression chain decides: an open tip wants its child, an ended tip supersedes it with its end reason, and a parent
 // that is not a session of the profile no longer exists
 func TestSubagentParentSupersededFollowsTheCompressionTip(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	superseded := func(parent, want string) {
@@ -412,6 +417,7 @@ func TestSubagentParentSupersededFollowsTheCompressionTip(t *testing.T) {
 
 // The route of a unit reads its columns, its decoded task and result, and its times, only within the profile
 func TestSubagentDelegationRoute(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	if route, err := f.facet.DelegationRoute(ctx, "default", "u-1"); err != nil || route != nil {
@@ -432,6 +438,7 @@ func TestSubagentDelegationRoute(t *testing.T) {
 // A checkpoint moves a running row only, and the shutdown mark takes the running rows of its owner in the profiles that exist, leaving the
 // updated time
 func TestSubagentCheckpointAndShutdown(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.seed("run", subagentWriteOf(authority.SubagentRunning, "cwd", "/a"), 0)
@@ -470,6 +477,7 @@ func TestSubagentCheckpointAndShutdown(t *testing.T) {
 
 // The TTL expires only finished records, old expired records go unless owed, and pins past the cap drop with the newest kept
 func TestSubagentLimitsExpireDeleteAndCap(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	at := subagentLimits.Horizon().Seconds() + 100
 	expiring := subagentWriteOf(authority.SubagentStopped)
@@ -510,6 +518,7 @@ func TestSubagentLimitsExpireDeleteAndCap(t *testing.T) {
 // The own continue claims an expected state once and clears the debt, and its hand-back returns the claim with its promise, or takes a
 // cancel recorded meanwhile
 func TestSubagentClaimAndHandBack(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.seed("sa-1", subagentWriteOf(authority.SubagentResumable, "auto_promised", true), 0)
@@ -560,6 +569,7 @@ func TestSubagentClaimAndHandBack(t *testing.T) {
 // A note moves a row from its states, a cancel state clears the debt and unpin applies with a state, the unstarted claim arm reaches an
 // automatic claim, an expired cancel needs an owed expired row, and a manual cancel skips an automatic claim
 func TestSubagentNotesAndCancels(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	resumable := []authority.SubagentState{authority.SubagentResumable}
@@ -613,6 +623,7 @@ func TestSubagentNotesAndCancels(t *testing.T) {
 // The automatic claim refuses a moved or ineligible row, supersedes for a parent that moved on, and otherwise claims the row and spends the
 // attempt before the run
 func TestSubagentClaimAutoResume(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	parent := f.session("default")
@@ -656,6 +667,7 @@ func TestSubagentClaimAutoResume(t *testing.T) {
 // The confirm and the run start give the parent its last word: a claim that stands is confirmed and written, a parent that ended cancels
 // it and gets its attempt back, and a stopped, foreign or missing row answers its reason
 func TestSubagentAutoStart(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	claimed, parent := f.autoClaimed("sa-1")
@@ -723,6 +735,7 @@ func TestSubagentAutoStart(t *testing.T) {
 // A refused continue returns the claim of its owner to resumable with the fields of its kind and leaves the updated time, and leaves the
 // state of a claim another owner holds
 func TestSubagentSettleAutoRefusal(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	note := "automatic continue refused: busy"
@@ -754,6 +767,7 @@ func TestSubagentSettleAutoRefusal(t *testing.T) {
 // A give-up marks the owed record and records its one failed completion on its own pending ledger row, marks only without a route, writes
 // nothing for a route that moved, and finds nothing owed the second time
 func TestSubagentGiveUp(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.unit("u-1", "default", "p-1", "sk", 0)
@@ -852,6 +866,7 @@ func TestSubagentGiveUp(t *testing.T) {
 // A supersede takes every claim and owed expired row of the units its scope selects, and the resumable rows, only the owed ones when
 // promisedOnly, and nothing for an empty scope
 func TestSubagentSupersede(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.unit("u-1", "default", "p-1", "sk-1", 0)
@@ -885,6 +900,7 @@ func TestSubagentSupersede(t *testing.T) {
 // A dismissal applies only to the row it expects: it stops and unpins a waiting row, cancels the debt of an expired one, and records the
 // cancel on the own continue of the parent
 func TestSubagentDismiss(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	expected := f.seed("res", subagentWriteOf(authority.SubagentResumable, "auto_promised", true), 0)
@@ -921,6 +937,7 @@ func TestSubagentDismiss(t *testing.T) {
 // The boot recovery finishes a record still held by its dead owner in the transaction of the delegation recovery and leaves one another
 // owner holds, and the ledger prune keeps the unit row an owed child of the profile waits on
 func TestSubagentRecoveryAndWaitingUnits(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.seed("dead", subagentWriteOf(authority.SubagentRunning, "unit_id", "u-1"), 0)
@@ -979,6 +996,7 @@ func TestSubagentRecoveryAndWaitingUnits(t *testing.T) {
 
 // A profile that no longer exists gets nothing written and reads no rows, and the profiles of one store never see each other's records
 func TestSubagentProfilesStayApart(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.gone["removed"] = true
@@ -1050,6 +1068,7 @@ func TestSubagentProfilesStayApart(t *testing.T) {
 // Every verb refuses a text that is no identity, a state or kind outside its vocabulary and a missing expectation before it opens a
 // transaction
 func TestSubagentRefusesBadInput(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	long := strings.Repeat("x", authority.IdentityMax+1)
@@ -1085,6 +1104,7 @@ func TestSubagentRefusesBadInput(t *testing.T) {
 // A write whose try ran and rolled back, and whose next try finds the profile gone, reports that nothing ran, so a verb answers what a
 // write that changed nothing answers and never the answer of the try that rolled back
 func TestSubagentWriteAnswersNothingForAProfileGoneOnRetry(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	tries := 0
@@ -1113,6 +1133,7 @@ func TestSubagentWriteAnswersNothingForAProfileGoneOnRetry(t *testing.T) {
 // continuations of one parent the tip is the one active later, and a last activity or a newest message past the window, or a text, counts
 // as none, so a value a damaged page left never makes a continuation the tip
 func TestSubagentChainSkipsUntrustedTimes(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	root, kept, skewed := f.session("default"), f.session("default"), f.session("default")
@@ -1151,6 +1172,7 @@ func TestSubagentChainSkipsUntrustedTimes(t *testing.T) {
 // two indexes. A store whose table is gone answers a read with the store's error for it and gets the table back when it opens again
 // (upstream test_a_fresh_store_has_mains_resumable_subagents_table and test_a_store_without_the_table_gains_it_on_open)
 func TestSubagentTableIsDeclaredAndComesBackOnOpen(t *testing.T) {
+	t.Parallel()
 	f := newSubagentFixture(t)
 	ctx := t.Context()
 	f.seed("sa-1", subagentWriteOf(authority.SubagentResumable), 0)

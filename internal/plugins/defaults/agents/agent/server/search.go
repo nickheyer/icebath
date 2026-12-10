@@ -22,13 +22,13 @@ import (
 func (a *Agent) assemble(ctx context.Context, r *run, env *tools.Env, settings *config.Config, route provider.Route,
 	offered []tools.Def) tools.Assembly {
 	env.Window = a.window(ctx, settings, route)
-	if counter := a.counter(settings, route); counter != nil {
+	if p := a.priced(settings, route); p.counter != nil {
 		env.Count = func(text string, definitions []map[string]any) int {
 			if len(definitions) == 0 {
-				n, _ := counter.Text(text)
+				n, _ := p.counter.Text(text)
 				return n
 			}
-			n, _ := counter.Request(text, nil, definitions)
+			n, _ := p.counter.Request(text, nil, definitions, p.price(), nil)
 			return n
 		}
 	}
@@ -120,13 +120,22 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 		names[i] = entry.Name
 		switch {
 		case entry.Refusal != "":
+			// A tool the turn offers that the entry can't run, its arguments wrong, is an attempt as a call whose arguments never parsed is
+			if _, known := x.tools[entry.Name]; known {
+				x.tally.attempt()
+			}
 			texts[i] = entry.Refusal
 			continue
 		case ctx.Err() != nil:
-			texts[i] = fmt.Sprintf("[Tool execution skipped: %s was not started. %s]", entry.Name, stopWording)
+			texts[i] = fmt.Sprintf("[Tool execution skipped: %s was not started. %s]", entry.Name, x.stopWords(ctx))
 			continue
 		}
-		result := x.dispatch(ctx, entryOf(p, i), env, waits)
+		one := entryOf(p, i)
+		// The only tool of a tool_call takes the approval decided ahead for the call, which was decided on that tool's arguments
+		if len(p.bridged) == 1 {
+			one.preparation = p.preparation
+		}
+		result := x.dispatch(ctx, one, env, waits)
 		texts[i] = result.text
 		if len(p.bridged) == 1 {
 			out.added = result.added
@@ -134,6 +143,7 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 			texts[i] += result.added
 		}
 		out.media = append(out.media, result.media...)
+		out.use = dataUse(out.use, result.use)
 		if result.display != "" {
 			shown = append(shown, result.display)
 		}
@@ -148,6 +158,7 @@ func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits 
 	if len(p.bridged) == 1 {
 		out.tool = p.bridged[0].Name
 	}
+	env.Aux.Read(out.use)
 	return out
 }
 

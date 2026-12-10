@@ -116,8 +116,11 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		p.pr.Running(p.self)
 		p.tm.Running(p.self)
 		p.s.Running(p.self)
-		// The startup watchdog writes its exit code and reason into this process's record before it ends a stalled server start
-		launch.StartupOf(ctx).Recording(p.self.Exiting)
+		// The memory watch keeps the host memory pressure in this process's record and records its memory exit there
+		p.di.Running(p.self)
+		// The startup watchdog writes its exit code and reason, with the host memory pressure as it fires, into this process's record before
+		// it ends a stalled server start
+		launch.StartupOf(ctx).Recording(p.di.Exiting)
 	}
 
 	if err := p.pr.Load(ctx, picked, by, os.Stderr); err != nil {

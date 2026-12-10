@@ -19,8 +19,8 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // xaiWebSearch is the web_search tool name on xAI when the user's own search backend runs the search, because xAI reserves the name
@@ -60,8 +60,12 @@ type prepared struct {
 	flex bool
 	// Digests of the encrypted reasoning and compaction blobs the body replays
 	replayed map[string]bool
+	// Digests of the blobs of the request's messages the body leaves out because the endpoint and model refused them
+	withheld map[string]bool
 	// Tool call text leaked into a reply is taken for a call the model failed to make, which only the agent's own requests go on from
 	recovering bool
+	// Requests a provider may spread the extra_body output budget over, which the silence limit of the whole call is multiplied by
+	hops int
 }
 
 // kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
@@ -77,31 +81,36 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-func azure(base string) bool {
-	return httpx.BaseHostMatches(base, "openai.azure.com") || httpx.BaseHostMatches(base, "services.ai.azure.com")
+// kinds returns the route's kind, as kind does, and the kind claiming the route's address, the route's own when none does
+func (c *client) kinds(cfg *config.Config) (spec, hosted provider.Spec) {
+	spec = c.kind(cfg)
+	hosted = spec
+	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" && claimed != spec.Name {
+		hosted, _ = c.r.providers.Spec(claimed)
+	}
+	return spec, hosted
 }
 
 // fieldTurns is the field that asks for every turn's reasoning. When the provider refuses it, later requests for the model leave it out.
 const fieldTurns = "reasoning.context"
 
-// prepare builds the request from the facts known about its model. After a refusal teaches icebath something, the rebuild passes the
-// updated facts in known. Otherwise prepare reads the current facts from the models host.
-func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+// backend reports whether the route's address is ChatGPT's Codex backend: OpenAI's own, or an address the route's kind or the kind
+// claiming it issues the backend's reasoning blobs for
+func (c *client) backend(spec, hosted provider.Spec) bool {
+	return hosted.ResponsesIssuer == "codex_backend" || spec.ResponsesIssuer == "codex_backend" || provider.OfficialCodex(c.route.BaseURL)
+}
+
+// shape returns the request with what its body is built from: the route's kind and the kind claiming its address, which API at the
+// address it goes to and the issuer of its reasoning blobs, the provider's settings, the facts known about its model and the call the kind
+// hooks receive. known is nil to read the current facts from the models host
+func (c *client) shape(ctx context.Context, request *provider.Request, known *transport.Model) *prepared {
 	cfg := cmp.Or(request.Config, c.r.config)
-	spec := c.kind(cfg)
-	hosted := spec
-	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" && claimed != spec.Name {
-		hosted, _ = c.r.providers.Spec(claimed)
-	}
-	if provider.ModeForURL(c.route.BaseURL) == provider.ModeChatCompletions {
-		return nil, fmt.Errorf("%s takes only chat completions requests, so icebath did not send a responses request. Set its request format to chat completions in /providers.", cmp.Or(spec.Label(), c.route.Provider))
-	}
+	spec, hosted := c.kinds(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
-	base := strings.ToLower(c.route.BaseURL)
 	p := &prepared{request: request, route: c.route, spec: spec, hosted: hosted, settings: settings, cfg: cfg}
-	p.codex = hosted.ResponsesIssuer == "codex_backend" || spec.ResponsesIssuer == "codex_backend" ||
-		httpx.BaseHostMatches(base, "chatgpt.com") && strings.Contains(base, "/backend-api/codex")
-	p.xai = hosted.ResponsesIssuer == "xai_responses" || spec.ResponsesIssuer == "xai_responses" || httpx.BaseHost(base) == "api.x.ai"
+	p.official = provider.OfficialCodex(c.route.BaseURL)
+	p.codex = c.backend(spec, hosted)
+	p.xai = hosted.ResponsesIssuer == "xai_responses" || spec.ResponsesIssuer == "xai_responses"
 	p.issuer = issuerOf(p)
 	model := cmp.Or(request.Model, c.route.Model)
 	if known == nil {
@@ -114,7 +123,19 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Ask: request.Reasoning.Ask(), UserTurn: request.UserTurn,
-		Kind: c.r.providers.Spec, Facts: known.Facts}
+		Kind: c.r.providers.Spec, Facts: known.Facts, Fresh: request.Fresh, DataUse: request.DataUse}
+	return p
+}
+
+// prepare builds the request from the facts known about its model. After a refusal teaches icebath something, the rebuild passes the
+// updated facts in known. Otherwise prepare reads the current facts from the models host.
+func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+	p := c.shape(ctx, request, known)
+	cfg, spec, hosted, settings, model := p.cfg, p.spec, p.hosted, p.settings, p.call.Model
+	known = p.knowledge
+	if provider.ModeForURL(c.route.BaseURL) == provider.ModeChatCompletions {
+		return nil, fmt.Errorf("%s takes only chat completions requests, so icebath did not send a responses request. Set its request format to chat completions in /providers.", cmp.Or(spec.Label(), c.route.Provider))
+	}
 
 	instructions, payload := "", request.Messages
 	if len(payload) > 0 && payload[0].GetRole() == sessionsv1.Role_ROLE_SYSTEM {
@@ -125,15 +146,17 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if p.codex {
 		sanitize = neutralize
 	}
+	// Native compaction goes only where a source says the provider compacts a conversation itself, and never to a kind that refuses it
 	_, compaction := request.Extra["context_management"]
-	compaction = compaction && !hosted.ResponsesNoNativeCompaction
+	compaction = compaction && !hosted.ResponsesNoNativeCompaction && known.Facts.Compacts == provider.Yes
 	verdicts := replayKey(request.SessionID, p.issuer, p.model)
-	encrypted := !c.r.off(verdicts) && !(httpx.BaseHostMatches(base, "services.ai.azure.com") && afterTools(payload))
-	p.replayed = map[string]bool{}
-	rules := replayRules{issuer: p.issuer, model: p.model, encrypted: encrypted, ids: !hosted.ResponsesDropReplayItemIDs, compaction: compaction,
-		typed: p.issuer == "codex_backend", sanitize: sanitize, newestOnly: encrypted && azure(base), replayed: p.replayed,
+	encrypted := !c.r.off(verdicts) && !((spec.ResponsesToolReasoningOff || hosted.ResponsesToolReasoningOff) && afterTools(payload))
+	p.replayed, p.withheld = map[string]bool{}, map[string]bool{}
+	newest := encrypted && (spec.ResponsesNewestReasoning || hosted.ResponsesNewestReasoning)
+	rules := replayRules{issuer: p.issuer, model: p.model, account: accountOf(c.route), encrypted: encrypted, ids: !hosted.ResponsesDropReplayItemIDs, compaction: compaction,
+		typed: p.issuer == "codex_backend", sanitize: sanitize, newestOnly: newest, replayed: p.replayed, withheld: p.withheld,
 		refused: func(digest string) bool { return c.r.refusedBlob(verdicts, digest) }, warned: &c.r.crossWarned, raster: c.r.raster}
-	items, err := input(ctx, payload, rules)
+	items, sources, err := input(ctx, payload, rules)
 	if errors.Is(err, errVideo) {
 		return nil, &provider.APIError{Provider: c.route.Provider, Model: p.model, Kind: provider.ErrInvalidRequest, Own: true, Err: err,
 			Message: fmt.Sprintf("%s can't take video in a message. Pick a model that reads video, or remove the video.", p.model)}
@@ -142,7 +165,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		return nil, err
 	}
 	if compaction {
-		items = pruneCheckpointed(items)
+		items = pruneCheckpointed(items, sources, known.Image)
 	}
 	tools, aliases, err := c.tools(p, request.Tools)
 	if err != nil {
@@ -159,14 +182,17 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	scope := p.call.Scope
 	key := cmp.Or(transport.CacheKey(instructions, tools, scope), scope)
-	if !hosted.ResponsesOmitPromptCacheKey && !p.xai && key != "" {
+	// A kind that pins a conversation's prompt cache to a server slot takes the cache key only beside the slot header, as does an aggregator
+	// serving a model of such a kind
+	slot := cmp.Or(spec.CacheSlot, hosted.CacheSlot, c.r.registry.SlotKeyed(c.route, known.Facts))
+	if !hosted.ResponsesOmitPromptCacheKey && slot == "" && key != "" {
 		body["prompt_cache_key"] = key
 	}
-	if retention := cacheRetention(cfg, request, c.route); retention != "" {
+	if retention := c.cacheRetention(cfg, request, spec, hosted); retention != "" {
 		body["prompt_cache_retention"] = retention
 	}
 	effort, enabled := c.reasoning(p, model)
-	p.allTurns = enabled && !p.codex && httpx.BaseHost(base) == "api.openai.com" && known.Facts.Sends(fieldTurns)
+	p.allTurns = enabled && !p.codex && (spec.ResponsesAllTurns || hosted.ResponsesAllTurns) && known.Facts.Sends(fieldTurns)
 	maps.Copy(body, c.reasoningFields(p, effort, enabled, encrypted))
 	// A listing that states the model does not support text verbosity leaves the field out
 	takes, stated := known.Facts.Extra["support_verbosity"].(bool)
@@ -196,8 +222,19 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			body["max_output_tokens"] = known.OutputCap(limit, 0)
 		}
 	}
-	// The provider's own extra_body fields, then its model's, go under the request's own fields
-	maps.Copy(body, transport.ExtraBody(settings, model))
+	// The fields the kind adds for the request, then the provider's own extra_body fields and its model's over them, go under the request's
+	// own fields
+	provided := map[string]any{}
+	if spec.ExtraBody != nil {
+		maps.Copy(provided, spec.ExtraBody(p.call))
+	}
+	maps.Copy(provided, transport.ExtraBody(settings, model))
+	extra := maps.Clone(provided)
+	if nested, ok := request.Extra["extra_body"].(map[string]any); ok {
+		maps.Copy(extra, nested)
+	}
+	p.hops = transport.OutputHops(extra)
+	maps.Copy(body, provided)
 	headers := map[string]string{}
 	for k, v := range request.Extra {
 		switch k {
@@ -244,8 +281,13 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	p.flex = body["service_tier"] == "flex"
 	if p.codex {
-		if request.SessionID != "" {
-			headers["session_id"] = request.SessionID
+		// The backend matches its prompt cache inside one session_id alone, so the subagents of a session send the scope they share
+		session := request.SessionID
+		if transport.IsSibling(scope) {
+			session = scope
+		}
+		if session != "" {
+			headers["session_id"] = session
 		}
 		if key, _ := body["prompt_cache_key"].(string); key != "" {
 			headers["x-client-request-id"] = key
@@ -257,10 +299,12 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			log.Warn().Msgf("Dropped unsupported prompt_cache_retention at consumer Codex wire boundary (model=%s).", p.model)
 		}
 	}
-	if p.xai && request.SessionID != "" {
-		headers["x-grok-conv-id"] = scope
+	if slot != "" && request.SessionID != "" {
+		headers[slot] = scope
 		if _, ok := body["prompt_cache_key"]; !ok {
-			body["prompt_cache_key"] = transport.BoundedKey(key)
+			if bounded := transport.BoundedKey(key); bounded != "" {
+				body["prompt_cache_key"] = bounded
+			}
 		}
 	}
 	if spec.Finish != nil {
@@ -268,13 +312,12 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	body = known.Facts.ApplyRefused(body)
 	p.body = body
-	p.tokens = transport.Tokens(body)
+	p.tokens = known.Tokens(body) + p.replayedTokens(request.Messages)
 	address, err := transport.Endpoint(c.route.BaseURL, "/responses")
 	if err != nil {
 		return nil, err
 	}
 	p.url = address
-	p.official = provider.OfficialCodex(c.route.BaseURL)
 	p.compress = p.official && cfg.GetBool(codexconfig.Compress)
 	p.recovering = hooks.TurnOf(ctx).Helper == ""
 	header, err := c.headers(p, headers)
@@ -284,7 +327,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p.header = header
 	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline,
 		Floor: known.Floor()}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: body}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: body, Known: known}
 	return p, nil
 }
 
@@ -446,7 +489,7 @@ func (c *client) reasoning(p *prepared, model string) (string, bool) {
 }
 
 // reasoningFields returns the body's reasoning and include fields. It asks for the effort with a summary and for the encrypted reasoning
-// back, and for every turn's reasoning on the api.openai.com models that keep reasoning. On xAI, it asks for the encrypted reasoning, and
+// back, and for every turn's reasoning where the kind takes it and the model keeps reasoning. On xAI, it asks for the encrypted reasoning, and
 // for the effort when the model accepts an effort. For other kinds, it sets the kind's own reasoning field when the kind defines that
 // field, to none or to effort none when reasoning is off.
 func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted bool) map[string]any {
@@ -492,11 +535,15 @@ func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted 
 	return fields
 }
 
-// cacheRetention returns the prompt cache retention for a request: a day on Meta's API, and a day when the cache duration setting asks
-// for the longer cache. When the provider refuses the field, later requests for the model leave it out. Otherwise cacheRetention returns
-// an empty string, so the endpoint default applies.
-func cacheRetention(cfg *config.Config, request *provider.Request, route provider.Route) string {
-	if httpx.BaseHost(route.BaseURL) == "api.meta.ai" || transport.LongCache(cfg, request, route) {
+// cacheRetention returns the prompt cache retention for a request: the one the kind or the kind claiming the address asks for, otherwise a
+// day when the request's prompt is cached for the longer time, as the cache duration setting, the automatic tier and the route's ceiling
+// decide. When the provider refuses the field, later requests for the model leave it out. Otherwise cacheRetention returns an empty
+// string, so the endpoint default applies.
+func (c *client) cacheRetention(cfg *config.Config, request *provider.Request, spec, hosted provider.Spec) string {
+	if retention := cmp.Or(spec.CacheRetention, hosted.CacheRetention); retention != "" {
+		return retention
+	}
+	if c.r.registry.CacheTime(cfg, request, c.route) == transportconfig.CacheLong {
 		return "24h"
 	}
 	return ""

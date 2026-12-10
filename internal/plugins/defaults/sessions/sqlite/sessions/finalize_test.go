@@ -69,6 +69,7 @@ func countOf(t *testing.T, db *sql.DB, query string, args ...any) int64 {
 // title no session has and the profile the kept rows give them, so no message is deleted and every foreign key holds. Upstream:
 // test_partial_recovery_keeps_messages_when_sessions_are_unsalvageable
 func TestFinalizeKeepsTheMessagesOfLostSessions(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at, title, title_source) VALUES
 			('kept', 'work', 'cli', 100, '[recovered 1] session metadata was unreadable', 'user'), ('also-kept', 'work', 'cli', 101, NULL, NULL)`,
@@ -119,6 +120,7 @@ func TestFinalizeKeepsTheMessagesOfLostSessions(t *testing.T) {
 // is deleted itself, and the prompts no session uses, and leaves every other row. Every row it deletes for a lost row is kept beside the
 // new database with the row it lost. Upstream: test_partial_recovery_clears_only_unreadable_system_prompt_refs
 func TestFinalizeClearsAndRemovesOnlyWhatNamesALostRow(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO system_prompts (hash, prompt) VALUES ('p-kept', 'a prompt'), ('t-kept', '[]'), ('p-unused', 'a prompt no session uses')`,
 		`INSERT INTO sessions (id, profile, source, started_at, system_prompt_hash, tools_hash, parent_session_id) VALUES
@@ -182,6 +184,7 @@ func TestFinalizeClearsAndRemovesOnlyWhatNamesALostRow(t *testing.T) {
 // A rescue that is not partial leaves the links as they are, so verify finds what the copy lost, and still drops the prompts no session
 // uses
 func TestFinalizeOutsideAPartialRescueKeepsEveryLink(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO system_prompts (hash, prompt) VALUES ('p-unused', 'a prompt no session uses')`,
 		`INSERT INTO sessions (id, profile, source, started_at, parent_session_id) VALUES ('s', 'work', 'cli', 10, 'gone')`,
@@ -207,6 +210,7 @@ func TestFinalizeOutsideAPartialRescueKeepsEveryLink(t *testing.T) {
 // it, else the start of its session, a session starts at its earliest message, and the times that may be empty are emptied. Upstream:
 // test_recovery_repairs_out_of_window_timestamps
 func TestFinalizeMendsTimesOutsideTheTrustWindow(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at, ended_at, last_activity_at, compression_failure_cooldown_until) VALUES
 			('s', 'work', 'cli', 'garbage', 1e300, -5, 5.4905047707024164e+246), ('t', 'work', 'cli', 50, NULL, NULL, NULL)`,
@@ -254,6 +258,7 @@ func TestFinalizeMendsTimesOutsideTheTrustWindow(t *testing.T) {
 // Settings and display notes that are not JSON are reset, because the store's own SQL refuses to change them, and JSON is kept. Upstream:
 // test_recovery_resets_unparseable_model_config
 func TestFinalizeResetsJSONThatDoesNotParse(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at, model_config) VALUES ('bad', 'work', 'cli', 1, '{"model": "model-a", "cw'),
 			('good', 'work', 'cli', 2, '{"effort": "high"}')`,
@@ -278,6 +283,7 @@ func TestFinalizeResetsJSONThatDoesNotParse(t *testing.T) {
 // A message whose first stored row was lost, or whose slot names no kept row of the same message in its session, takes the place of its
 // earliest kept row, and every other slot stays (design 3.31a)
 func TestFinalizeGivesALostFirstCopyItsEarliestKeptCopy(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at) VALUES ('s', 'work', 'cli', 1), ('other', 'work', 'cli', 1)`,
 		`INSERT INTO messages (id, session_id, role, content, timestamp, message_uid, display_slot, active, compacted, model_only) VALUES
@@ -321,6 +327,7 @@ func TestFinalizeGivesALostFirstCopyItsEarliestKeptCopy(t *testing.T) {
 // counted again, no process owns a session, a conversation id that names a lost session names the session itself, and the change feed
 // starts over. Upstream: test_recovery_regenerates_rather_than_copies_derived_fts_meta
 func TestFinalizeRemakesWhatBelongsToTheFile(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO state_meta (key, value) VALUES ('fts_rebuild_high_water', '999'), ('fts_rebuild_progress', '0'), ('fts_stale', '1'),
 			('db_file_generation', 'the damaged file'), ('goal:s', '{}')`,

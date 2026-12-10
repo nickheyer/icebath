@@ -91,6 +91,7 @@ func ledgerPlan(t *testing.T, db *sql.DB, index, query string, args ...any) {
 // A process has one live epoch at a time, its retired epochs stay beside the next one, and an epoch number is never given twice, also
 // after every row is gone
 func TestEpochsAreOneLivePerProcessAndNeverRenumbered(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	begin := `INSERT INTO runtime_epochs (holder, instance, began_at) VALUES (?, 'i', 1)`
 	ledgerRun(t, db, begin, "p1")
@@ -113,6 +114,7 @@ func TestEpochsAreOneLivePerProcessAndNeverRenumbered(t *testing.T) {
 // input in a session, and a session with inputs on the ledger is not deleted under them. The two seeks that keep an API request id to one
 // session, the takeover read and the reaper read each go through their own index
 func TestAdmissionLedgerKeepsItsRules(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ledgerSession(t, db, "s1")
 	ledgerSession(t, db, "s2")
@@ -142,6 +144,7 @@ func TestAdmissionLedgerKeepsItsRules(t *testing.T) {
 // input keeps its sender's request for one session, a retired file is media or spillover, and a mutation receipt stays once its session
 // is deleted
 func TestRetiredRecordsOutliveTheirSessions(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ledgerSession(t, db, "s1")
 	ledgerRun(t, db, `INSERT INTO mutation_receipts (fingerprint, session_id, receipt_json, created_at) VALUES ('f1', 's1', '{}', 1)`)
@@ -172,6 +175,7 @@ func TestRetiredRecordsOutliveTheirSessions(t *testing.T) {
 // A local receipt stays while its session does and takes its segments when it goes, its target is read by its own index, and a session
 // takes its history control, its API receipt and its declared API conversations with it when it goes
 func TestReceiptsAndBindingsFollowTheirSessions(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ledgerSession(t, db, "s1")
 	ledgerSession(t, db, "s2")

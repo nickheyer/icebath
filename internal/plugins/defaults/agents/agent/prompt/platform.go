@@ -19,11 +19,15 @@ var platformHints = map[string]string{
 
 // The surface's hint with the user's change to it: the surface hints setting holds, by surface, text to append, or a table whose replace
 // takes the hint's place and whose append follows it. A malformed entry keeps the hint. A session of a chat app is told what the app
-// says of writing there, as the profile has the app set up
-func platformHint(env *prompt.Env, apps *gateway.Registry) string {
+// says of writing there, as the profile has the app set up. The prompt carries it, and so does the note that tells a session taken up on
+// another surface what the surface it is answered on now asks
+func PlatformHint(env *prompt.Env, apps *gateway.Registry) string {
 	key := strings.ToLower(strings.TrimSpace(env.Platform))
 	hint, known := platformHints[key]
-	if !known && key != "" && apps != nil && env.Config != nil {
+	if env.Config == nil {
+		return hint
+	}
+	if !known && key != "" && apps != nil {
 		if app, ok := apps.Platform(env.Config, key); ok {
 			hint = strings.TrimSpace(app.Told(env.Config))
 		}

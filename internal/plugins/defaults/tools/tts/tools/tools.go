@@ -12,6 +12,7 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name of the tool
@@ -49,6 +50,9 @@ func (r *registrant) Tools() []tools.Def {
 		Search:    tools.Listed,
 		// The results draw a card of the audio made and hold the MEDIA: tag the chat apps deliver it by, so they are never cut
 		Preview: tools.Preview{Whole: true},
+		Summary: func(_ map[string]any, content string, length, _ int) string {
+			return fmt.Sprintf("[%s] generated audio (%s chars)", Name, strs.Thousands(length)) + tools.SummaryFailure(content)
+		},
 	}}
 }
 

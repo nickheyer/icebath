@@ -45,6 +45,7 @@ func messagesContractRewindFrom(t *testing.T, st *store, id string, from int64) 
 // A replacement with a message the store can't store fails whole in every mode: the rows, their states and the counts stay as they were
 // (upstream test_a_replace_with_a_row_that_cannot_be_stored_changes_nothing)
 func TestReplaceWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []sessions.ReplaceMode{sessions.ReplaceAll, sessions.ReplaceLive, sessions.ReplaceArchive} {
 		st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "old-user"),
 			&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "old-assistant", ToolCalls: messagesContractCalls(1, "old")})
@@ -64,6 +65,7 @@ func TestReplaceWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
 // The store keeps its own copy of a replacement: changing a message after Replace stored it leaves the stored row as written (upstream
 // test_changing_a_written_message_afterwards_changes_nothing_stored, the replace_transcript arm)
 func TestReplaceKeepsItsOwnCopyOfTheMessages(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	m := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "as written", ToolCalls: messagesContractCalls(1, "n")}
 	if err := st.Replace(t.Context(), id, sessions.ReplaceAll, false, []*sessionsv1.Message{m}); err != nil {
@@ -79,6 +81,7 @@ func TestReplaceKeepsItsOwnCopyOfTheMessages(t *testing.T) {
 // The active ids are the live rows in id order: a rewind takes its rows out, a compaction leaves the rows it stored, and a session the
 // store does not have has none (upstream test_active_message_ids_are_the_live_rows_in_order)
 func TestActiveIDsFollowRewindsAndCompactions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, list := messagesContractDialogue(t)
 	if ids, err := st.ActiveIDs(ctx, id); err != nil || !slices.Equal(ids, rowIDList(list)) {
@@ -107,6 +110,7 @@ func TestActiveIDsFollowRewindsAndCompactions(t *testing.T) {
 // A rewound row is never the latest row of its role: the newest active user row before it is (upstream
 // test_latest_row_id_ignores_inactive_rows)
 func TestLatestRowPassesOverRewoundRows(t *testing.T) {
+	t.Parallel()
 	st, id, list := messagesContractDialogue(t)
 	messagesContractRewindFrom(t, st, id, list[2].GetId())
 	if got, err := st.LatestRow(t.Context(), id, sessionsv1.Role_ROLE_USER, 0, true); err != nil || got != list[0].GetId() {
@@ -120,6 +124,7 @@ func TestLatestRowPassesOverRewoundRows(t *testing.T) {
 // The pull request scan reads tool rows alone, of every state, whose text names /pull/ in any letter case, oldest first across the
 // sessions named, with an empty and a repeated id read once (upstream test_find_pr_url_hits_loose_scan)
 func TestPullRequestsScanToolRowsOfEveryState(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	other := ownedTestSession(t, st)
@@ -155,6 +160,7 @@ func TestPullRequestsScanToolRowsOfEveryState(t *testing.T) {
 // with colliding session ids; Icebath keeps every profile in one store, where a session id names one session (upstream
 // test_two_scopes_colliding_session_ids_stay_isolated)
 func TestSessionsKeepTheirRowsApart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	first, second := plainMessage(sessionsv1.Role_ROLE_USER, "sentinel-a"), plainMessage(sessionsv1.Role_ROLE_USER, "sentinel-a-2")
 	st, a := pruneOwned(t, first, second)

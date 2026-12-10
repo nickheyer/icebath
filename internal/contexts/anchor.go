@@ -86,17 +86,41 @@ func (a *Anchor) matches(messages []*sessionsv1.Message) bool {
 	return Role(base) == a.LastRole && a.Last != "" && fingerprint(base) == a.Last && a.Prefix != "" && prefix(messages, a.Count) == a.Prefix
 }
 
-// Size of the context the messages make as the anchor's count with the messages since estimated, the reply the count covers left out;
-// whether the anchor still holds for them, and whether any of it is estimated
-func (a *Anchor) Tokens(messages []*sessionsv1.Message) (int, bool, bool) {
+// Index of the first message the anchor's count does not cover, the reply it covers skipped, and whether the anchor holds for the messages
+func (a *Anchor) since(messages []*sessionsv1.Message) (int, bool) {
 	if !a.matches(messages) {
+		return 0, false
+	}
+	start := a.Count
+	if start < len(messages) && messages[start].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+		start++
+	}
+	return start, true
+}
+
+// Messages that came after what the anchor priced, the reply its count covers left out, and whether the anchor holds for them
+func (a *Anchor) Delta(messages []*sessionsv1.Message) ([]*sessionsv1.Message, bool) {
+	start, ok := a.since(messages)
+	if !ok {
+		return nil, false
+	}
+	return messages[start:], true
+}
+
+// Size of the context the messages make as the anchor's count with the messages since priced as Estimate prices them, the reply the count
+// covers left out, replayed aligned with all the messages given; whether the anchor still holds for them, and whether any of it is estimated
+func (a *Anchor) Tokens(messages []*sessionsv1.Message, image int, replayed []int) (int, bool, bool) {
+	start, ok := a.since(messages)
+	if !ok {
 		return 0, false, false
 	}
-	delta := messages[a.Count:]
-	if len(delta) > 0 && delta[0].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
-		delta = delta[1:]
+	if len(replayed) == len(messages) {
+		replayed = replayed[start:]
+	} else {
+		replayed = nil
 	}
-	return a.Prompt + a.Completion + Estimate(delta), true, len(delta) > 0
+	delta := messages[start:]
+	return a.Prompt + a.Completion + Estimate(delta, image, replayed), true, len(delta) > 0
 }
 
 // Stores the anchor with the session's model settings, nil clearing it

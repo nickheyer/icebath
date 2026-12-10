@@ -15,6 +15,7 @@ import (
 // it, without those a topic binding or a route of the app names and without those a summary ended, the newest activity first, at most
 // the limit, each with its first prompt as the preview
 func TestUnboundListsTheSessionsATopicCanTakeUp(t *testing.T) {
+	t.Parallel()
 	st, topics := topicStore(t)
 	ctx := t.Context()
 	made := func(id, profile, source, surface, user string, active float64) {
@@ -124,6 +125,7 @@ func recencySteps(t *testing.T, db *sql.DB, query string, args ...any) []string 
 // index of its messages by time, also with statistics ANALYZE gathered while that index had no row in them, so no read visits every
 // message of every session it lists (upstream test_session_listings_search_messages_only_through_the_timestamp_index)
 func TestRecencyReadsTheTimeIndexOfMessages(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	for i := range 4 {
 		id := "s" + strconv.Itoa(i)

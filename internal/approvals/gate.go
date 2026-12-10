@@ -69,13 +69,15 @@ func display(cfg *config.Config, text string) string {
 // The approval as its hooks read it: what is asked, its keys, the session, where it is asked, and the turn and tool call that asked
 func approval(ctx context.Context, c Context, p Prompt, surface string) hooks.Approval {
 	return hooks.Approval{Command: p.Command, Description: p.Description, Key: strs.First(p.Keys), Keys: strs.List(slices.Clone(p.Keys)), SessionKey: c.Session,
-		Surface: surface, Session: cmp.Or(hooks.TurnOf(ctx).Session, c.Session), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
+		Surface: surface, Session: cmp.Or(hooks.TurnOf(ctx).Session, c.Session), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx),
+		DataUse: hooks.TurnOf(ctx).DataUse}
 }
 
 // The wait for the user as the human input hooks read it
 func humanInput(ctx context.Context, c Context, p Prompt) hooks.HumanInput {
 	return hooks.HumanInput{Kind: "approval", ID: strs.Random(16), Session: cmp.Or(hooks.TurnOf(ctx).Session, c.Session), SessionKey: c.Session,
-		Platform: cmp.Or(c.platform(), "cli"), Prompt: display(c.Config, p.Command), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
+		Platform: cmp.Or(c.platform(), "cli"), Prompt: display(c.Config, p.Command), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx),
+		DataUse: hooks.TurnOf(ctx).DataUse}
 }
 
 // Answer an approval came to as its hooks name it: the choice, cancelled when nobody could answer, timeout when nobody did
@@ -473,10 +475,12 @@ func (a *Approvals) unattendedDeny(r *detect.Reader, cfg *config.Config, u unatt
 	return nil
 }
 
-// Checks a shell command against every rule before it runs, asking the user when they flag it. On an isolated backend only the
-// always-deny patterns apply. A command the scanners could not read to the end only a person may allow: no skip, mode, allowlist entry,
-// unattended mode or reviewer lets it through. A flagged command an earlier answer covers runs with a note naming that answer
-func (a *Approvals) Command(ctx context.Context, c Context, command string, isolated bool) tools.Verdict {
+// Checks a shell command against every rule before it runs, asking the user when they flag it. cwd is the folder the command starts in,
+// the process's own when empty. On an isolated backend only the always-deny patterns apply. A command the scanners could not read to the
+// end only a person may allow: no skip, mode, allowlist entry, unattended mode or reviewer lets it through. A flagged command an earlier
+// answer covers runs with a note naming that answer. A verdict that lets the command through says whether a person, the smart reviewer
+// or the policy in force decided
+func (a *Approvals) Command(ctx context.Context, c Context, command, cwd string, isolated bool) tools.Verdict {
 	c.Session = a.home(c)
 	cfg := c.Config
 	r := a.reader(cfg)
@@ -485,9 +489,9 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 			log.Warn().Str("rule", pattern).Str("command", strs.Head(command, logged)).Msg("User deny rule blocked command")
 			return tools.Verdict{Refusal: userDenyRefusal(pattern)}
 		}
-		return tools.Verdict{}
+		return tools.Verdict{Policy: true}
 	}
-	if blocked := floor(r, cfg, command, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
+	if blocked := floor(r, cfg, command, cwd, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
 		return tools.Verdict{Refusal: blocked}
 	}
 	mode := Mode(cfg)
@@ -496,11 +500,11 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 		if unread {
 			return tools.Verdict{Refusal: scanIncomplete(noReviewerBypass)}
 		}
-		return tools.Verdict{}
+		return tools.Verdict{Policy: true}
 	}
 	if !unread {
 		if rule := allowlistEntry(cfg, command); rule != "" {
-			return tools.Verdict{Note: allowlistNote(r, command, rule)}
+			return tools.Verdict{Note: allowlistNote(r, command, rule), Policy: true}
 		}
 	}
 	// Where nobody watches, each context whose mode denies refuses what it flags, any of them deciding whatever the others say. One whose
@@ -520,7 +524,7 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 			}
 		}
 		if channel == nil {
-			return tools.Verdict{}
+			return tools.Verdict{Policy: true}
 		}
 		through = channel
 	}
@@ -539,7 +543,7 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 	}
 	keys, description := pending(found, scopes)
 	if len(keys) == 0 {
-		return tools.Verdict{Note: preapproved(found, scopes)}
+		return tools.Verdict{Note: preapproved(found, scopes), Policy: true}
 	}
 	// The reviewer never decides a command the scanners could not read to the end: a person must
 	d := a.decide(ctx, c, commandSpec, ask{target: command, description: description, keys: keys, lasting: true, unwatched: through,
@@ -552,15 +556,16 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 	case d.user:
 		return tools.Verdict{User: true, Note: fmt.Sprintf("Command required approval (%s) and was approved by the user.", description)}
 	case d.smart:
-		return tools.Verdict{Note: fmt.Sprintf("Command was flagged (%s) and auto-approved by smart approval.", description)}
+		return tools.Verdict{Note: fmt.Sprintf("Command was flagged (%s) and auto-approved by smart approval.", description), Smart: true}
 	}
-	return tools.Verdict{}
+	return tools.Verdict{Policy: true}
 }
 
 // Checks a command its caller already confirmed: a confirmation outranks nothing that skipping approvals or Mode Never cannot, so every
 // rule no mode lets through still applies, and so does the refusal of a command the scanners could not read to the end, since the caller
-// vouched for the command, not for what the guard could not see. On an isolated backend only the always-deny patterns apply
-func (a *Approvals) Preconfirmed(_ context.Context, c Context, command string, isolated bool) tools.Verdict {
+// vouched for the command, not for what the guard could not see. cwd is the folder the command starts in, the process's own when empty.
+// On an isolated backend only the always-deny patterns apply
+func (a *Approvals) Preconfirmed(_ context.Context, c Context, command, cwd string, isolated bool) tools.Verdict {
 	cfg := c.Config
 	r := a.reader(cfg)
 	if isolated {
@@ -568,15 +573,15 @@ func (a *Approvals) Preconfirmed(_ context.Context, c Context, command string, i
 			log.Warn().Str("rule", pattern).Str("command", strs.Head(command, logged)).Msg("User deny rule blocked command")
 			return tools.Verdict{Refusal: userDenyRefusal(pattern)}
 		}
-		return tools.Verdict{}
+		return tools.Verdict{Policy: true}
 	}
-	if blocked := floor(r, cfg, command, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
+	if blocked := floor(r, cfg, command, cwd, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
 		return tools.Verdict{Refusal: blocked}
 	}
 	if r.ScanIncomplete(command) {
 		return tools.Verdict{Refusal: scanIncomplete(noReviewerPreconfirmed)}
 	}
-	return tools.Verdict{}
+	return tools.Verdict{Policy: true}
 }
 
 // Namespace of the keys an answer to a gate a plugin's rule raised is kept under
@@ -748,8 +753,8 @@ func (a *Approvals) Bind(env *tools.Env, c Context) {
 	env.Approve = func(ctx context.Context, action, reason string) error {
 		return a.Gate(ctx, c, tools.Gate{Key: reason, Target: action})
 	}
-	env.Command = func(ctx context.Context, command string, isolated bool) tools.Verdict {
-		return a.Command(ctx, c, command, isolated)
+	env.Command = func(ctx context.Context, command, cwd string, isolated bool) tools.Verdict {
+		return a.Command(ctx, c, command, cwd, isolated)
 	}
 }
 
@@ -757,7 +762,7 @@ func (a *Approvals) Bind(env *tools.Env, c Context) {
 func Identity(cfg *config.Config, command string) string {
 	r := newReader(cfg, nil)
 	key, _ := json.Marshal([]any{r.Hardline(command), r.Dangerous(command), r.Contents(command), r.ScanIncomplete(command),
-		r.RemoteWrites(command), r.SudoStdin(command, cfg.GetString(terminalconfig.SudoPassword) != ""), deletesRuntime(cfg, command),
+		r.RemoteWrites(command), r.SudoStdin(command, cfg.GetString(terminalconfig.SudoPassword) != ""), deletesRuntime(cfg, command, ""),
 		userDeny(r, cfg, command), allowlistEntry(cfg, command)})
 	return string(key)
 }
@@ -803,8 +808,9 @@ func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend strin
 	if description := r.Hardline(command); description != "" {
 		return result(Hardline, description, "It is on the list of commands that are always blocked, even when approvals are skipped or Mode is Never.")
 	}
-	if target := deletesRuntime(cfg, command); target != "" {
-		return result(Hardline, "deletes "+target, "It deletes icebath's own program, which is always blocked.")
+	if target := deletesRuntime(cfg, command, ""); target != "" {
+		_, rule, detail := runtimeVerdict(target)
+		return result(Hardline, rule, detail)
 	}
 	if description := r.SudoStdin(command, cfg.GetString(terminalconfig.SudoPassword) != ""); description != "" {
 		return result(Hardline, description, "It pipes a password into sudo, which is always blocked.")

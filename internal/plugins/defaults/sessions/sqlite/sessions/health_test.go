@@ -31,6 +31,7 @@ var (
 // A store whose file is not there yet probes as not made, as often as it is asked, and neither the probe nor the state makes the file.
 // Once a session is written the probe reads the file cleanly
 func TestProbeOfAMissingFileCreatesNothing(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
 	if err != nil {
@@ -65,6 +66,7 @@ func TestProbeOfAMissingFileCreatesNothing(t *testing.T) {
 // A file that is not a database probes as damaged before the store ever opened it, and the probe latches it, so the state agrees and a
 // later probe answers without a read
 func TestProbeLatchesAFileThatIsNotADatabase(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
 	if err != nil {
@@ -91,6 +93,7 @@ func TestProbeLatchesAFileThatIsNotADatabase(t *testing.T) {
 
 // The probe reads the sessions table itself, so damage at the root of the table latches the file, and the state and the probe agree
 func TestProbeReadsTheSessionsTable(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	for range 3 {
@@ -126,6 +129,7 @@ func TestProbeReadsTheSessionsTable(t *testing.T) {
 // itself and neither a write nor the probe met the damage, so the state says damaged and the next write is refused (upstream
 // test_a_real_read_on_a_damaged_btree_latches)
 func TestAReadOnADamagedTableLatches(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g5f-open', '1')`)
@@ -170,6 +174,7 @@ func TestAReadOnADamagedTableLatches(t *testing.T) {
 // A store whose file another opener of the process latched refuses its next write with the quarantine, which the agent sets its messages
 // aside on, stops its own writes and writes nothing (upstream test_fresh_handle_refuses_writes_with_state_db_corrupt_error)
 func TestALatchedFileRefusesTheWritesOfAnotherHandle(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g5f-before', '1')`)
@@ -197,6 +202,7 @@ func TestALatchedFileRefusesTheWritesOfAnotherHandle(t *testing.T) {
 // Structural damage that a write meets stops the writes of the handle and latches the file for every opener of the process, with SQLite's
 // error kept in the chain of the quarantine (upstream test_quarantine_on_one_handle_publishes_the_latch)
 func TestAWriteThatMeetsDamagePublishesTheLatch(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g5f-first', '1')`)
@@ -220,6 +226,7 @@ func TestAWriteThatMeetsDamagePublishesTheLatch(t *testing.T) {
 
 // A store whose settings name no database file probes as degraded with the reason in the detail, and its state is not damaged
 func TestProbeOfAStoreWithoutAFile(t *testing.T) {
+	t.Parallel()
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: sessionsconfig.Key, Title: "Sessions"}, {Key: sqliteconfig.Key, Parent: sessionsconfig.Key,
 		Title: "SQLite", Settings: []config.Setting{{Key: sqliteconfig.Path, Title: "Database file", Default: ""}}}})
@@ -247,6 +254,7 @@ func TestProbeOfAStoreWithoutAFile(t *testing.T) {
 // Only structural damage latches: contention, a malformed catalog and index damage leave the latch alone, and so do the words of damage
 // that SQLite did not raise. The first reason stays, and the store's own quarantine is structural
 func TestOnlyStructuralDamageLatches(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	t.Cleanup(func() { unlatch(path) })
 	_, busy := sqliteBusy(t)
@@ -282,6 +290,7 @@ func TestOnlyStructuralDamageLatches(t *testing.T) {
 
 // The latch belongs to the file: another spelling of the same path finds it, another file does not, and unlatch forgets it
 func TestTheLatchIsKeptByFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sessions.db")
 	t.Cleanup(func() { unlatch(path) })
@@ -302,6 +311,7 @@ func TestTheLatchIsKeptByFile(t *testing.T) {
 // A handle that stopped its writes for structural damage reports it in the state, and one stopped for a replaced file does not. The
 // quarantine latches the file, every later write to it is refused with the same kind until it is unlatched, and the state follows
 func TestStoppedHandleAndQuarantine(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	path, err := st.file()
 	if err != nil {
@@ -357,6 +367,7 @@ func TestStoppedHandleAndQuarantine(t *testing.T) {
 // The probe names what failed by SQLite's name for the code, the primary code's name for an extended code SQLite names no other way, and
 // the root of the chain for an error SQLite did not raise
 func TestKindNamesTheFailure(t *testing.T) {
+	t.Parallel()
 	_, busy := sqliteBusy(t)
 	_, index := sqliteIndexCorrupt(t)
 	_, missing := sqliteCantOpen(t)

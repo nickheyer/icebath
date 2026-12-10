@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,9 +73,11 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				return err
 			}
 			var rows [][]string
+			standing := false
 			for _, srv := range response.GetServers() {
 				if !installedOnly || srv.GetPath() != "" {
-					rows = append(rows, []string{srv.GetId(), srv.GetState(), types(srv.GetExtensions())})
+					rows = append(rows, []string{srv.GetId(), state(srv, response.GetDisabled()), types(srv.GetExtensions()), srv.GetStandsInFor()})
+					standing = standing || srv.GetStandsInFor() != ""
 				}
 			}
 			c := cli.NewConsole(cmd)
@@ -82,7 +85,12 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				c.Say("No language servers are installed yet.")
 				return nil
 			}
-			c.Table([]string{"Server", "State", "Files it checks"}, rows)
+			// The column of the server each one stands in for shows only when a listed server stands in for one
+			headers := []string{"Server", "State", "Files it checks"}
+			if standing {
+				headers = append(headers, "Stands in for")
+			}
+			c.Table(headers, rows)
 			return nil
 		},
 	}
@@ -214,7 +222,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			if err != nil {
 				return refused(cmd, err)
 			}
-			cli.NewConsole(cmd).Success("Trusted " + strings.Join(response.GetFolders(), ", ") + ". Servers run there from the next edit.")
+			cli.NewConsole(cmd).Success("Trusted " + safe(strings.Join(response.GetFolders(), ", ")) + ". Servers run there from the next edit.")
 			return nil
 		},
 	}
@@ -331,6 +339,15 @@ func choice(value string) string {
 	return value
 }
 
+// State of a server in words. One that is off only because the server it stands in for is off says so
+func state(srv *lspv1.Server, disabled []string) string {
+	by := srv.GetStandsInFor()
+	if srv.GetState() == lspconfig.Off && by != "" && slices.Contains(disabled, by) && !slices.Contains(disabled, srv.GetId()) {
+		return "Off while " + by + " is off"
+	}
+	return srv.GetState()
+}
+
 // State of a running language server in words
 func running(state string) string {
 	switch state {
@@ -365,7 +382,7 @@ func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bo
 	if clients := response.GetClients(); len(clients) > 0 {
 		var rows [][]string
 		for _, client := range clients {
-			rows = append(rows, []string{client.GetServer(), running(client.GetState()), client.GetRoot()})
+			rows = append(rows, []string{client.GetServer(), running(client.GetState()), safe(client.GetRoot())})
 		}
 		c.Blank()
 		c.Table([]string{"Server", "State", "Folder"}, rows)
@@ -375,7 +392,7 @@ func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bo
 		c.Warning(strs.Count(len(broken), "server") + " failed to start. Stop in /lsp lets the next edit start them again.")
 		var rows [][]string
 		for _, b := range broken {
-			rows = append(rows, []string{b.GetServer(), b.GetRoot()})
+			rows = append(rows, []string{b.GetServer(), safe(b.GetRoot())})
 		}
 		c.Table([]string{"Server", "Folder"}, rows)
 	}
@@ -384,9 +401,20 @@ func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bo
 		c.Warning(strs.Count(len(skipped), "server") + " did not start, because the folder is not trusted. Trust in /lsp trusts it.")
 		var rows [][]string
 		for _, u := range skipped {
-			rows = append(rows, []string{u.GetServer(), u.GetRoot()})
+			rows = append(rows, []string{u.GetServer(), safe(u.GetRoot())})
 		}
 		c.Table([]string{"Server", "Folder"}, rows)
+	}
+	var handed [][]string
+	for _, srv := range response.GetServers() {
+		for _, root := range srv.GetDeclined() {
+			handed = append(handed, []string{srv.GetId(), srv.GetStandsInFor(), safe(root)})
+		}
+	}
+	if len(handed) > 0 {
+		c.Blank()
+		c.Info("These projects have settings that need the server a checker stands in for, so the checker handed them to it.")
+		c.Table([]string{"Server", "Handed to", "Folder"}, handed)
 	}
 	if response.GetExcludeRootsInvalid() {
 		c.Blank()
@@ -398,11 +426,17 @@ func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bo
 	}
 	var rows [][]string
 	for _, srv := range response.GetServers() {
-		about := srv.GetDescription()
-		if !srv.GetUntrustedSafe() {
-			about = strings.TrimSpace(about + ". Starts only in trusted folders")
+		var about []string
+		if desc := strings.TrimSuffix(strings.TrimSpace(safe(srv.GetDescription())), "."); desc != "" {
+			about = append(about, desc)
 		}
-		rows = append(rows, []string{srv.GetId(), srv.GetState(), types(srv.GetExtensions()), about})
+		if by := srv.GetStandsInFor(); by != "" {
+			about = append(about, "Stands in for "+by)
+		}
+		if !srv.GetUntrustedSafe() {
+			about = append(about, "Starts only in trusted folders")
+		}
+		rows = append(rows, []string{srv.GetId(), state(srv, response.GetDisabled()), types(srv.GetExtensions()), strings.Join(about, ". ")})
 	}
 	c.Blank()
 	c.Table([]string{"Server", "State", "Files it checks", "About"}, rows)
@@ -445,6 +479,8 @@ func statusJSON(w io.Writer, response *lspv1.StatusResponse) error {
 		Path        string   `json:"path"`
 		Added       bool     `json:"added"`
 		Command     string   `json:"command,omitempty"`
+		StandsInFor string   `json:"stands_in_for,omitempty"`
+		Declined    []string `json:"declined,omitempty"`
 	}
 	pairs := func(in []*lspv1.Pair) [][2]string {
 		out := [][2]string{}
@@ -472,7 +508,8 @@ func statusJSON(w io.Writer, response *lspv1.StatusResponse) error {
 	registry := []server{}
 	for _, srv := range response.GetServers() {
 		registry = append(registry, server{ID: srv.GetId(), Extensions: texts(srv.GetExtensions()), Description: srv.GetDescription(), State: srv.GetState(),
-			Path: srv.GetPath(), Added: srv.GetAdded(), Command: srv.GetCommand()})
+			Path: srv.GetPath(), Added: srv.GetAdded(), Command: srv.GetCommand(), StandsInFor: srv.GetStandsInFor(),
+			Declined: srv.GetDeclined()})
 	}
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)

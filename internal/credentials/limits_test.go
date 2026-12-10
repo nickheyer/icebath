@@ -115,7 +115,8 @@ func TestModelEntitlementDenialDoesNotBenchEntireAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := route.Account
-	denied := &provider.APIError{StatusCode: 403, Kind: provider.ErrAuth, Message: "Your subscription does not include model pro"}
+	denied := &provider.APIError{StatusCode: 403, Kind: provider.ErrModelNotFound, Reason: provider.ReasonEntitlement,
+		Message: "Your subscription does not include model pro"}
 	next, moved := route.Keeper.Recover(ctx, denied)
 	if !moved || next.Account == first {
 		t.Fatalf("entitlement refusal moved to %q, %v", next.Account, moved)

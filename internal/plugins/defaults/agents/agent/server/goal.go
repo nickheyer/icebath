@@ -480,7 +480,10 @@ func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (s
 	defer r.mu.Unlock()
 	item := queued{text: next.prompt, display: next.display, hidden: next.display == "", goal: next.display == ""}
 	if next.display != "" {
-		item.admission = a.admit(r, next.prompt)
+		// The kickoff a command queues for its sender is written by them, and a continuation is icebath's own
+		by, _ := ctx.Value(sentByKey{}).(sentBy)
+		item.author = by.author
+		item.admission = a.admit(r, next.prompt, item.byline)
 	}
 	// The user changed the goal, so what the queue held goes in its turn again
 	r.release()

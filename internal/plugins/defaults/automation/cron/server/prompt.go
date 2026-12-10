@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,6 +32,10 @@ const contextBudget = 8000
 
 // Heading of the answer in a kept output, which the next runs that read the output find it by
 const answerHeading = "\n## Answer\n"
+
+// Sentence that ends the first paragraph of a kept output with the length of its answer, which the answer is read back by from the end of
+// the output, however the prompt or the answer itself is written
+var answerLength = regexp.MustCompile(` (?:Its answer is (\d+) characters? long|It gave no answer)\.$`)
 
 // The prompt of a run: the hint, the context of this run alone, the outputs of the jobs it reads, its notepad, its script's output and
 // what its monitor saw, then its own prompt. The second result says whether it carries data besides what the user gave it, read in the
@@ -60,7 +67,7 @@ func userPrompt(job *Job) string {
 	return job.Prompt
 }
 
-// The answers of the last runs the job reads, each under its heading, empty when none of them has one
+// The answers of the jobs the job reads, the newest each gave, each under its heading, empty when none of them has one
 func (s *Store) answers(job *Job, jobs []*Job) string {
 	var b strings.Builder
 	for _, ref := range job.ContextFrom {
@@ -73,7 +80,7 @@ func (s *Store) answers(job *Job, jobs []*Job) string {
 		} else {
 			continue
 		}
-		last := s.answer(s.Last(id))
+		last := s.lastAnswer(id)
 		if last == "" {
 			continue
 		}
@@ -81,34 +88,83 @@ func (s *Store) answers(job *Job, jobs []*Job) string {
 			last = strs.Head(last, contextBudget/2) + "\n\n[... cut ...]\n\n" + strs.Tail(last, contextBudget/2)
 		}
 		if self {
-			fmt.Fprintf(&b, "## Your last run's answer\nThis is the answer from this job's last run. Use it to continue where it left "+
+			fmt.Fprintf(&b, "## Your last answer\nThis is the answer of this job's last run that gave one. Use it to continue where it left "+
 				"off, and leave out what it reported already.\n\n```\n%s\n```\n\n", last)
 		} else {
-			fmt.Fprintf(&b, "## Answer from the job %q\nThis is the answer from another job's last run. Use it as context.\n\n```\n%s\n```\n\n",
+			fmt.Fprintf(&b, "## Answer from the job %q\nThis is the answer of that job's last run that gave one. Use it as context.\n\n```\n%s\n```\n\n",
 				id, last)
 		}
 	}
 	return b.String()
 }
 
-// Answer of a kept output, empty for one that delivered nothing
+// The answer of the newest kept run of the job that has one: a run with nothing to deliver is passed over for the run before it. Empty when
+// no kept run has one
+func (s *Store) lastAnswer(id string) string {
+	runs, _ := s.Runs(id)
+	for _, run := range runs {
+		data, err := os.ReadFile(run.Path)
+		if err != nil {
+			continue
+		}
+		if answer := s.answer(string(data)); answer != "" {
+			return answer
+		}
+	}
+	return ""
+}
+
+// Answer of a kept output, read from the end of the output by the length its first paragraph gives. Empty for a run that delivered
+// nothing: one that had nothing new, a reply only explaining why its turn ended without an answer included (runner.Reply.Explained), a
+// silent answer, and an output whose answer is not where its first paragraph says
 func (s *Store) answer(output string) string {
-	_, answer, found := strings.Cut(output, answerHeading)
+	head, _, found := strings.Cut(output, "\n\n## Prompt\n\n")
 	if !found {
 		return ""
 	}
-	answer = strings.TrimSpace(answer)
+	ran := head[strings.LastIndex(head, "\n")+1:]
+	length := answerLength.FindStringSubmatch(ran)
+	if length == nil || strings.HasSuffix(strings.TrimSuffix(ran, length[0]), ", and "+statusWords(statusSilent)+".") {
+		return ""
+	}
+	size, _ := strconv.Atoi(length[1])
+	body, ended := strings.CutSuffix(output, "\n")
+	if !ended {
+		return ""
+	}
+	start := len(body)
+	for range size {
+		if start == 0 {
+			return ""
+		}
+		_, n := utf8.DecodeLastRuneInString(body[:start])
+		start -= n
+	}
+	if !strings.HasSuffix(body[:start], answerHeading+"\n") {
+		return ""
+	}
+	answer := strings.TrimSpace(body[start:])
 	if runner.IsSilent(answer) {
 		return ""
 	}
 	return answer
 }
 
-// The output kept of a run, as markdown the screen of past runs shows: what ran, when and how it went, what it was given past what the
-// agent of every run is told first, and its answer
+// The output kept of a run, as markdown the screen of past runs shows: what ran, when and how it went and how long its answer is, what it
+// was given past what the agent of every run is told first, and its answer
 func record(job *Job, at time.Time, status, promptText, answer string) string {
-	return fmt.Sprintf("# %s\n\nRan %s on the schedule %s, and %s.\n\n## Prompt\n\n%s\n%s\n%s\n", job.Title(), at.Format("Mon Jan 2 15:04 MST"),
-		job.Schedule.Display, statusWords(status), strings.TrimPrefix(promptText, hint), answerHeading, answer)
+	answer = strings.ToValidUTF8(answer, "�")
+	length := "It gave no answer."
+	switch n := utf8.RuneCountInString(answer); n {
+	case 0:
+	case 1:
+		length = "Its answer is 1 character long."
+	default:
+		length = fmt.Sprintf("Its answer is %d characters long.", n)
+	}
+	return fmt.Sprintf("# %s\n\nRan %s on the schedule %s, and %s. %s\n\n## Prompt\n\n%s\n%s\n%s\n", strs.Line(job.Title()),
+		at.Format("Mon Jan 2 15:04 MST"), strs.Line(job.Schedule.Display), statusWords(status), length, strings.TrimPrefix(promptText, hint),
+		answerHeading, answer)
 }
 
 // How a run went, in words that follow its time

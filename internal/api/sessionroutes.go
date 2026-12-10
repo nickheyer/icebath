@@ -194,6 +194,15 @@ func (a *API) show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.
 	return message
 }
 
+// seen returns what a program reading what was said in a session of the profile of cfg is told of each message: the message with the
+// notes the model wrote between steps shown as the session service shows them, and its hidden tool call arguments redacted
+func (a *API) seen(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
+	project := sessionsserver.Projection(cfg, a.sessions)
+	return func(message *sessionsv1.Message) *sessionsv1.Message {
+		return a.show(cfg, project(message))
+	}
+}
+
 // The previews a request asks for with tool_preview_chars, nil when it names none. A length that is not a whole number is refused, and
 // the store refuses one that is not positive
 func previewed(r *http.Request, registry *tools.Registry, profile string) (*sessions.Previews, error) {
@@ -683,6 +692,15 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 	if message.GetReasoning() != "" {
 		out["reasoning"] = message.GetReasoning()
 	}
+	if message.GetShown() != "" {
+		out["display_content"] = message.GetShown()
+	}
+	if message.GetShownReasoning() != "" {
+		out["display_reasoning"] = message.GetShownReasoning()
+	}
+	if said := message.GetCommentary(); len(said) > 0 {
+		out["display_commentary"] = said
+	}
 	if message.GetToolCallId() != "" {
 		out["tool_call_id"], out["tool_name"] = message.GetToolCallId(), message.GetToolName()
 	}
@@ -771,8 +789,9 @@ func (a *API) sessionMessages(w http.ResponseWriter, r *http.Request, cfg *confi
 		slices.Reverse(messages)
 	}
 	data := make([]any, 0, len(messages))
+	seen := a.seen(cfg)
 	for _, message := range messages {
-		data = append(data, messageTold(session.GetId(), a.show(cfg, message)))
+		data = append(data, messageTold(session.GetId(), seen(message)))
 	}
 	var next any
 	if page.Next != nil {
@@ -808,7 +827,7 @@ func (a *API) sessionMessage(w http.ResponseWriter, r *http.Request, cfg *config
 		return fault.Refuse(fault.ReasonNotFound, "message", "The transcript of the session shows no message with that id.")
 	}
 	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.message", "session_id": session.GetId(), "profile": cfg.Profile(),
-		"message": messageTold(session.GetId(), a.show(cfg, message))})
+		"message": messageTold(session.GetId(), a.seen(cfg)(message))})
 	return nil
 }
 
@@ -889,8 +908,9 @@ func (a *API) sessionPromptPage(w http.ResponseWriter, r *http.Request, cfg *con
 		return fault.Refuse(fault.ReasonNotFound, "message", "No prompt the conversation shows has that id.")
 	}
 	data := make([]any, 0, len(page.Messages))
+	seen := a.seen(cfg)
 	for _, m := range page.Messages {
-		data = append(data, messageTold(session.GetId(), a.show(cfg, m)))
+		data = append(data, messageTold(session.GetId(), seen(m)))
 	}
 	var next any
 	if page.Next != nil {
@@ -932,13 +952,13 @@ func (a *API) sessionTranscript(w http.ResponseWriter, r *http.Request, cfg *con
 	}
 	page, err := sessionsserver.StoredPage(r.Context(), store, cfg, &sessionsv1.StoredRequest{Id: session.GetId(), Profile: cfg.Profile(),
 		Cursor: strings.TrimSpace(query.Get("cursor")), Limit: int32(min(limit, math.MaxInt32)), Latest: order == "latest",
-		InlineImages: Flag(query.Get("inline_images"), false)})
+		InlineImages: Flag(query.Get("inline_images"), false)}, a.seen(cfg))
 	if err != nil {
 		return notThere(err, session.GetId())
 	}
 	rows := make([]any, 0, len(page.GetMessages()))
 	for _, message := range page.GetMessages() {
-		row := messageTold(session.GetId(), a.show(cfg, message))
+		row := messageTold(session.GetId(), message)
 		row["row_kind"] = "message"
 		if message.GetDisplay() == "compaction" {
 			row["row_kind"] = "compaction"
@@ -1102,6 +1122,7 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 		"user_message": map[string]any{"role": "user", "content": said}})
 	out.send("message.started", map[string]any{"message": map[string]any{"id": message, "role": "assistant"}})
 	var turned []any
+	seen := a.seen(cfg)
 	for {
 		taken, over, err := t.steps.next(ctx, keepalive)
 		if err != nil {
@@ -1128,10 +1149,17 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 			case step.Progress != nil:
 				out.send("tool.progress", map[string]any{"message_id": message, "tool_name": step.Progress.Tool, "delta": step.Progress.Message})
 			case step.Message != nil:
-				turned = append(turned, messageTold(session.GetId(), step.Message))
-				switch step.Message.GetRole() {
+				said := seen(step.Message)
+				turned = append(turned, messageTold(session.GetId(), said))
+				switch said.GetRole() {
 				case sessionsv1.Role_ROLE_ASSISTANT:
-					if text := strings.TrimSpace(step.Message.GetText()); text != "" && len(step.Message.GetToolCalls()) > 0 {
+					// The notes the model wrote between steps streamed as reasoning, and stand in for the text beside them, which can be an
+					// answer begun while tools are pending
+					for _, note := range said.GetCommentary() {
+						out.send("assistant.commentary", map[string]any{"message_id": message, "text": note, "already_streamed": false})
+					}
+					if text := strings.TrimSpace(cmp.Or(said.GetShown(), said.GetText())); text != "" && len(said.GetToolCalls()) > 0 &&
+						len(step.Message.GetCommentary()) == 0 {
 						out.send("assistant.commentary", map[string]any{"message_id": message, "text": text, "already_streamed": true})
 					}
 					for _, call := range step.Message.GetToolCalls() {

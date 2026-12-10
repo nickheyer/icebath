@@ -173,7 +173,7 @@ func (s *subagents) route(cfg *config.Config, at site, title string, task delega
 			strs.Full(err.Error())}
 	}
 	if refused := strings.TrimSpace(place.GetRefused()); refused != "" {
-		return delegation.Route{}, &delegation.Refusal{Message: strs.Full(refused)}
+		return delegation.Route{}, &delegation.Refusal{Message: "The extension " + at.from + " refused the task: " + strs.Full(refused)}
 	}
 	label := strings.TrimSpace(place.GetLabel())
 	if place.GetRuns() {

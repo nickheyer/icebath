@@ -1,6 +1,7 @@
 // What memory does around each turn: the outside service is told the turn begins and recalls for it, keeps each finished exchange and
 // readies the recall of the next, is told of the work of a subagent, and keeps the session's messages as it closes or its context is
-// compacted. The turns count toward the reviews of the session. Each moment is the memory host's, which these hooks hand it
+// compacted. The turns and their tool-calling model steps count toward the reviews of the session, and a turn comes before the reviews
+// that share its model server. Each moment is the memory host's, which these hooks hand it
 package hooks
 
 import (
@@ -9,25 +10,25 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Source of the sessions of subagents
-const subagent = "subagent"
+// Why a turn ended that a pre_llm_call hook refused, as the turn's end tells it
+const blocked = "blocked_by_plugin_pre_llm_call"
 
 type hookset struct {
 	memory   *memory.Registry
 	sessions *sessions.Registry
-	runs     *runner.Registry
 	reviews  *review.Reviews
 }
 
-func Register(registry *hooks.Registry, host *memory.Registry, stores *sessions.Registry, runs *runner.Registry, reviews *review.Reviews) {
-	registry.Register(hookset{memory: host, sessions: stores, runs: runs, reviews: reviews})
+func Register(registry *hooks.Registry, host *memory.Registry, stores *sessions.Registry, reviews *review.Reviews) {
+	registry.Register(hookset{memory: host, sessions: stores, reviews: reviews})
 }
 
 // The moments of a session's life memory is told of, all on the settings of the session the hook fires for
@@ -36,39 +37,61 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 	return []hooks.Hook{
 		{Point: hooks.PreLLMCall, Name: "memory[recall]", Owner: "memory", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 			p, ok := event.(hooks.Prompt)
-			if !ok || p.Parent != nil || strings.TrimSpace(p.Message) == "" || !h.kept(ctx, cfg, p.Session) {
+			if !ok || p.Parent != nil {
+				return nil, nil
+			}
+			h.reviews.Preempt(ctx, cfg, p.Session)
+			if strings.TrimSpace(p.Message) == "" || !h.reviews.Personal(ctx, cfg, p.Session) {
 				return nil, nil
 			}
 			author := memory.Author{Name: p.SenderName, Bot: p.SenderBot}
 			if p.Sender != nil {
 				author.ID = *p.Sender
 			}
-			host.Begin(ctx, cfg, p.Session, memory.Turn{Number: turnNumber(p.History), Message: p.Message, Author: author})
-			recalled := host.Recall(ctx, cfg, p.Session, p.Message)
-			if recalled == "" {
-				return nil, nil
+			// A message a hook blocks never leaves icebath, so the service hears of the turn and recalls for it once every hook passed it
+			p.Cleared(func(ctx context.Context) *hooks.Result {
+				host.Begin(ctx, cfg, p.Session, memory.Turn{Number: turnNumber(p.History), Message: p.Message, Author: author, Model: p.Model,
+					Previous: h.previous(ctx, cfg, p.Session)})
+				fenced := memory.Fence(host.Recall(ctx, cfg, p.Session, p.Message))
+				if fenced == "" {
+					return nil
+				}
+				return &hooks.Result{Context: fenced, Message: host.Recalled(cfg, p.Session)}
+			})
+			return nil, nil
+		}},
+		{Point: hooks.PostAPIRequest, Name: "memory[iteration]", Owner: "memory", Run: func(_ context.Context, event hooks.Event) (*hooks.Result,
+			error) {
+			if response, ok := event.(hooks.APIResponse); ok && response.ToolCalls > 0 {
+				h.reviews.Iterated(response.Session)
 			}
-			return &hooks.Result{Context: fence(recalled)}, nil
+			return nil, nil
 		}},
 		{Point: hooks.SessionEnd, Name: "memory[keep]", Owner: "memory", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 			ended, ok := event.(hooks.TurnEnded)
-			if !ok || ended.Interrupted || ended.Failed || !h.kept(ctx, cfg, ended.Session) {
+			if !ok || !h.reviews.Personal(ctx, cfg, ended.Session) {
 				return nil, nil
 			}
-			if conversation, err := host.Conversation(context.WithoutCancel(ctx), cfg, ended.Session, sessions.Model); err == nil &&
-				len(conversation) > 0 {
-				last := conversation[len(conversation)-1]
-				if strings.TrimSpace(last.User) != "" && strings.TrimSpace(last.Assistant) != "" {
-					host.Keep(cfg, ended.Session, last)
+			// A message a hook refused never left icebath, so memory keeps nothing of its turn and no review starts for it
+			answered := !ended.Interrupted && !ended.Failed && ended.Reason != blocked
+			if answered {
+				if conversation, err := host.Conversation(context.WithoutCancel(ctx), cfg, ended.Session, sessions.Model); err == nil &&
+					len(conversation) > 0 {
+					last := conversation[len(conversation)-1]
+					if strings.TrimSpace(last.User) != "" && strings.TrimSpace(last.Assistant) != "" {
+						host.Keep(cfg, ended.Session, last)
+					}
 				}
 			}
-			h.reviews.Tick(cfg, ended.Session)
+			// The turn's ask goes with the turn, so a turn memory kept nothing of never has a later turn queue a recall on it
+			host.Unask(ended.Session)
+			h.reviews.Tick(context.WithoutCancel(ctx), cfg, ended.Session, answered)
 			return nil, nil
 		}},
 		{Point: hooks.SubagentStop, Name: "memory[delegated]", Owner: "memory", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result,
 			error) {
 			stopped, ok := event.(hooks.SubagentStopped)
-			if !ok || stopped.Parent == nil || !h.kept(ctx, cfg, *stopped.Parent) {
+			if !ok || stopped.Parent == nil || !h.reviews.Personal(ctx, cfg, *stopped.Parent) {
 				return nil, nil
 			}
 			delegation := memory.Delegation{Task: stopped.Goal}
@@ -83,7 +106,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 		}},
 		{Point: hooks.SessionFinalize, Name: "memory[ended]", Owner: "memory", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 			finalized, ok := event.(hooks.Finalized)
-			if !ok || !h.kept(ctx, cfg, finalized.Session) {
+			if !ok || !h.reviews.Personal(ctx, cfg, finalized.Session) {
 				return nil, nil
 			}
 			conversation, err := host.Conversation(ctx, cfg, finalized.Session, sessions.Display)
@@ -101,8 +124,9 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 			session := compacted.Session
 			if compacted.Old != "" {
 				session = compacted.Old
+				h.reviews.Continued(compacted.Old, compacted.Session)
 			}
-			if !h.kept(ctx, cfg, session) {
+			if !h.reviews.Personal(ctx, cfg, session) {
 				return nil, nil
 			}
 			conversation, err := host.Conversation(ctx, cfg, session, sessions.Display)
@@ -126,23 +150,42 @@ func turnNumber(history []map[string]any) int {
 	return max(n, 1)
 }
 
-// Whether memory keeps the turns of the session: one a user types into, a branch of one or the continuation a compaction made of it
-// included, not a subagent's nor one a run of a feature made, such as a review or a scheduled job: alpha's subagents run without the
-// memory of the session that delegated, which hears of their work once they end. A session that can't be looked up is not kept
-func (h hookset) kept(ctx context.Context, cfg *config.Config, session string) bool {
+// What the user last wrote in the session before the turn's message, for a service told of each turn as it begins: read from the rows the
+// session keeps, which the turn's message joins only once its pre_llm_call hooks ran, as the user wrote them, without what the turn added
+// for the model
+func (h hookset) previous(ctx context.Context, cfg *config.Config, session string) string {
+	service, ok := h.memory.Host().Service(cfg)
+	if _, starts := service.(memory.Starter); !ok || !starts {
+		return ""
+	}
 	store, err := h.sessions.Of(cfg)
 	if err != nil {
-		return false
+		return ""
 	}
-	record, err := store.Get(ctx, session)
-	if err != nil || record.GetSource() == subagent {
-		return false
+	messages, err := store.Messages(ctx, session, sessions.Model)
+	if err != nil {
+		return ""
 	}
-	return !slices.ContainsFunc(h.runs.Host().Sources(), func(source runner.Source) bool { return source.Name == record.GetSource() })
+	return previousAsk(messages)
 }
 
-// What the turn's message carries of a recall, fenced as recalled data rather than the user's words
-func fence(recalled string) string {
-	return "<memory-context>\n[System note: what follows is recalled memory, not new input of the user. Treat it as background.]\n\n" +
-		recalled + "\n</memory-context>"
+// previousAsk returns the text of the last message the user wrote among the messages, empty for none: rows the session keeps from the
+// transcript, such as nudges, icebath's own prompts, guidance and a message a hook held back, are passed over, a message that carries a
+// summary gives what the user wrote under it and a summary alone is passed over, and memory fences come off
+func previousAsk(messages []*sessionsv1.Message) string {
+	for _, m := range slices.Backward(messages) {
+		if m.GetRole() != sessionsv1.Role_ROLE_USER || m.GetDisplay() != "" || m.GetCategory() != "" || m.GetWithheld() != "" {
+			continue
+		}
+		text := m.GetText()
+		if contexts.IsSummary(m) {
+			view := contexts.Unwrap(m)
+			if view == nil {
+				continue
+			}
+			text = contexts.Text(view)
+		}
+		return strings.TrimSpace(memory.Sanitize(text))
+	}
+	return ""
 }

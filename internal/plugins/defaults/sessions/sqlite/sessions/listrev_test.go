@@ -68,6 +68,7 @@ func journalStore(t *testing.T, mode string) *store {
 // it was. Both journal modes read it the same way (upstream session_projection_revision,
 // test_session_projection_digest_matches_legacy_probe and test_sidebar_membership_mutation_lineage_inheritance_and_revision_bump)
 func TestListRevisionCountsListChangesOnly(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{sqliteconfig.WAL, sqliteconfig.Delete} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -123,6 +124,7 @@ func TestListRevisionCountsListChangesOnly(t *testing.T) {
 // answer (upstream busy_timeout_s of session_projection_revision and session_projection_digest, whose probe puts back the wait of the
 // connection it borrowed)
 func TestListReadsGiveUpAfterTheirWait(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	madeSession(t, st)
@@ -204,6 +206,7 @@ func TestListReadsGiveUpAfterTheirWait(t *testing.T) {
 // moves, and without the sessions table there is no digest (upstream session_projection_digest,
 // test_session_projection_digest_tracks_the_listed_columns_only and test_session_projection_digest_matches_legacy_probe)
 func TestListDigestFollowsTheListedColumnsOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	write := storeExec(t, st)
@@ -298,6 +301,7 @@ func TestListDigestFollowsTheListedColumnsOnly(t *testing.T) {
 // opens the restored file, so the revision is kept again and starts over (upstream test_in_place_restore_invalidates_the_session_list,
 // equal-revision and legacy-reopened-before-poll)
 func TestListStampMovesWhenARestoreTiesTheRevision(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		omit bool

@@ -293,8 +293,9 @@ const (
 // the part of the stored row the caller takes in place of what it sent. A BatchAdopted message whose version the row no longer has
 // gets the whole row as stored, Version set. A BatchAdopted message without a version that named a reply another writer filled gets
 // the stored text alone, in Text with nothing else set, and keeps its other fields. A BatchRepaired message that lacked the display
-// kind, the refusal notice or the data use the row holds gets those alone, in Display, Refused and DataUse. Canonical is nil when
-// nothing was lent.
+// kind, the refusal notice, the data use, the typed text of a withheld message, the reasoning tokens, the unread excerpt mark, the
+// commentary or the category the row holds gets those alone, in Display, Refused, DataUse, Withheld, ReasoningTokens, UnreadExcerpt,
+// Commentary and Category. Canonical is nil when nothing was lent.
 type Outcome struct {
 	ID          int64
 	Disposition Disposition

@@ -32,6 +32,7 @@ func routeTime(t *testing.T, st *store, scope, key string) float64 {
 // A saved route keeps the text as it was given and the last save wins, also for a text that names no session. Scopes keep apart. An
 // empty key or entry writes nothing, and an entry that is not JSON is refused as invalid_params and writes nothing anywhere
 func TestSetRouteKeepsTheTextAsGiven(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	odd := `{"session_id":"s1",  "z": 1, "a": [1,2]}`
@@ -65,6 +66,7 @@ func TestSetRouteKeepsTheTextAsGiven(t *testing.T) {
 // A route save skips an entry that names a session a delete retired, for good, and one a sweep retired, until the retry horizon: the
 // check, the single save and the whole-scope save agree, and the whole-scope save returns the keys it skipped
 func TestRouteSavesSkipRetiredSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	r := routing{st}
@@ -105,6 +107,7 @@ func TestRouteSavesSkipRetiredSessions(t *testing.T) {
 // changed one is written again, a key the save does not send leaves, and no entries empties the scope. Pairs with an empty key or entry
 // are dropped, and an entry that is not JSON refuses the whole save with nothing written
 func TestReplaceRoutesWritesTheDifference(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	r := routing{st}
@@ -156,6 +159,7 @@ func TestReplaceRoutesWritesTheDifference(t *testing.T) {
 // The entry of a session is found in any scope, parsed, the one written last first, and returned as a copy. An entry that is not an
 // object, names the session as no text, or moved to another session is not found
 func TestRouteForSearchesEveryScope(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	r := routing{st}
@@ -199,6 +203,7 @@ func TestRouteForSearchesEveryScope(t *testing.T) {
 // A sweep drops every route in any scope that names one of the sessions and returns the count, leaves the rest, and writes nothing when
 // no route names them
 func TestSweepRoutesDropsTheNamedRoutes(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	r := routing{st}

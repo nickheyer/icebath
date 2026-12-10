@@ -481,7 +481,8 @@ func (c *client) response(answered *protocolv1.ProviderResponse) *provider.Respo
 	if message == nil {
 		message = &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}
 	}
-	out := &provider.Response{Message: message, FinishReason: answered.GetFinishReason(), Model: answered.GetModel()}
+	out := &provider.Response{Message: message, FinishReason: answered.GetFinishReason(), Model: answered.GetModel(),
+		Compacted: answered.GetCompacted()}
 	if usage := answered.GetUsage(); usage != nil {
 		out.Usage = &provider.Usage{Input: usage.GetInput(), CacheRead: usage.GetCacheRead(), CacheWrite: usage.GetCacheWrite(),
 			Output: usage.GetOutput(), Reasoning: usage.GetReasoning(), Tier: usage.GetTier()}

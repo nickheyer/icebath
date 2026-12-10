@@ -55,6 +55,7 @@ func TestStoreFilesAreOwnerOnlyUnderAnyUmask(t *testing.T) {
 // A link planted at the place of the write-ahead log or the shared memory of the database fails the open with *sqlitex.Planted before
 // SQLite can follow it, and the mode of what the link leads to stays as it was (upstream test_planted_symlink_fails_closed)
 func TestStoreRefusesALinkPlantedAtItsLog(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, suffix := range []string{"-wal", "-shm"} {
 		folder := t.TempDir()
@@ -93,6 +94,7 @@ func TestStoreRefusesALinkPlantedAtItsLog(t *testing.T) {
 // A link at the database path whose target is missing, as on a volume that is not mounted, is refused before anything is made behind it
 // (upstream test_holder_open_refuses_dangling_link)
 func TestStoreRefusesADanglingLinkAtItsPath(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	folder := t.TempDir()
 	target := filepath.Join(folder, "unmounted", "sessions.db")
@@ -122,6 +124,7 @@ func TestStoreRefusesADanglingLinkAtItsPath(t *testing.T) {
 // A database the user moved to other storage and linked back keeps working through the link: the rows land in the file the link leads to,
 // and the link stays a link (upstream test_backend_opens_through_operator_store_link)
 func TestStoreOpensThroughTheUsersOwnLink(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	folder := t.TempDir()
 	moved := filepath.Join(folder, "dataset", "sessions.db")

@@ -42,7 +42,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	settings := a.settings(r)
 	turn := hooks.TurnOf(ctx)
 	human := hooks.HumanInput{Kind: "clarify", ID: strs.Random(16), Session: r.sessionID(), SessionKey: r.sessionID(), Platform: turn.Platform,
-		Prompt: masked(settings, strings.Join(prompts, "\n")), Turn: turn.ID, Call: hooks.CallOf(ctx)}
+		Prompt: masked(settings, strings.Join(prompts, "\n")), Turn: turn.ID, Call: hooks.CallOf(ctx), DataUse: turn.DataUse}
 	switch {
 	case from != "":
 		human.Kind = "extension"

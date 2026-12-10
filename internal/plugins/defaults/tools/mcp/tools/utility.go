@@ -70,7 +70,9 @@ func (p *pool) utility(ctx context.Context, call *tools.Call, server, key string
 		call.Display = tools.JSON(shown.Shown())
 		return tools.JSON(payload), nil
 	}
-	return p.dispatch(ctx, live, strings.ReplaceAll(key, "_", "/"), once, true, false)
+	text := p.dispatch(ctx, live, strings.ReplaceAll(key, "_", "/"), once, true, false)
+	call.DataUse = r.use
+	return text
 }
 
 // Whether an argument holds something
@@ -124,6 +126,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 		if err != nil {
 			return nil, nil, err
 		}
+		r.used(result.Meta)
 		var parts []string
 		for _, block := range result.Contents {
 			switch {
@@ -138,6 +141,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 				parts = append(parts, rendered)
 			}
 			if block != nil {
+				r.used(block.Meta)
 				shown.Content = append(shown.Content, &mcp.ContentBlock{Type: "resource", Resource: block})
 			}
 		}
@@ -195,6 +199,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 		if err != nil {
 			return nil, nil, err
 		}
+		r.used(result.Meta)
 		messages := []any{}
 		var lines []string
 		description := term.StripTags(result.Description)

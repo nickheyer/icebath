@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
 	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -105,6 +106,13 @@ func (r *Runtimes) Telling(tell func(event monitoring.Event)) {
 // Whether Relay runs for the profile of the settings: turned on, and not in safe mode, which leaves every plugin out
 func On(cfg *config.Config) bool {
 	return cfg != nil && cfg.GetBool(nemorelayconfig.Enabled) && !cfg.GetBool(launchconfig.SafeMode)
+}
+
+// Whether icebath is ending, after which no runtime starts
+func (r *Runtimes) over() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ended
 }
 
 // Host of the profile of the settings, made when missing. nil while Relay is off for it or icebath is ending
@@ -212,6 +220,9 @@ type Host struct {
 	backoff   time.Duration
 	next      time.Time
 	startedAt time.Time
+	// The start the ladder set after a runtime ended on its own, and the count of stops, which a start begun before one ends its runtime by
+	restart *time.Timer
+	stops   int
 	// What the runtime said of itself and of its plugins, and the plugins input they were activated from
 	hello     bridge.Hello
 	activated bridge.Activated
@@ -281,13 +292,20 @@ func (h *Host) settings() *config.Config {
 
 // Keeps a failure for the screen and the doctor, said in the log
 func (h *Host) fail(what string) {
+	h.keep(what)
+	log.Warn().Str("profile", h.Profile).Msg(what)
+}
+
+// Keeps a failure for the screen and the doctor, which a chat app may show: what the runtime and its plugins said in it masked as a log
+// line is
+func (h *Host) keep(what string) {
+	what = redact.LogLine(redact.Logged(what))
 	h.mu.Lock()
 	h.failures = append(h.failures, Failure{At: time.Now(), What: what})
 	if len(h.failures) > keptFailures {
 		h.failures = h.failures[len(h.failures)-keptFailures:]
 	}
 	h.mu.Unlock()
-	log.Warn().Str("profile", h.Profile).Msg(what)
 }
 
 // Says a failure once for the key, keeping it each time: whether it was said now
@@ -297,12 +315,7 @@ func (h *Host) once(key, what string) bool {
 	h.said[key] = true
 	h.mu.Unlock()
 	if said {
-		h.mu.Lock()
-		h.failures = append(h.failures, Failure{At: time.Now(), What: what})
-		if len(h.failures) > keptFailures {
-			h.failures = h.failures[len(h.failures)-keptFailures:]
-		}
-		h.mu.Unlock()
+		h.keep(what)
 		return false
 	}
 	h.fail(what)
@@ -312,7 +325,7 @@ func (h *Host) once(key, what string) bool {
 // The runtime running now, started first when none does and none is under way, waiting for a start under way at most the time given;
 // nil when none runs by then or Relay is off for the profile
 func (h *Host) ready(ctx context.Context, wait time.Duration) *bridge.Child {
-	if !On(h.settings()) {
+	if !On(h.settings()) || h.runtimes.over() {
 		return nil
 	}
 	h.mu.Lock()
@@ -359,6 +372,9 @@ func (h *Host) start(done chan struct{}) {
 	}()
 	ctx := context.Background()
 	cfg := h.settings()
+	h.mu.Lock()
+	stops := h.stops
+	h.mu.Unlock()
 	h.phased(Starting, "")
 	python, ok := h.runtimes.Python()
 	if !ok {
@@ -396,6 +412,12 @@ func (h *Host) start(done chan struct{}) {
 		return
 	}
 	h.mu.Lock()
+	// A stop, or icebath ending, while the runtime started ends it here, so none outlives what stopped it
+	if h.stops != stops || h.runtimes.over() {
+		h.mu.Unlock()
+		child.Close()
+		return
+	}
 	h.child, h.hello = child, child.Hello
 	h.generation++
 	h.startedAt = time.Now()
@@ -524,6 +546,7 @@ func (h *Host) watch(child *bridge.Child) {
 		return
 	}
 	h.child = nil
+	stops := h.stops
 	ran := time.Since(h.startedAt)
 	if ran >= healthyRun {
 		h.backoff = 0
@@ -542,7 +565,11 @@ func (h *Host) watch(child *bridge.Child) {
 	h.fail("The NeMo Relay runtime ended, so sessions go on without it until it starts again: " + cmp.Or(said, "it said nothing") + ".")
 	h.runtimes.tell(monitoring.Event{Name: HappeningExited, Cause: monitoring.Classify(said), Labels: map[string]string{"profile": h.Profile}})
 	if On(h.settings()) {
-		time.AfterFunc(time.Until(next), func() { h.ready(context.Background(), 0) })
+		h.mu.Lock()
+		if h.child == nil && h.stops == stops {
+			h.restart = time.AfterFunc(time.Until(next), func() { h.ready(context.Background(), 0) })
+		}
+		h.mu.Unlock()
 	}
 }
 
@@ -551,6 +578,11 @@ func (h *Host) Stop(ctx context.Context, why string) {
 	h.mu.Lock()
 	child := h.child
 	h.child = nil
+	h.stops++
+	if h.restart != nil {
+		h.restart.Stop()
+		h.restart = nil
+	}
 	h.mu.Unlock()
 	if child != nil {
 		bounded, cancel := context.WithTimeout(ctx, shutdownWait)

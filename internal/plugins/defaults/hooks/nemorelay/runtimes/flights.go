@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +38,9 @@ type flight struct {
 	start, end  sync.Once
 
 	// Of a tool call: what runs the tool, and what it gave
-	run    func(ctx context.Context, args map[string]any) string
+	run func(ctx context.Context, args map[string]any) string
+	// Data use limits of what the call read and gave, which the plugins are told with its result
+	uses   []string
 	result string
 
 	// Of a model request
@@ -213,13 +218,26 @@ func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, ne
 	}
 	f := h.fly(ctx)
 	defer h.land(f)
-	f.run = func(ctx context.Context, args map[string]any) string { return next(ctx, args) }
+	f.run = func(ctx context.Context, args map[string]any) string {
+		if args != nil && !maps.EqualFunc(args, call.Args, func(a, b any) bool { return reflect.DeepEqual(a, b) }) {
+			call.Trace = append(call.Trace, map[string]any{"source": "nemo_relay"})
+		}
+		result := next(ctx, args)
+		uses := slices.Concat(turn.DataUse, call.DataUse)
+		slices.Sort(uses)
+		f.uses = slices.Compact(uses)
+		return result
+	}
 	args := call.Args
 	if args == nil {
 		args = map[string]any{}
 	}
 	params := bridge.ToolExecute{Exec: f.id, Session: sessionID, Tool: call.Name, Call: call.ToolCallID, Args: args,
 		Metadata: map[string]any{"task_id": turn.Task, "turn_id": turn.ID, "api_request_id": turn.Request, "tool_call_id": call.ToolCallID}}
+	// The model wrote the arguments from what the turn handed it, so they carry its data use limits
+	if len(turn.DataUse) > 0 {
+		params.Metadata["data_use"] = turn.DataUse
+	}
 	if opened {
 		params.Turn = turn.ID
 	}
@@ -252,15 +270,25 @@ func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, ne
 			return ran()
 		}
 		return unmanaged()
+	case out.Refused && !f.abandon():
+		// A refusal of a call that ran all the same is none: what the tool gave stands
+		return ran()
 	case out.Refused:
 		h.refused("tool", out.Message)
 		return tools.ErrorResult(fmt.Errorf("A NeMo Relay plugin stopped the %s call before it ran: %s", def.Label(), strings.TrimSuffix(out.Message,
 			".")+"."))
+	case (out.Post != "" || out.Same) && f.abandon():
+		h.fellBack(sessionID, "tool", "the plugins kept the tool's own result without running it")
+		return unmanaged()
 	case out.Post != "":
 		h.once("post:"+sessionID, "A NeMo Relay plugin failed after a tool ran, so the tool's own result was kept: "+out.Post)
 		return ran()
 	case out.Same:
 		return ran()
+	}
+	if !f.abandon() {
+		// The tool ran: it ends before the plugins' result takes the place of its own
+		ran()
 	}
 	return out.Result
 }
@@ -273,12 +301,12 @@ func (f *flight) tool(args map[string]any) (any, error) {
 	if refused := f.begin(); refused != nil {
 		return nil, refused
 	}
+	defer f.finish()
 	if args == nil {
 		args = map[string]any{}
 	}
 	f.result = f.run(f.ctx, args)
-	f.finish()
-	return map[string]any{"result": f.result}, nil
+	return map[string]any{"result": f.result, "data_use": f.uses}, nil
 }
 
 // Answers what the bridge asks of icebath's side of a managed call of the host

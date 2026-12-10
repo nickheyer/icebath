@@ -18,6 +18,7 @@ import (
 // A batch stored in chunks answers one outcome per message in order. Every message has its uid and every tool call its uid before the
 // first chunk is written, so a result pairs with its call across the boundary, and an empty batch writes nothing
 func TestAppendBatchStoresChunksInOrder(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	if got, err := st.AppendBatch(t.Context(), id, 1, nil); err != nil || got != nil {
 		t.Fatalf("an empty batch answered %v, %v", got, err)
@@ -53,6 +54,7 @@ func TestAppendBatchStoresChunksInOrder(t *testing.T) {
 // write, the way a message given no time is stored. Reasoning stays on assistant messages: the store's own Append keeps it on every role,
 // while a batch keeps it on assistant messages alone and takes it off the other messages it stores, whose versions are those of their rows
 func TestInsertKeepsTrustedTimesAndAssistantReasoning(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	ctx := t.Context()
 	early := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "early", Time: timestamppb.New(time.Unix(100, 0))}
@@ -110,6 +112,7 @@ func TestInsertKeepsTrustedTimesAndAssistantReasoning(t *testing.T) {
 // A summary ended a session only when its end has a time. A session whose end reason names a summary without an end time, which an import
 // of a transcript can store, takes batches, guarded replacements and appends, as upstream's _ended_by_compression reads the end
 func TestAppendTakesASessionWhoseSummaryEndHasNoTime(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	ctx := t.Context()
 	pruneExec(t, st, `UPDATE sessions SET ended_at = NULL, end_reason = ? WHERE id = ?`, sessions.EndCompression, id)
@@ -131,6 +134,7 @@ func TestAppendTakesASessionWhoseSummaryEndHasNoTime(t *testing.T) {
 // A chunk that fails ends the batch with a *sessions.BatchError holding the outcomes of the chunks that committed. The failed message keeps
 // the uid it was given before the first chunk, and no id of a rolled back insert
 func TestAppendBatchFailureReportsTheCommittedChunks(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	pruneExec(t, st, `CREATE TRIGGER batch_fail_chunk BEFORE INSERT ON messages WHEN new.content = 'boom'
 		BEGIN SELECT RAISE(ABORT, 'the batch message was refused for the test'); END`)
@@ -157,6 +161,7 @@ func TestAppendBatchFailureReportsTheCommittedChunks(t *testing.T) {
 // batch stores that uid (upstream test_batch_append_progress_contract.py
 // test_the_tool_call_uids_stamped_before_chunking_come_back_on_the_failed_chunk and test_a_retry_after_stamping_the_progress_appends_nothing_twice)
 func TestAppendBatchPairsAResultOfAFailedChunk(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	pruneExec(t, st, `CREATE TRIGGER batch_pair_fail BEFORE INSERT ON messages WHEN new.content = 'boom'
 		BEGIN SELECT RAISE(ABORT, 'the batch message was refused for the test'); END`)
@@ -184,6 +189,7 @@ func TestAppendBatchPairsAResultOfAFailedChunk(t *testing.T) {
 // A message without a role, or whose merge marks are no counts, is refused before anything is stored, by a single append and by a batch
 // whose bad message is in a later chunk (upstream test_new_message_rejects_an_empty_role and NewMessage's mark checks)
 func TestAppendRefusesAMessageNoWriteStores(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -213,6 +219,7 @@ func TestAppendRefusesAMessageNoWriteStores(t *testing.T) {
 // read, and kept by an export imported into another store, and a message without one reads none (upstream _message_row_params,
 // _rows_to_conversation and the portability columns)
 func TestAppendStoresTheEffectDisposition(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	ctx := t.Context()
 	timedOut := resultMessage("call-1", "timed out")
@@ -278,6 +285,7 @@ func TestAppendStoresTheEffectDisposition(t *testing.T) {
 // A batch append writes under the guards of a transcript append that holds no turn lease: a session the store does not have is not found,
 // and a session a summary ended refuses with its tip and stores nothing
 func TestAppendBatchRefusals(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	message := func() []*sessionsv1.Message {
 		return []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "late"}}
@@ -300,6 +308,7 @@ func TestAppendBatchRefusals(t *testing.T) {
 // message holds it, so the append lands, a read hands out a message protobuf can send, and the message's version is its row's (upstream
 // test_transcript_reads.py TestLoneSurrogates). A carrier key that was UTF-8 keeps its entry when another key takes the same UTF-8 form
 func TestInsertStoresEveryTextAsUTF8(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t)
 	// replaced is the replacement character in UTF-8
 	dirty, replaced := "scraped \xed\xa0\xb5 price", "\xef\xbf\xbd"

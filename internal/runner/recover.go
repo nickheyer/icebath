@@ -17,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -99,6 +100,7 @@ type asked struct {
 	Text         string              `json:"text,omitempty"`
 	Display      string              `json:"display,omitempty"`
 	Media        []*sessionsv1.Media `json:"media,omitempty"`
+	Author       tools.Author        `json:"author,omitzero"`
 	Instructions string              `json:"instructions,omitempty"`
 	Prefill      string              `json:"prefill,omitempty"`
 	Model        string              `json:"model,omitempty"`
@@ -130,9 +132,9 @@ type asked struct {
 func askedOf(request Request) *asked {
 	return &asked{Profile: request.Profile, Source: request.Source, Origin: request.Origin, Title: request.Title, Session: request.Session,
 		Directory: request.Directory, From: request.From, FromLimit: request.FromLimit, Parent: request.Parent, Text: request.Text,
-		Display: request.Display, Media: request.Media, Instructions: request.Instructions, Prefill: request.Prefill, Model: request.Model,
-		Provider: request.Provider,
-		Effort:   request.Effort, Speed: request.Speed, Toolsets: request.Toolsets, Restricted: request.Restricted, Skills: request.Skills,
+		Display: request.Display, Media: request.Media, Author: request.Author, Instructions: request.Instructions, Prefill: request.Prefill,
+		Model: request.Model, Provider: request.Provider, Effort: request.Effort, Speed: request.Speed, Toolsets: request.Toolsets,
+		Restricted: request.Restricted, Skills: request.Skills,
 		Settings: maps.Clone(request.Settings), Steps: request.Steps, Unattended: request.Unattended, Finite: request.Finite,
 		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Promised: request.Promised,
 		Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned, Attempt: request.Attempt,
@@ -145,8 +147,9 @@ func (a *asked) request() Request {
 		return Request{}
 	}
 	return Request{Profile: a.Profile, Source: a.Source, Origin: a.Origin, Title: a.Title, Session: a.Session, Directory: a.Directory,
-		From: a.From, FromLimit: a.FromLimit, Parent: a.Parent, Text: a.Text, Display: a.Display, Media: a.Media, Instructions: a.Instructions,
-		Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed, Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
+		From: a.From, FromLimit: a.FromLimit, Parent: a.Parent, Text: a.Text, Display: a.Display, Media: a.Media, Author: a.Author,
+		Instructions: a.Instructions, Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed,
+		Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
 		Settings: a.Settings, Steps: a.Steps, Unattended: a.Unattended, Finite: a.Finite, Hidden: a.Hidden, WhenIdle: a.WhenIdle,
 		Deliver: a.Deliver, Failure: a.Failure, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun, Pinned: a.Pinned,
 		Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker}

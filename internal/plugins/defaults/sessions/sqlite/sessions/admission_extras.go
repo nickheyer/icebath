@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -265,7 +266,8 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 	}
 	said := ""
 	if live := contexts.Unwrap(target); live != nil {
-		said = strings.TrimSpace(contexts.Text(live))
+		// A retry sends what the user typed of a message a pre_llm_call hook withheld, never its stand-in text
+		said = strings.TrimSpace(cmp.Or(live.GetWithheld(), contexts.Text(live)))
 	}
 	if said != strings.TrimSpace(r.Content) {
 		return &fault.RewindRefused{Session: r.Session, Reason: fault.RewindTargetChanged}

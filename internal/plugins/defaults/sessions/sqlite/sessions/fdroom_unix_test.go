@@ -19,6 +19,7 @@ import (
 // leaves none (upstream test_no_read_connection_is_opened_without_descriptor_headroom with 250 of 256 open, and
 // test_fd_headroom_guard_fails_open_where_it_cannot_measure)
 func TestDescriptorRoomKeepsTheReserveFree(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		limit uint64
 		open  int

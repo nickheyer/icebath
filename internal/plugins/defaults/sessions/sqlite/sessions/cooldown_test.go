@@ -53,6 +53,7 @@ func cooldownActive(t *testing.T, st *store, id string, at time.Time) (time.Time
 // A recorded wait reads back as running before its deadline, and its snapshot holds the deadline and the failure (upstream
 // test_cooldown_record_and_active_read)
 func TestCooldownRecordAndActiveRead(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	st.RecordCooldown(t.Context(), id, cooldownFuture, "provider timeout")
 	if until, failure := cooldownActive(t, st, id, cooldownNow); !until.Equal(cooldownFuture) || failure != "provider timeout" {
@@ -69,6 +70,7 @@ func TestCooldownRecordAndActiveRead(t *testing.T) {
 
 // A wait whose deadline passed reads as none running, and its snapshot keeps it (upstream test_cooldown_expired_reads_none_but_snapshot_survives)
 func TestCooldownExpiredReadsNoneButSnapshotSurvives(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	st.RecordCooldown(t.Context(), id, cooldownPast, "old failure")
 	if until, failure := cooldownActive(t, st, id, cooldownNow); !until.IsZero() || failure != "" {
@@ -83,6 +85,7 @@ func TestCooldownExpiredReadsNoneButSnapshotSurvives(t *testing.T) {
 // always takes the newest text (upstream test_cooldown_merge_max_keeps_longer_live_deadline_and_latest_error and
 // test_quirk_expired_stored_deadline_still_wins_merge_max)
 func TestCooldownKeepsTheLaterDeadlineAndTheNewestFailure(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	ctx := t.Context()
 	earlier, later := cooldownFuture.Add(-24*time.Hour), cooldownFuture.Add(24*time.Hour)
@@ -108,6 +111,7 @@ func TestCooldownKeepsTheLaterDeadlineAndTheNewestFailure(t *testing.T) {
 // A wait recorded without a deadline keeps the stored deadline, since no deadline is earlier than any, and still takes the failure text. An
 // empty failure stores none
 func TestCooldownWithoutADeadlineKeepsTheStoredOne(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	ctx := t.Context()
 	st.RecordCooldown(ctx, id, cooldownFuture, "first")
@@ -129,6 +133,7 @@ func TestCooldownWithoutADeadlineKeepsTheStoredOne(t *testing.T) {
 // Clearing the wait empties both columns and keeps the session, so the snapshot is still present (upstream
 // test_cooldown_clear_nulls_fields_but_record_stays_present)
 func TestCooldownClearKeepsTheSession(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	st.RecordCooldown(t.Context(), id, cooldownFuture, "boom")
 	st.ClearCooldown(t.Context(), id)
@@ -143,6 +148,7 @@ func TestCooldownClearKeepsTheSession(t *testing.T) {
 // A snapshot put back reads as it was, also one whose deadline has a fraction of a second, which the store keeps as a number of seconds
 // (upstream test_cooldown_restore_round_trips_exact_snapshot)
 func TestCooldownRestoreRoundTrips(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	ctx := t.Context()
 	st.RecordCooldown(ctx, id, cooldownFuture, "original")
@@ -179,6 +185,7 @@ func TestCooldownRestoreRoundTrips(t *testing.T) {
 // over a session that exists refuses and changes nothing, a snapshot that is absent but carries a value refuses before any read, and a
 // present snapshot over a session that is gone writes nothing (upstream test_cooldown_absent_record_reads_and_restore_edges)
 func TestCooldownAbsentSessionEdges(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	ctx := t.Context()
 	ghost := "cooldown-ghost"
@@ -228,6 +235,7 @@ func TestCooldownAbsentSessionEdges(t *testing.T) {
 // A restore reads the wait again after it wrote it, and refuses when the wait it reads is not the one it wrote, so a cancelled summary is
 // never reported as leaving the wait as it was
 func TestCooldownRestoreVerifiesWhatItWrote(t *testing.T) {
+	t.Parallel()
 	st, id := cooldownSession(t)
 	ctx := t.Context()
 	if err := st.write(ctx, func(tx *sql.Tx) error {

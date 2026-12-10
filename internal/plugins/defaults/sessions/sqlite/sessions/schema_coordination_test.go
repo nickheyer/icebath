@@ -10,6 +10,7 @@ import (
 // no delivery attempts, and the sweep after a process stops reads the running delegations through their own index. A resumable subagent
 // takes only its own states
 func TestCoordinationRowsKeepTheirRules(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	lock := `INSERT INTO compression_locks (session_id, holder, acquired_at, expires_at) VALUES ('s1', ?, 1, 2)`
 	ledgerRun(t, db, lock, "p1:run")

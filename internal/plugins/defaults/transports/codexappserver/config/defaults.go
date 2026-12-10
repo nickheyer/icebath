@@ -77,9 +77,9 @@ func Register(cfg *config.Config) {
 				Help: "Leave empty to use CODEX_HOME or ~/.codex.", Default: "", Empty: true,
 				Path: &config.Path{Kind: config.PathFolder}, Apply: config.NextMessage, Advanced: true},
 			{Key: Silence, Title: "Response timeout", About: "Maximum time without Codex output before stopping the request.", Default: 10 * time.Minute,
-				Empty: true, Min: config.Bound(time.Second), Advanced: true},
+				Empty: true, Unlimited: true, Min: config.Bound(time.Second), Advanced: true},
 			{Key: Idle, Title: "Idle timeout", About: "Stop the Codex app server after this much inactivity.", Default: 15 * time.Minute,
-				Empty: true, Min: config.Bound(time.Second), Advanced: true},
+				Empty: true, Unlimited: true, Min: config.Bound(time.Second), Advanced: true},
 		},
 	}})
 }

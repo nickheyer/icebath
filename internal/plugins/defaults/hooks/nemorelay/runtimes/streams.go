@@ -21,6 +21,8 @@ import (
 // A streamed model request through Relay: the provider's events read for the bridge one at a time, and what Relay's plugins leave of each
 // written to the body the client reads, the provider's own bytes where a piece is as the provider sent it
 type pump struct {
+	// One reader of the provider's pieces and one writer of the body at a time, held across that reading and writing, which mu never is
+	io sync.Mutex
 	mu sync.Mutex
 	// The provider's answer read piece by piece, as the transport host reads a stream of any wire
 	pieces *transport.Pieces
@@ -167,8 +169,15 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 		}
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.gone = true
+	p.mu.Unlock()
+	// A read or write of the bridge's under way ends first
+	p.io.Lock()
+	defer p.io.Unlock()
+	p.mu.Lock()
+	pending, unmatched, failure := p.pending, p.unmatched, m.failure
+	p.pending = nil
+	p.mu.Unlock()
 	switch {
 	case why == "" && err == nil && out.Post == "":
 		if tail := p.pieces.Tail(); len(tail) > 0 {
@@ -177,7 +186,7 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 		p.out.Close()
 		return
 	case why == "" && err != nil && callbacked(err):
-		p.out.CloseWithError(cmp.Or(m.failure, err))
+		p.out.CloseWithError(cmp.Or(failure, err))
 		return
 	case why == "" && err != nil && ctx.Err() != nil:
 		p.out.CloseWithError(ctx.Err())
@@ -188,16 +197,15 @@ func (h *Host) pumped(ctx context.Context, f *flight, m *exchange, child *bridge
 		why = gaveUp(out.Post)
 	}
 	h.fellBack(m.session, "stream", why)
-	if p.unmatched {
+	if unmatched {
 		p.out.CloseWithError(fmt.Errorf("NeMo Relay failed after its plugins changed part of the reply, so the rest of it can't follow: %s.", why))
 		return
 	}
-	for _, kept := range p.pending {
+	for _, kept := range pending {
 		if _, err := p.out.Write(kept.raw); err != nil {
 			return
 		}
 	}
-	p.pending = nil
 	for {
 		raw, _, err := p.pieces.Next()
 		if err != nil {
@@ -251,7 +259,9 @@ func (f *flight) opened(asked bridge.ModelSend) (any, error) {
 		m.response, m.failure = nil, err
 		return nil, callbackFailure(err.Error(), map[string]any{"phase": "read"})
 	}
+	p.mu.Lock()
 	p.pieces = pieces
+	p.mu.Unlock()
 	return map[string]any{"status": response.StatusCode}, nil
 }
 
@@ -263,19 +273,27 @@ func (f *flight) following(ctx context.Context) (any, error) {
 		return nil, callbackFailure("The call is no streamed model request.", nil)
 	}
 	p := m.stream
+	p.io.Lock()
+	defer p.io.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.gone {
-		return nil, callbackFailure("icebath went on without NeMo Relay for this reply.", map[string]any{"gone": true})
-	}
+	gone, pieces := p.gone, p.pieces
 	p.held = time.Time{}
+	p.mu.Unlock()
+	switch {
+	case gone:
+		return nil, callbackFailure("icebath went on without NeMo Relay for this reply.", map[string]any{"gone": true})
+	case pieces == nil:
+		return nil, callbackFailure("The streamed request was not sent, so it has no reply to read.", nil)
+	}
 	for {
-		raw, chunk, err := p.pieces.Next()
+		raw, chunk, err := pieces.Next()
 		switch {
 		case errors.Is(err, io.EOF):
 			return map[string]any{"done": true}, nil
 		case err != nil:
+			p.mu.Lock()
 			m.failure = err
+			p.mu.Unlock()
 			return nil, callbackFailure(err.Error(), map[string]any{"phase": "read"})
 		case chunk == nil:
 			if _, err := p.out.Write(raw); err != nil {
@@ -283,8 +301,10 @@ func (f *flight) following(ctx context.Context) (any, error) {
 			}
 			continue
 		}
+		p.mu.Lock()
 		p.pending = append(p.pending, piece{canonical: transport.Canonical(chunk), raw: raw})
 		p.held = time.Now()
+		p.mu.Unlock()
 		return map[string]any{"chunk": chunk}, nil
 	}
 }
@@ -297,24 +317,46 @@ func (f *flight) yielded(chunk json.RawMessage) (any, error) {
 		return nil, callbackFailure("The call is no streamed model request.", nil)
 	}
 	p := m.stream
+	p.io.Lock()
+	defer p.io.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.gone {
+		p.mu.Unlock()
 		return nil, callbackFailure("icebath went on without NeMo Relay for this reply.", map[string]any{"gone": true})
 	}
 	p.held = time.Time{}
+	if p.pieces == nil {
+		// Nothing was sent: the plugins answer in the provider's place with pieces of their own, which the client reads from now on
+		if refused := f.begin(); refused != nil {
+			p.mu.Unlock()
+			return nil, refused
+		}
+		response := m.inPlace(nil, true)
+		pieces, err := transport.NewPieces(response, m.exchange.Route.Mode == provider.ModeAnthropicMessages)
+		if err != nil {
+			m.failure = err
+			p.mu.Unlock()
+			f.finish()
+			close(p.opened)
+			return nil, callbackFailure(err.Error(), nil)
+		}
+		m.response, p.pieces, p.unmatched = response, pieces, true
+		f.finish()
+		close(p.opened)
+	}
+	written, matched := []byte(nil), false
 	wanted := transport.Canonical(chunk)
 	for i, kept := range p.pending {
 		if kept.canonical == wanted {
-			p.pending = p.pending[i+1:]
-			if _, err := p.out.Write(kept.raw); err != nil {
-				return nil, callbackFailure(err.Error(), map[string]any{"phase": "write"})
-			}
-			return map[string]any{}, nil
+			p.pending, written, matched = p.pending[i+1:], kept.raw, true
+			break
 		}
 	}
-	p.unmatched = true
-	if _, err := p.out.Write(p.pieces.Encode(chunk)); err != nil {
+	if !matched {
+		p.unmatched, written = true, p.pieces.Encode(chunk)
+	}
+	p.mu.Unlock()
+	if _, err := p.out.Write(written); err != nil {
 		return nil, callbackFailure(err.Error(), map[string]any{"phase": "write"})
 	}
 	return map[string]any{}, nil

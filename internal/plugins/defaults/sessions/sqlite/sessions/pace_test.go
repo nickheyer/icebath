@@ -23,6 +23,7 @@ func heldWatch() *holderWatch {
 // pace, and in the background every chunk goes at the slow pace (upstream test_fts_optimize_progress.py, the foreground never sleeps and a
 // writer opening in the middle of the run gets the paced cycle)
 func TestPacerRunsChunksBackToBackUntilAHolderAppears(t *testing.T) {
+	t.Parallel()
 	p := &pacer{rows: firstChunk}
 	var sizes []int
 	var paces []bool
@@ -55,6 +56,7 @@ func TestPacerRunsChunksBackToBackUntilAHolderAppears(t *testing.T) {
 // the run with its error, which a later run resumes from the last commit. A failure that no retry heals ends the run at once: a store
 // that stopped saving (upstream test_fts_optimize_progress.py, a chunk that keeps failing ends the run)
 func TestPacerRetriesAFailingChunkAndThenGivesUp(t *testing.T) {
+	t.Parallel()
 	failed := errors.New("database is locked")
 	p := &pacer{rows: firstChunk}
 	tries := 0
@@ -86,6 +88,7 @@ func TestPacerRetriesAFailingChunkAndThenGivesUp(t *testing.T) {
 // A vacuum is unsafe while another store of this process has the database open, as it is while another process does, and the holder
 // goes once that store closed the file (upstream test_auto_vacuum_in_process_holder_gate.py)
 func TestVacuumBlockersCountAnotherStoreOfThisProcess(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, _ := openTestStore(t, dir)
 	second, _ := openTestStore(t, dir)
@@ -116,6 +119,7 @@ func TestVacuumBlockersCountAnotherStoreOfThisProcess(t *testing.T) {
 // leaves no work; a vacuum that merges every index; the logical size the pages make and a free share between none and all; and the
 // maintenance lock, which one pass at a time takes (upstream test_maintenance_parity.py)
 func TestCompactingVerbs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	upkeepRows(t, st, 5)

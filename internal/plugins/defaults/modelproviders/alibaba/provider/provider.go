@@ -3,6 +3,7 @@ package provider
 import (
 	alibabaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 type specs struct{}
@@ -25,6 +26,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{alibabaconfig.DashScopeAPIKeyEnv},
 		Aliases:            []string{"dashscope", "alibaba-cloud", "qwen-dashscope", "aliyun"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 		ModelsDevID:        alibabaconfig.IntlName,
 		MetadataHostnames:  []string{"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"},
 	}, {
@@ -41,6 +43,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{alibabaconfig.DashScopeAPIKeyEnv},
 		Aliases:            []string{"dashscope-cn", "alibaba-cloud-cn"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 	}, {
 		Name:               alibabaconfig.TokenPlanName,
 		Shape:              Shape,
@@ -56,6 +59,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{alibabaconfig.TokenPlanAPIKeyEnv},
 		Aliases:            []string{"dashscope-token-plan"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 	}, {
 		Name:               alibabaconfig.TokenPlanCNName,
 		Shape:              Shape,
@@ -71,5 +75,6 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{alibabaconfig.TokenPlanCNAPIKeyEnv, alibabaconfig.TokenPlanAPIKeyEnv},
 		Aliases:            []string{"dashscope-token-plan-cn"},
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 	}}
 }

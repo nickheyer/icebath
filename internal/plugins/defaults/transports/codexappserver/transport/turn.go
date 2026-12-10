@@ -21,7 +21,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -34,6 +36,8 @@ const (
 	startWait  = 2 * time.Minute
 	stopWait   = 10 * time.Second
 	compactMax = 15 * time.Minute
+	// Bytes of a running step's output kept to find its last line in
+	progressHeld = 64 << 10
 )
 
 // Effort words every release of Codex takes for a turn, and those later releases take beside them
@@ -44,6 +48,9 @@ var (
 
 // Speed tiers of the session's requests as Codex names them
 var tiers = map[string]string{"priority": "fast", "flex": "flex"}
+
+// Phase of a message Codex writes while it works, before its answer
+const phaseCommentary = "commentary"
 
 // Names Codex takes for a tool of its thread
 var toolName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
@@ -221,12 +228,21 @@ type pass struct {
 	heard time.Time
 	// The pass compacts the thread rather than running a turn
 	compacting bool
+	// Codex shortened the thread on its own while the pass ran, which the answer of the pass reports
+	shortened bool
 }
 
-// Tells the agent what the pass makes of what Codex does, which stops the pass when the agent can't take it
+// Tells the agent what the pass makes of what Codex does, which stops the pass when the agent can't take it. A step of Codex the session
+// keeps has what Codex said and reasoned in it masked as a reply is, the arguments of its calls kept as they came
 func (p *pass) emit(event provider.StreamEvent) error {
 	if p.fn == nil {
 		return nil
+	}
+	if m := event.Message; event.Kind == provider.EventStep && m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+		m.Text, m.Reasoning = terminal.RedactReply(p.cfg, m.GetText()), terminal.RedactReply(p.cfg, m.GetReasoning())
+		for i, said := range m.GetCommentary() {
+			m.Commentary[i] = terminal.RedactReply(p.cfg, said)
+		}
 	}
 	return p.fn(event)
 }
@@ -375,7 +391,7 @@ func (p *pass) fallback(o *opening, retried *bool, err error) bool {
 		Msg("Codex refused the MCP servers handed to it, so icebath runs them")
 	back := map[string]string{}
 	for _, name := range names {
-		back[name] = "Codex refused the settings it was handed: " + strs.Full(refusal.Message)
+		back[name] = quoted(p.cfg, "Codex refused the settings it was handed: "+strs.Full(refusal.Message))
 	}
 	*o = p.t.takeBack(p.cfg, *o, back)
 	p.say("Codex refused the MCP servers handed to it (" + strings.TrimRight(strings.TrimSpace(refusal.Message), ".") +
@@ -467,7 +483,7 @@ func (p *pass) unstarted(ctx context.Context, o opening) map[string]string {
 		case !ok:
 			missing[name] = "Codex did not start it."
 		case failure != "":
-			missing[name] = "Codex could not start it: " + strs.Full(failure)
+			missing[name] = quoted(p.cfg, "Codex could not start it: "+strs.Full(failure))
 		}
 	}
 	return missing
@@ -536,7 +552,7 @@ func (p *pass) programPlugins(ctx context.Context) (map[string]bool, bool) {
 		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not list its plugins, so none is left off")
 		return known, ctx.Err() == nil
 	}
-	for _, plugin := range listedPlugins(list) {
+	for _, plugin := range listedPlugins(p.cfg, list) {
 		if !plugin.Enabled {
 			continue
 		}
@@ -584,7 +600,6 @@ func (p *pass) name(ctx context.Context) {
 func (p *pass) run(ctx context.Context) (*provider.Response, error) {
 	t := p.t
 	t.mu.Lock()
-	t.spent = appserver.Tokens{}
 	waits, turn := t.waits, t.turn
 	t.waits = nil
 	t.mu.Unlock()
@@ -837,7 +852,7 @@ func (p *pass) handOver(box *inbox) *provider.Response {
 	p.t.used = time.Now()
 	p.t.mu.Unlock()
 	p.t.c.told(Event{Kind: Turned, Profile: p.t.profile, Outcome: "tools"})
-	return &provider.Response{Message: message, FinishReason: "tool_calls", Usage: p.usage(), Model: p.served}
+	return &provider.Response{Message: message, FinishReason: "tool_calls", Usage: p.usage(), Model: p.served, Compacted: p.shortened}
 }
 
 // The answer of the turn that ended: what Codex said last, with the reasoning before it
@@ -851,14 +866,15 @@ func (p *pass) finish() (*provider.Response, error) {
 	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: p.held, Reasoning: p.reasoning()}
 	p.held = ""
 	p.settle("completed")
-	return &provider.Response{Message: message, FinishReason: "stop", Usage: p.usage(), Model: p.served}, nil
+	return &provider.Response{Message: message, FinishReason: "stop", Usage: p.usage(), Model: p.served, Compacted: p.shortened}, nil
 }
 
 // The turn is over for the thread, however it ended, told to the measures
 func (p *pass) settle(outcome string) {
 	t := p.t
 	t.mu.Lock()
-	t.turn, t.used = "", time.Now()
+	// The changes of files the turn's items named go with it: no item of an ended turn completes or asks later
+	t.turn, t.used, t.changes = "", time.Now(), nil
 	opened := t.opened
 	waits := t.waits
 	t.waits = nil
@@ -878,16 +894,18 @@ func (p *pass) settle(outcome string) {
 	}
 }
 
-// What the requests of the pass took, nil when the program told nothing of them
+// What the requests took since a response last told it, taken once: nil when the program told nothing of them. What a count told after a
+// response, or while no response was made, goes with the next one. Codex counts the cached and the cache-written input inside the input
 func (p *pass) usage() *provider.Usage {
 	p.t.mu.Lock()
 	spent := p.t.spent
+	p.t.spent = appserver.Tokens{}
 	p.t.mu.Unlock()
 	if spent == (appserver.Tokens{}) {
 		return nil
 	}
-	return &provider.Usage{Input: max(spent.Input-spent.Cached, 0), CacheRead: spent.Cached, CacheWrite: spent.CacheWrite, Output: spent.Output,
-		Reasoning: spent.Reasoning}
+	return &provider.Usage{Input: max(spent.Input-spent.Cached-spent.CacheWrite, 0), CacheRead: spent.Cached, CacheWrite: spent.CacheWrite,
+		Output: spent.Output, Reasoning: spent.Reasoning}
 }
 
 // Reasoning still to go into a message, taken out of the pass
@@ -899,11 +917,20 @@ func (p *pass) reasoning() string {
 
 // Keeps what Codex said and held back as a step of its own, as more followed it
 func (p *pass) flush() {
+	p.step(false)
+}
+
+// Keeps what Codex said and held back as a step of its own. A note Codex wrote while it worked, its commentary, is named as such on the
+// step, so a reader of the history shows it or leaves it as the profile's display settings say
+func (p *pass) step(commentary bool) {
 	if strings.TrimSpace(p.held) == "" && len(p.thought) == 0 {
 		p.held = ""
 		return
 	}
 	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: p.held, Reasoning: p.reasoning()}
+	if said := strings.TrimSpace(p.held); commentary && said != "" {
+		message.Commentary = []string{said}
+	}
 	p.held = ""
 	p.emit(provider.StreamEvent{Kind: provider.EventStep, Message: message})
 }
@@ -1119,6 +1146,7 @@ func (p *pass) compacted() {
 	p.t.compactions++
 	p.t.mu.Unlock()
 	if !p.compacting {
+		p.shortened = true
 		p.say("Codex shortened the session to fit the model.")
 	}
 }
@@ -1160,8 +1188,8 @@ func (p *pass) completed(raw json.RawMessage) error {
 	case appserver.ItemAgentMessage, appserver.ItemPlan:
 		p.flush()
 		p.held = item.Text
-		if item.Phase == "commentary" {
-			p.flush()
+		if strings.EqualFold(strings.TrimSpace(item.Phase), phaseCommentary) {
+			p.step(true)
 		}
 		return nil
 	case appserver.ItemReasoning:
@@ -1248,6 +1276,12 @@ func (p *pass) progress(params json.RawMessage) {
 		p.output[delta.ItemID] = shown
 	}
 	shown.text.WriteString(delta.Delta)
+	// Only the last line is ever told, so a step that prints without end keeps no more than its tail
+	if held := shown.text.String(); len(held) > progressHeld {
+		tail := strings.ToValidUTF8(held[len(held)-progressHeld/2:], "")
+		shown.text.Reset()
+		shown.text.WriteString(tail)
+	}
 	if time.Since(shown.told) < tick {
 		return
 	}
@@ -1263,11 +1297,11 @@ func (p *pass) progress(params json.RawMessage) {
 }
 
 // Has Codex shorten the thread of the session, as /compress asks: the thread the session's record keeps taken up as it is when no app
-// server holds it, its settings left for the session's next request to bring. A sentence of what came of it
-func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error) {
+// server holds it, its settings left for the session's next request to bring. Skipped when Codex has no thread of the session yet
+func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (transport.Compaction, error) {
 	t, err := c.thread(cfg.Profile(), session)
 	if err != nil {
-		return "", err
+		return transport.Compaction{}, err
 	}
 	t.running.Lock()
 	defer t.running.Unlock()
@@ -1278,15 +1312,15 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 	loaded := t.loaded && t.id != ""
 	t.mu.Unlock()
 	if !loaded && held.ID == "" {
-		return "There is nothing to shorten yet, because Codex has not worked in this session.", nil
+		return transport.Compaction{Said: "There is nothing to shorten yet, because Codex has not worked in this session.", Skipped: true}, nil
 	}
 	how, err := c.reaching(cfg, route)
 	if err != nil {
-		return "", own(route, provider.ErrInvalidRequest, err.Error())
+		return transport.Compaction{}, own(route, provider.ErrInvalidRequest, err.Error())
 	}
 	prog, err := t.ready(ctx, cfg, route, c.directory(ctx, cfg, session), how)
 	if err != nil {
-		return "", err
+		return transport.Compaction{}, err
 	}
 	p := &pass{t: t, prog: prog, cfg: cfg, route: route, request: &provider.Request{Model: route.Model, SessionID: session, Config: cfg},
 		started: map[string]*sessionsv1.ToolCall{}, output: map[string]*progressed{}}
@@ -1299,17 +1333,18 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 		defer cancel()
 		var answered appserver.ThreadResponse
 		if err := prog.Call(resuming, appserver.MethodThreadResume, appserver.ThreadParams{ThreadID: held.ID}, &answered); err != nil {
-			return "", p.refused("continue this session's thread", err)
+			return transport.Compaction{}, p.refused("continue this session's thread", err)
 		}
 		if answered.ID() != held.ID {
-			return "", own(route, provider.ErrServer, "Codex could not continue this session's thread, so there is nothing to shorten.")
+			return transport.Compaction{}, own(route, provider.ErrServer, "Codex could not continue this session's thread, so there is nothing to shorten.")
 		}
 		// Taken up as it is: the session's next request takes it up again with what it runs with
 		t.mu.Lock()
 		t.id, t.loaded, t.shape, t.model = held.ID, true, "", answered.Model
 		t.mu.Unlock()
 	}
-	return p.compact(ctx)
+	said, err := p.compact(ctx)
+	return transport.Compaction{Said: said}, err
 }
 
 // Has Codex shorten the thread and waits until it did: what it says of it as it goes, and a sentence of what came of it

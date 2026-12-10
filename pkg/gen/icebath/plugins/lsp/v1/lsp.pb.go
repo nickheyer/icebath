@@ -221,7 +221,11 @@ type Server struct {
 	Failed  []string `protobuf:"bytes,12,rep,name=failed,proto3" json:"failed,omitempty"`
 	Skipped []string `protobuf:"bytes,13,rep,name=skipped,proto3" json:"skipped,omitempty"`
 	// When a failed server is tried again, in words. Empty for not until icebath restarts
-	Retry         string `protobuf:"bytes,14,opt,name=retry,proto3" json:"retry,omitempty"`
+	Retry string `protobuf:"bytes,14,opt,name=retry,proto3" json:"retry,omitempty"`
+	// The server whose project it hands back, and whose Off turns it off
+	StandsInFor string `protobuf:"bytes,15,opt,name=stands_in_for,json=standsInFor,proto3" json:"stands_in_for,omitempty"`
+	// Folders it handed to that server for their settings
+	Declined      []string `protobuf:"bytes,16,rep,name=declined,proto3" json:"declined,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -352,6 +356,20 @@ func (x *Server) GetRetry() string {
 		return x.Retry
 	}
 	return ""
+}
+
+func (x *Server) GetStandsInFor() string {
+	if x != nil {
+		return x.StandsInFor
+	}
+	return ""
+}
+
+func (x *Server) GetDeclined() []string {
+	if x != nil {
+		return x.Declined
+	}
+	return nil
 }
 
 type StatusResponse struct {
@@ -1493,7 +1511,7 @@ const file_icebath_plugins_lsp_v1_lsp_proto_rawDesc = "" +
 	"\arunning\x18\x05 \x01(\bR\arunning\"2\n" +
 	"\x04Pair\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x12\n" +
-	"\x04root\x18\x02 \x01(\tR\x04root\"\xf9\x02\n" +
+	"\x04root\x18\x02 \x01(\tR\x04root\"\xb9\x03\n" +
 	"\x06Server\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1e\n" +
@@ -1511,7 +1529,9 @@ const file_icebath_plugins_lsp_v1_lsp_proto_rawDesc = "" +
 	"\arunning\x18\v \x03(\tR\arunning\x12\x16\n" +
 	"\x06failed\x18\f \x03(\tR\x06failed\x12\x18\n" +
 	"\askipped\x18\r \x03(\tR\askipped\x12\x14\n" +
-	"\x05retry\x18\x0e \x01(\tR\x05retry\"\xc4\x05\n" +
+	"\x05retry\x18\x0e \x01(\tR\x05retry\x12\"\n" +
+	"\rstands_in_for\x18\x0f \x01(\tR\vstandsInFor\x12\x1a\n" +
+	"\bdeclined\x18\x10 \x03(\tR\bdeclined\"\xc4\x05\n" +
 	"\x0eStatusResponse\x12\x1a\n" +
 	"\bchecking\x18\x01 \x01(\bR\bchecking\x12.\n" +
 	"\x13install_when_needed\x18\x02 \x01(\bR\x11installWhenNeeded\x12\x1b\n" +

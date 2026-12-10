@@ -123,6 +123,13 @@ func (e *echo) Leave(ctx context.Context, left, _, reason string) error {
 	return e.store.Disown(ctx, left)
 }
 
+func (e *echo) Outgrown(ctx context.Context, left, next string) (Outgrowth, error) {
+	if next == "" {
+		return Outgrowth{}, nil
+	}
+	return Outgrowth{}, e.Leave(ctx, left, next, sessions.EndReset)
+}
+
 // Hold takes the session up like an agent run
 func (e *echo) Hold(ctx context.Context, session string) error {
 	return e.store.Own(ctx, session)

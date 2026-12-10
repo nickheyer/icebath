@@ -34,6 +34,7 @@ func conversationOf(t *testing.T, st *store, id string, view sessions.View, line
 // wrote, and only those: a compression and a new session in a window move nothing. An empty part and a chat that never reset read 0
 // (upstream latest_conversation_boundary)
 func TestConversationGenerationCountsResets(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)
@@ -70,6 +71,7 @@ func TestConversationGenerationCountsResets(t *testing.T) {
 // display, which leaves out a message whose newest row was taken back. A reply that is only a bare tool marker beside its tool calls reads
 // with no text and no version, and its stored row keeps the marker (upstream get_messages_as_conversation, _strip_stale_tool_call_markers)
 func TestConversationReadsTheViews(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -118,6 +120,7 @@ func TestConversationReadsTheViews(t *testing.T) {
 // carried message only as its copy in the later segment. The earlier segment's own lineage is itself alone, and a resume reads both
 // replays from one view, each equal to its own read (upstream get_resume_conversations, _dedupe_display_generations with drop_removed)
 func TestConversationAcrossTheResumeLineage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)
@@ -184,6 +187,7 @@ func TestConversationAcrossTheResumeLineage(t *testing.T) {
 // stands for both rows, with no version, as the store holds no row with that text. The display, the model's own replay and the stored rows
 // keep both messages (upstream get_resume_conversations reads the model's history with repair_alternation)
 func TestResumeMendsTheModelHistory(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -221,6 +225,7 @@ func TestResumeMendsTheModelHistory(t *testing.T) {
 // rows as a replay reads them keeps every row in place (upstream test_get_messages_as_conversation_strips_leaked_memory_context,
 // _loaded_view_content)
 func TestConversationReadsTheLoadedView(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -267,6 +272,7 @@ func TestConversationReadsTheLoadedView(t *testing.T) {
 // a value it had. With the lineage it reads every segment, root first, and moves with a write to an earlier segment that the session's own
 // fingerprint does not see. A session the store does not have reads as itself with nothing (upstream conversation_revision)
 func TestConversationMarkMovesOnEveryChange(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)
@@ -343,6 +349,7 @@ func TestConversationMarkMovesOnEveryChange(t *testing.T) {
 // the whole count and the scope it counted, a limit of 0 counts nothing and a negative limit is refused (upstream assert_resume_safe and
 // test_transcript_reads.py, the scope of each refusal)
 func TestResumeSizeCountsWhatAResumeLoads(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)

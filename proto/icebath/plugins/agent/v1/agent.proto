@@ -101,6 +101,12 @@ service AgentService {
   rpc ClearQueue(ClearQueueRequest) returns (ClearQueueResponse);
   // Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
   rpc Ongoing(OngoingRequest) returns (stream OngoingResponse);
+  // One model call outside any conversation, from instructions and input or from a named prompt template
+  rpc OneShot(OneShotRequest) returns (OneShotResponse);
+  // What fills the session's context, part by part, with the window it fills and where the count comes from
+  rpc ContextView(ContextViewRequest) returns (ContextViewResponse);
+  // The git checkouts the session and its subagents worked in
+  rpc Worktrees(WorktreesRequest) returns (WorktreesResponse);
 }
 
 // A session's standing goal, which the agent works toward turn after turn until a judge model finds it done
@@ -748,6 +754,40 @@ message State {
   string route_from = 36;
   // Tokens the session's own model calls wrote since its reply began; 0 before the first call of a reply
   int64 reply_output = 37;
+  // How long the provider keeps the session's prompt cached, unset while its calls never touched a cache
+  PromptCache prompt_cache = 38;
+  // Model the session's last call asked for, and the model the provider says served it. Each is empty when the same as model or not known
+  string requested_model = 39;
+  string served_model = 40;
+  // Where context_used comes from: provider_usage, provider_usage_plus_estimate or local_estimate
+  string context_source = 41;
+  // pinned when a setting states the window of context_max, fallback when nothing states one and a default stands in, empty otherwise
+  string context_marker = 42;
+}
+
+// How long the provider keeps the session's prompt cached, as its model calls showed it
+message PromptCache {
+  // The whole prompt is cached before this, unset for no guarantee
+  google.protobuf.Timestamp guaranteed_until = 1;
+  // The cache is certainly gone after this, unset when not known
+  google.protobuf.Timestamp estimated_until = 2;
+  // Cache lifetime of the earliest deadline, such as 5m or 1h. Empty when not known
+  string tier = 3;
+  // proven, declared, assumed or unknown, and the rule that gave it
+  string confidence = 4;
+  string reason = 5;
+  // When the request that last read or wrote the cache was sent, unset when not known
+  google.protobuf.Timestamp refreshed_at = 6;
+  // Keep-alives missed on this route twice in a row, so nothing warms the cache again in this session
+  bool warming_off = 7;
+  // What icebath learned of how the route caches: no-cache, write-on-hit or short-lived. Empty for nothing learned
+  string learned = 8;
+  // The chat's cache lifetime moves from 5m to 1h at its first pause over 5 minutes
+  bool tier_pending = 9;
+  // When the cache goes cold, a keep-alive waiting for its reply counted. Unset when not known
+  google.protobuf.Timestamp warm_until = 10;
+  // live, cold, or empty when not known
+  string state = 11;
 }
 
 message SendRequest {
@@ -785,6 +825,10 @@ message SendRequest {
   // The message as the user typed it where long pastes went into it folded into chips, each label of a chip standing for the paste the
   // text carries in its place. Empty when the text is as typed. Kept as the message's shown, which the transcript draws it from
   string shown = 15;
+  // An icebath turn started the client that sends this message, such as a command of the terminal tool: its prompts are not a person's
+  bool launched = 16;
+  // Who wrote the message when the client sends it for someone else, such as a relay. Unset for the person at the window
+  icebath.sessions.v1.Author author = 17;
 }
 
 // What a launch of the command line asks of the sessions it runs, over the settings of their profile
@@ -926,7 +970,39 @@ message WatchResponse {
     icebath.sessions.v1.Message changed = 16;
     // A turn failed because the session's provider needs the user to sign in again, which a client offers
     SignIn sign_in = 17;
+    // The turn that just ended: its id, the row of the user message that started it (0 when it stored none), and why it ended
+    TurnBoundary turn = 18;
+    // A turn failed, sent beside its failed message
+    Failure failure = 19;
   }
+}
+
+// One turn of the session that ended
+message TurnBoundary {
+  string turn_id = 1;
+  int64 user_row = 2;
+  string exit = 3;
+}
+
+// Why a turn failed, for a client to draw its card and offer the fix
+message Failure {
+  // provider, endpoint, streaming, auth, billing, gateway or disk
+  string layer = 1;
+  // The classifier's reason, such as rate_limit, or the turn's own code, such as truncated or loop_error
+  string code = 2;
+  // Sending the message again can work
+  bool retryable = 3;
+  // Provider of the profile that failed, by its name there and as a user knows it, and the model
+  string provider = 4;
+  string provider_title = 5;
+  string model = 6;
+  // For the auth layer: oauth for a sign-in, api_key for a key, and the variable the key is read from
+  string auth = 7;
+  string key_env = 8;
+  // When the provider takes requests again, unset when it named no time
+  google.protobuf.Timestamp resets = 9;
+  // Words for the card in place of the client's own, such as why a provider of the session is gone
+  string message = 10;
 }
 
 // The session's provider needs a new sign-in: its sign-in failed, the session moved to its fallback, and the fallback failed the turn
@@ -1165,6 +1241,22 @@ message SubagentsResponse {
   bool paused = 3;
   int32 max_spawn_depth = 4;
   int32 max_concurrent_children = 5;
+  // Subagents that stopped and wait to resume by themselves, those running left out
+  repeated WaitingSubagent waiting = 6;
+}
+
+// A subagent of the session that stopped and waits to resume by itself
+message WaitingSubagent {
+  string id = 1;
+  string goal = 2;
+  string model = 3;
+  // When it tries next, unset for once icebath is back up
+  google.protobuf.Timestamp next_attempt = 4;
+  // Automatic resumes it tried so far, and when it gives up
+  int32 attempts = 5;
+  google.protobuf.Timestamp gives_up = 6;
+  // What it waits on, in words
+  string note = 7;
 }
 
 message InterruptRequest {
@@ -1177,6 +1269,9 @@ message InterruptRequest {
 message InterruptResponse {
   // It was still running
   bool found = 1;
+  // interrupt_requested for one running, dismissed for one that waited to resume and no longer will, stop_recorded for one whose continue
+  // is starting and ends stopped
+  string outcome = 2;
 }
 
 message SteerRequest {
@@ -1219,6 +1314,9 @@ message TailResponse {
   string text = 2;
   // Only the newest part of it is given
   bool truncated = 3;
+  // Stored session of the subagent, whose messages the sessions service pages, empty when none is known. And whether it still runs
+  string child_session_id = 4;
+  bool running = 5;
 }
 
 // A spawn tree as the app keeps it: every subagent it showed and how each went
@@ -1321,4 +1419,115 @@ message OngoingRequest {}
 
 message OngoingResponse {
   repeated LiveSession sessions = 1;
+}
+
+message OneShotRequest {
+  // Session whose model answers, without its fallbacks. A helper task's model answers when empty
+  string session_id = 1;
+  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  string profile = 2;
+  // Prompt template that makes the instructions and input from the variables, such as commit_message. It wins over instructions and input
+  string template = 3;
+  string instructions = 4;
+  string input = 5;
+  map<string, string> variables = 6;
+  // Helper task whose model answers when no session is named, title_generation when empty
+  string task = 7;
+  // Sampling temperature, 0.3 when unset, and the most tokens of the answer, 1024 when 0
+  optional double temperature = 8;
+  int32 max_tokens = 9;
+}
+
+message OneShotResponse {
+  // The answer, without a code fence that wraps it whole
+  string text = 1;
+}
+
+message ContextViewRequest {
+  string session_id = 1;
+  // With what each skill and each toolset costs, as /context all shows it
+  bool all = 2;
+  // Profile the session runs on, empty for the window's
+  string profile = 3;
+}
+
+// One part of what fills the context
+message ContextCategory {
+  // system_prompt, tool_definitions, rules, skills, mcp, subagent_definitions, memory or conversation, and what a user calls it
+  string id = 1;
+  string label = 2;
+  int64 tokens = 3;
+}
+
+// Tokens of one skill: its line in the skills index, and its SKILL.md once loaded
+message ContextSkillCost {
+  string name = 1;
+  int64 index_tokens = 2;
+  int64 skill_tokens = 3;
+}
+
+// Tools of one toolset and the tokens of their schemas
+message ContextToolsetCost {
+  string toolset = 1;
+  int32 tools = 2;
+  int64 schema_tokens = 3;
+}
+
+// One context file the session's prompt looks for, as /context lists it
+message ContextFile {
+  // Name the list shows, and where the file is
+  string label = 1;
+  string path = 2;
+  // Size of the file in characters and in estimated tokens
+  int64 chars = 3;
+  int64 tokens = 4;
+  // loaded, truncated, flagged, shadowed, blocked, empty, unreadable or skipped
+  string status = 5;
+  // Whether the file's text went into the prompt
+  bool loaded = 6;
+}
+
+message ContextViewResponse {
+  // In the order they are shown: conversation always, the others when they hold tokens
+  repeated ContextCategory categories = 1;
+  // Tokens of the categories together, as estimated
+  int64 estimated_total = 2;
+  // Tokens the context holds, at most max, the model's window, and the share in percent. Each is 0 when not known
+  int64 used = 3;
+  int64 max = 4;
+  int32 percent = 5;
+  // Where used comes from: provider_usage, provider_usage_plus_estimate or local_estimate. And whether part of it is estimated
+  string source = 6;
+  bool estimated = 7;
+  string model = 8;
+  // pinned when a setting states the window, fallback when nothing states one and a default stands in, empty otherwise
+  string window_marker = 9;
+  // With all: what each skill and each toolset costs
+  repeated ContextSkillCost skills = 10;
+  repeated ContextToolsetCost toolsets = 11;
+  // The view as /context writes it
+  string text = 12;
+  // The context files the session's prompt looks for, in the order it looks
+  repeated ContextFile context_files = 13;
+}
+
+message WorktreesRequest {
+  string session_id = 1;
+  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  string profile = 2;
+}
+
+// A git checkout the session or one of its subagents worked in
+message SessionWorktree {
+  // Folder of the checkout, its branch now, and the main checkout of its repository
+  string path = 1;
+  string branch = 2;
+  string repo = 3;
+  // Subagent that worked in it, by its session id, and its task. Both are empty for the session's own agent
+  string subagent_id = 4;
+  string goal = 5;
+}
+
+message WorktreesResponse {
+  repeated SessionWorktree worktrees = 1;
 }

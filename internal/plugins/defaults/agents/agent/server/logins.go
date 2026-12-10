@@ -182,7 +182,7 @@ func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted s
 		out.Said += " It applies once the session uses " + instance.Label() + "."
 	}
 	if retry {
-		switch err := a.Retry(id); {
+		switch err := a.Retry(ctx, id); {
 		case err == nil:
 			out.Retried = true
 		case !errors.Is(err, errNothingToRetry):
@@ -212,9 +212,13 @@ func authFailure(state string, status credentials.Status) bool {
 	if status.Code == 401 || status.Code == 403 {
 		return true
 	}
+	switch status.Verdict {
+	case provider.ReasonAuth, provider.ReasonAuthPermanent, provider.ReasonEntitlement:
+		return true
+	}
 	switch strings.ToLower(status.Reason) {
-	case "auth", "invalid_grant", "token_expired", "token_revoked", "account_deactivated", "unauthorized", "forbidden", "entitlement",
-		"missing_scopes", "insufficient_permissions":
+	case "invalid_grant", "token_expired", "token_revoked", "account_deactivated", "unauthorized", "forbidden", "missing_scopes",
+		"insufficient_permissions":
 		return true
 	}
 	return false
@@ -263,7 +267,7 @@ func (a *Agent) exhaustedAccount(r *run) {
 	r.mu.Lock()
 	told := r.exhausted == key
 	r.exhausted = key
-	r.hold(fmt.Sprintf("your account %s at %s can't be used", bareAccount(accountTitle(instance, held)), instance.Label()), instance.ID)
+	r.holdQueue(fmt.Sprintf("your account %s at %s can't be used", bareAccount(accountTitle(instance, held)), instance.Label()), instance.ID)
 	r.mu.Unlock()
 	if told {
 		return
@@ -386,7 +390,7 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 			a.arm(w)
 			return
 		}
-		if err := a.Retry(w.Session); err != nil {
+		if err := a.Retry(a.ctx, w.Session); err != nil {
 			log.Warn().Str("session", w.Session).Err(err).Msg("A wait for an account could not send the turn again")
 		}
 	}
@@ -411,7 +415,7 @@ func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bo
 	}
 	if now {
 		a.cancelWait(profile, id)
-		if err := a.Retry(id); err != nil {
+		if err := a.Retry(ctx, id); err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 		out.State = "retried"

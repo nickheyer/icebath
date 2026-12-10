@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -94,29 +95,38 @@ func Read(item map[string]any, facts *provider.Facts) {
 
 // listedPrice returns the price OpenRouter lists for a model: its per token prices for a million tokens, its request price unchanged, and a
 // stated zero kept as 0 so a free model reads as free. The price is nil, and varies is true, when a price is negative, because OpenRouter
-// gives a negative price for a routing model. It is nil when no price is stated.
+// gives a negative price for a routing model. It is nil when no price is stated, and when the request price is no price, since leaving
+// out the fee would bill each request too little.
 func listedPrice(pricing map[string]any) (price *provider.Price, varies bool) {
-	read := func(key string, scale int64) string {
-		text := strings.TrimSpace(models.Scalar(pricing[key]))
+	// read returns the price under the first of the keys that states one
+	read := func(scale int64, keys ...string) string {
+		var key, text string
+		for _, key = range keys {
+			if text = strings.TrimSpace(models.Scalar(pricing[key])); text != "" {
+				break
+			}
+		}
 		if text == "" {
 			return ""
 		}
-		value, ok := new(big.Rat).SetString(text)
+		value, ok := models.Rate(text)
 		if !ok {
-			log.Debug().Str("price", key).Msg("An OpenRouter listing row has a price that is not a number, so it was left out")
-			return ""
-		}
-		if value.Sign() < 0 {
-			varies = true
+			if n, err := strconv.ParseFloat(text, 64); err == nil && n < 0 {
+				varies = true
+				return ""
+			}
+			log.Debug().Str("price", key).Msg("An OpenRouter listing row has a price that is not a usable number, so it was left out")
 			return ""
 		}
 		written := strings.TrimRight(value.Mul(value, big.NewRat(scale, 1)).FloatString(12), "0")
 		return cmp.Or(strings.TrimSuffix(written, "."), "0")
 	}
-	listed := provider.Price{Input: read("prompt", 1_000_000), Output: read("completion", 1_000_000), CacheRead: read("input_cache_read",
-		1_000_000), CacheWrite: read("input_cache_write", 1_000_000), Request: read("request", 1), URL: "https://openrouter.ai/models",
-		Version: models.FromProvider}
-	if varies || listed.Input == "" && listed.Output == "" && listed.Request == "" {
+	listed := provider.Price{Input: read(1_000_000, "prompt"), Output: read(1_000_000, "completion"),
+		CacheRead: read(1_000_000, "cache_read", "cached_prompt", "input_cache_read"), CacheWrite: read(1_000_000, "cache_write", "cache_creation",
+			"input_cache_write"), CacheWriteLong: read(1_000_000, "cache_write_1h", "input_cache_write_1h"), Request: read(1, "request"),
+		URL: "https://openrouter.ai/models", Version: models.FromProvider}
+	fee := strings.TrimSpace(models.Scalar(pricing["request"])) != ""
+	if varies || fee && listed.Request == "" || listed.Input == "" && listed.Output == "" && listed.Request == "" {
 		return nil, varies
 	}
 	return &listed, false

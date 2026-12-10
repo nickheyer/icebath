@@ -9,10 +9,12 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
 	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -107,12 +109,24 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return strings.Join(append(lines, "Installed the NeMo Relay runtime again."), "\n"), nil
 	case "log":
+		// The runtime's log is one of the profile's logs, read from a chat app as the logs' own settings let them be read there
+		local := access.Local(call.Platform)
+		if !local && profile.GetString(logsconfig.Chats) == logsconfig.Nobody {
+			return "", errors.New("Logs can only be read in the terminal app on icebath's own computer. Read from other places under Logs in " +
+				"/settings lets the command admins read them here.")
+		}
+		if !local && call.Commands != nil {
+			return "", errors.New("Only the command admins may read the logs here.")
+		}
 		path, text, err := runtimes.Log(profile, 40)
 		if err != nil {
 			return "", err
 		}
 		if text == "" {
 			return "The NeMo Relay runtime wrote nothing to its log at " + path + " yet.", nil
+		}
+		if !local {
+			text = redact.Shared(text)
 		}
 		return "The end of " + path + ":\n" + text, nil
 	}

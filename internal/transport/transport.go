@@ -37,11 +37,12 @@ func (r *Registry) shared() *common {
 	return r.common
 }
 
-// Settings and kinds of provider the clients of the host read, the stalls of each session, and the registry every registrant of the host is
-// in, whose registrants that stand on the wire each request goes through
+// Settings and kinds of provider the clients of the host read, the models host a replay asks what is known of its model, the stalls of each
+// session, and the registry every registrant of the host is in, whose registrants that stand on the wire each request goes through
 type host struct {
 	config    *config.Config
 	providers *provider.Registry
+	models    Knower
 	stalls    *stalls
 	root      *Registry
 }
@@ -63,8 +64,16 @@ func (r *Registry) Factories() map[provider.APIMode]provider.Factory {
 type Holder interface {
 	// Whether the route's provider keeps the messages of its sessions itself
 	Holds(route provider.Route) bool
-	// Compacts the messages the route's provider keeps for the session, saying what came of it in a sentence
-	Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error)
+	// Compacts the messages the route's provider keeps for the session
+	Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (Compaction, error)
+}
+
+// What came of a compaction a holder was asked for
+type Compaction struct {
+	// A sentence of what came of it
+	Said string
+	// The provider keeps nothing of the session yet, so nothing was compacted
+	Skipped bool
 }
 
 // Registrant that keeps the messages of the route's sessions, those of the registries nested in this one included. nil when none does,
@@ -92,14 +101,14 @@ func (r *Registry) Holds(route provider.Route) bool {
 	return r.holder(route) != nil
 }
 
-// Compacts the messages the route's provider keeps for the session, saying what came of it. false when no registrant keeps it
-func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, bool, error) {
+// Compacts the messages the route's provider keeps for the session, with what came of it. false when no registrant keeps it
+func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (Compaction, bool, error) {
 	found := r.holder(route)
 	if found == nil {
-		return "", false, nil
+		return Compaction{}, false, nil
 	}
-	said, err := found.Compact(ctx, cfg, route, session)
-	return said, true, err
+	done, err := found.Compact(ctx, cfg, route, session)
+	return done, true, err
 }
 
 // Registrant whose replies keep checkpoints of the provider's own compaction under a carrier key, of which only the newest is replayed, so
@@ -107,8 +116,9 @@ func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provid
 type Shedder interface {
 	// Whether the carrier the registrant keeps under the key holds a checkpoint
 	Checkpointed(key string, carrier []byte) bool
-	// The carrier kept under the key without its checkpoints, every other item kept, and whether it held any. nil when nothing is left
-	Shed(key string, carrier []byte) ([]byte, bool)
+	// The carrier kept under the key without the checkpoints the newer carrier, the one of the reply just stored, shadows, every other item
+	// kept, and whether it held any. nil when nothing is left
+	Shed(key string, newer, carrier []byte) ([]byte, bool)
 }
 
 // Registrant that keeps checkpoints in the carrier under the key, those of the registries nested in this one included. nil when none does,
@@ -181,13 +191,45 @@ func (p *prepared) Stream(ctx context.Context, request *provider.Request, fn pro
 	return p.client.Stream(ctx, request, fn)
 }
 
-// Client of the route's API, the JSON schemas of its requests in a form every provider takes, its replies cut once they turn into a runaway
-// loop and its broken streams asked again. A chat completions route at Google's own Gemini API goes to the native Gemini wire, the only one
-// that address takes
-func (r *Registry) make(route provider.Route) (provider.Client, error) {
-	if route.Mode == provider.ModeChatCompletions && provider.NativeGemini(route.BaseURL) {
-		route.Mode = provider.ModeGeminiNative
+// Route as the wire that sends its requests takes it: a chat completions route at an address that serves another API in their place goes to
+// that API's wire, as the route's resolved kind says, else the kinds given, such as the one that claims the address
+func wired(route provider.Route, kinds ...provider.Spec) provider.Route {
+	if route.Mode != provider.ModeChatCompletions {
+		return route
 	}
+	if route.Resolved != nil {
+		kinds = append([]provider.Spec{*route.Resolved}, kinds...)
+	}
+	if mode := provider.ModeAt(route.BaseURL, kinds...); mode != "" {
+		route.Mode = mode
+	}
+	return route
+}
+
+// addressed returns the kinds besides the route's resolved kind that say which API its address serves: the kind the host names the route
+// by when it resolved to none, then the kind that claims the address. None for a registry of no host
+func (r *Registry) addressed(route provider.Route) []provider.Spec {
+	providers := r.kinds()
+	if providers == nil {
+		return nil
+	}
+	var out []provider.Spec
+	if route.Resolved == nil {
+		if spec, ok := providers.RouteSpec(route); ok {
+			out = append(out, spec)
+		}
+	}
+	if spec, ok := providers.ByHost(route.BaseURL); ok {
+		out = append(out, spec)
+	}
+	return out
+}
+
+// Client of the route's API, the JSON schemas of its requests in a form every provider takes, the reasoning blocks of its reply text taken
+// out, each attempt it sends recorded and told to the request, its replies cut once they turn into a runaway loop and its broken streams
+// asked again
+func (r *Registry) make(route provider.Route) (provider.Client, error) {
+	route = wired(route, r.addressed(route)...)
 	factory, ok := r.Factories()[route.Mode]
 	if !ok {
 		return nil, fmt.Errorf("%s uses a request format, %s, that icebath doesn't support.", route.Provider, route.Mode)
@@ -204,7 +246,7 @@ func (r *Registry) make(route provider.Route) (provider.Client, error) {
 	if root != nil || route.Token != nil {
 		made = &exchanged{root: root, factory: factory, client: made}
 	}
-	var client provider.Client = &looping{client: &shaped{client: made}}
+	var client provider.Client = &looping{client: &recorded{client: &scrubbed{client: &shaped{client: made}}}}
 	if r.host == nil {
 		return client, nil
 	}
@@ -240,4 +282,17 @@ func (t *Transport) Scaffold(prefix string) {
 // Kinds of provider the host's clients name in what they tell the user, such as the provider whose credential was renewed
 func (t *Transport) Describe(providers *provider.Registry) {
 	t.host.providers = providers
+}
+
+// Models host a replay of the host asks what is known of its model, such as the least output the model takes
+func (t *Transport) Know(models Knower) {
+	t.host.models = models
+}
+
+// Models host the registry's host was given, nil for a registry of no host
+func (r *Registry) knower() Knower {
+	if r == nil || r.host == nil {
+		return nil
+	}
+	return r.host.models
 }

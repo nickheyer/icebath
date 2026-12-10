@@ -1,7 +1,6 @@
 package prompt
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -88,16 +87,6 @@ func guidance(env *prompt.Env) []prompt.Section {
 		out = append(out, prompt.Section{Tier: prompt.Stable, Name: "execution guidance", Text: pruned(env, executionGuidance, executionLines)})
 	}
 	return out
-}
-
-// Guided returns which of the guidance sections that depend on the model's record the prompt built for env includes, for a caller that keeps
-// a built prompt to tell when the prompt must be built again.
-func Guided(env *prompt.Env) string {
-	if env.Config == nil || len(env.Tools) == 0 {
-		return ""
-	}
-	return fmt.Sprint(gate(env.Config.Get(agentconfig.ToolUseEnforcement), env.Model, env.Conduct),
-		gate(env.Config.Get(agentconfig.ExecutionGuidance), env.Model, env.Conduct))
 }
 
 // pruned returns the text without each of the lines that sends the model only to tools the session does not offer.

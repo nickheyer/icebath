@@ -70,6 +70,7 @@ func lostRow(cells ...any) lostRecord {
 // bug, and the rule refuses every version of the bug and takes every fixed release. Upstream: test_vulnerable_versions,
 // test_fixed_versions, test_gate_mirrors_library_gate
 func TestShellGateIsTheLibraryGate(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		version    string
 		vulnerable bool
@@ -86,6 +87,7 @@ func TestShellGateIsTheLibraryGate(t *testing.T) {
 
 // A shell that can't run reports no version. Upstream: test_unexecutable_returns_none
 func TestShellVersionOfAShellThatCantRun(t *testing.T) {
+	t.Parallel()
 	if version, known := shellVersion(t.Context(), filepath.Join(t.TempDir(), "sqlite3")); known {
 		t.Fatalf("a shell that is not there reports the version %v", version)
 	}
@@ -102,6 +104,7 @@ func TestFindShellRefusesWhenNoShellIsOnPath(t *testing.T) {
 }
 
 func TestTypeConflictsFollowTheDeclaredType(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		value    any
 		declared string
@@ -121,6 +124,7 @@ func TestTypeConflictsFollowTheDeclaredType(t *testing.T) {
 // The placement of a table holds what a rebuilt row takes in place of an empty cell, and leaves the row id and the columns that say whose
 // row it is without one
 func TestPlacementReadsWhatEachColumnTakesForAnEmptyCell(t *testing.T) {
+	t.Parallel()
 	out := declaredDB(t, "file:"+filepath.Join(t.TempDir(), "out.db"))
 	messages, err := readPlacement(t.Context(), out, "messages")
 	if err != nil {
@@ -152,6 +156,7 @@ func TestPlacementReadsWhatEachColumnTakesForAnEmptyCell(t *testing.T) {
 // sentinels do not hold, or that fits several tables, goes nowhere. Upstream:
 // test_classify_lost_and_found_row_sentinels, test_store_created_at_runtime_schema_maps_source_by_name
 func TestRebuiltRowsGoToTheTableTheirCellsName(t *testing.T) {
+	t.Parallel()
 	out := declaredDB(t, "file:"+filepath.Join(t.TempDir(), "out.db"))
 	m, err := newMapper(t.Context(), out, 90, nil)
 	if err != nil {
@@ -210,6 +215,7 @@ func TestRebuiltRowsGoToTheTableTheirCellsName(t *testing.T) {
 // error without a handoff state turns the order down, and the rows of such a width go in by position. Upstream:
 // infer_physical_layouts and _row_invariants_hold, test_upgraded_physical_layout_maps_cells_by_name
 func TestLayoutInferenceTurnsDownAnOrderTheRowsContradict(t *testing.T) {
+	t.Parallel()
 	out := declaredDB(t, "file:"+filepath.Join(t.TempDir(), "out.db"))
 	m, err := newMapper(t.Context(), out, 90, nil)
 	if err != nil {
@@ -253,6 +259,7 @@ func TestLayoutInferenceTurnsDownAnOrderTheRowsContradict(t *testing.T) {
 // dropped since the new database makes it again, and a row of a table the rescue leaves out is counted. Upstream:
 // test_mapper_rebuilds_sessiondb_from_synthetic_lost_and_found
 func TestMapLostAndFoundPlacesEveryRowItCanAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
 	outPath := filepath.Join(t.TempDir(), "out.db")
 	out := declaredDB(t, "file:"+outPath)
 	execer(t, out)(`INSERT INTO sessions (id, profile, source, started_at) VALUES (?, 'work', 'cli', 1700000000)`, keptID)
@@ -343,6 +350,7 @@ func TestMapLostAndFoundPlacesEveryRowItCanAndKeepsTheRest(t *testing.T) {
 // as their id and as the parent of another session keep their layout, so every row goes in by name. Upstream:
 // test_salvage_recognizes_minted_ids_and_rejects_arbitrary_cells, test_layout_inference_survives_every_derived_id_shape
 func TestEveryMintedIDShapeKeepsTheSessionsLayout(t *testing.T) {
+	t.Parallel()
 	minted := []string{"cron_0b36145ae5c7_20260626_100059", "cron_job-1_20260707_195958", "bg_124526_be5bed", "room_" +
 		strings.Repeat("0123456789abcdef", 2), "bg_be5bed", "api_1790000000_0123abcd", "api-0123456789abcdef", "run_" +
 		strings.Repeat("0123456789abcdef", 2), "0b36145a-e5c7-4d2a-9f00-0123456789ab"}
@@ -400,6 +408,7 @@ func TestEveryMintedIDShapeKeepsTheSessionsLayout(t *testing.T) {
 // out: the new database goes on above them, the notes count them, and none goes into a table, though a hygiene streak of a chat has the
 // same two cells. The change feed starts over, so its number is not carried
 func TestMapLostAndFoundCarriesTheSequenceNumbers(t *testing.T) {
+	t.Parallel()
 	outPath := filepath.Join(t.TempDir(), "out.db")
 	if err := declaredDB(t, "file:"+outPath).Close(); err != nil {
 		t.Fatal(err)
@@ -435,6 +444,7 @@ func TestMapLostAndFoundCarriesTheSequenceNumbers(t *testing.T) {
 // A session that a rebuild placed without a profile takes the profile a stand-in would take and keeps its title there, under the next free
 // number when a session of that profile has the title, as a new title does
 func TestStandInUsageGivesACollidingTitleItsNextNumber(t *testing.T) {
+	t.Parallel()
 	outPath := filepath.Join(t.TempDir(), "out.db")
 	out := declaredDB(t, "file:"+outPath)
 	execer(t, out)(`INSERT INTO sessions (id, profile, source, started_at, title) VALUES (?, 'work', 'cli', 1700000000, 'Plans'),
@@ -454,6 +464,7 @@ func TestStandInUsageGivesACollidingTitleItsNextNumber(t *testing.T) {
 // A keeper makes its file at the first kept row, renames a column of the row that its own columns take, puts the file beside the new
 // database without replacing a file there, and leaves nothing behind when the rescue fails
 func TestKeeperNeverReplacesAFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	empty := newKeeper(dir, "none.db")
@@ -512,6 +523,7 @@ func TestKeeperNeverReplacesAFile(t *testing.T) {
 // A row that the new database refuses is kept in a file beside the new database with why it was refused and its row id, and the verdict
 // says where. Upstream keeps no such row: the rescue drops nothing it could read
 func TestRescueKeepsTheRowsTheNewDatabaseRefuses(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := scratch(t,
 		`CREATE TABLE sessions (id TEXT PRIMARY KEY, profile TEXT NOT NULL, source TEXT NOT NULL, started_at REAL)`,

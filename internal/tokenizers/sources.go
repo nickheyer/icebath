@@ -24,11 +24,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// Catalog is what the host reads about a route's model: the facts that the model's sources state, and the kind of the route's provider.
-// *models.Models is one.
+// Catalog is what the host reads about a route's model: the facts that the model's sources state, the kind of the route's provider, and
+// the tokens one image costs the model as its provider's usage taught. *models.Models is one.
 type Catalog interface {
 	Facts(ctx context.Context, cfg *config.Config, route provider.Route) provider.Facts
 	Spec(route provider.Route) provider.Spec
+	ImageCost(cfg *config.Config, route provider.Route) (int, bool)
 }
 
 // resolution is a route's candidate tokenizers, before the hub is asked about their repositories, and the time they were found.

@@ -358,11 +358,20 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 		}
 		m.ToolCalls = append(m.ToolCalls, call)
 	}
+	// The fields the display metadata keeps are read as the store reads them back: the typed text of a withheld message and the category
+	// are text, the reasoning tokens a whole number above 0, the excerpt mark true, and a list gives its texts (upstream withheld_prompt_text,
+	// stamped_reasoning_tokens, is_unread_excerpt, lift_data_use)
 	if held := objectOf(o.Value("display_metadata")); held != nil {
 		if refused := objectOf(held.Value("content_refused")); refused != nil {
 			m.Refused = textOf(refused, "notice")
 		}
-		m.DataUse = dataUse(held.Value("data_use"))
+		m.DataUse, m.Commentary = listTexts(held.Value("data_use")), listTexts(held.Value("commentary"))
+		m.Withheld, _ = held.Value("withheld_prompt").(string)
+		m.Category, _ = held.Value("category").(string)
+		if tokens, ok := held.Value("reasoning_tokens").(int64); ok && tokens > 0 {
+			m.ReasoningTokens = tokens
+		}
+		m.UnreadExcerpt = held.Value("unread_excerpt") == true
 		for _, raw := range listOf(held.Value("reactions")) {
 			if reaction := objectOf(raw); reaction != nil {
 				m.Reactions = append(m.Reactions, &sessionsv1.Reaction{Emoji: textOf(reaction, "emoji"), Author: textOf(reaction, "author"),
@@ -375,7 +384,7 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 	// _message_row_params)
 	switch o.Value("display_metadata").(type) {
 	case nil, *jsonx.Object:
-		if use := dataUse(o.Value("data_use")); len(use) > 0 {
+		if use := listTexts(o.Value("data_use")); len(use) > 0 {
 			m.DataUse = use
 		}
 	}
@@ -553,8 +562,8 @@ func listOrText(value any) ([]any, bool) {
 	return items, ok
 }
 
-// dataUse returns the texts of a data use list in order, nil for any other value
-func dataUse(value any) []string {
+// listTexts returns the texts of a list in order, nil for any other value
+func listTexts(value any) []string {
 	var out []string
 	for _, item := range listOf(value) {
 		if use, ok := item.(string); ok {

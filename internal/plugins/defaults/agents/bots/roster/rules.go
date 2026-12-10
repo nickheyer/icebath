@@ -17,6 +17,9 @@ const Heading = "## Messaging other agents"
 // Name of the tool a bot messages another with
 const Tool = "message_agent"
 
+// Mark that leads a message a bot sends as needing no answer, read by the bot that receives it and by its chain
+const NoReply = "[no reply needed]"
+
 // Line of the roster for a bot: its handle, then its role when it has one
 func line(bot Bot) string {
 	if bot.Role == "" {
@@ -41,7 +44,8 @@ func Rules(me Bot, mates, abroad []Bot, unreached []Unreached) string {
 		"relevant teammate. Don't fan out to several unless the user explicitly asked.\n")
 	b.WriteString("When YOU receive a \"Message from 🤖 <name> (@<handle>):\" message, a teammate is talking to you, not the user: address " +
 		"it and reply concisely. Your reply is delivered to it automatically, so never send it with " + Tool + ", which starts a new message. If " +
-		"it is a pure FYI with nothing to add, reply with " + runner.Silent + " alone: never ping-pong acknowledgements.\n")
+		"it is marked \"" + NoReply + "\" or is a pure FYI with nothing to add, reply with " + runner.Silent + " alone: never ping-pong " +
+		"acknowledgements.\n")
 	b.WriteString("You are `@" + me.Handle + "`. Your teammates (live roster, roles from their profiles):\n")
 	if len(mates) == 0 {
 		b.WriteString("- (no teammates yet)")

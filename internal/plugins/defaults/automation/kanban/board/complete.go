@@ -199,7 +199,8 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		if _, err := t.recompute(0); err != nil {
 			return err
 		}
-		t.fire(now.Assignee, id, hooks.BoardTaskCompleted{Board: t.about(now), Assignee: now.Assignee, Run: closed, Summary: handoff})
+		t.fire(now.Assignee, id, hooks.BoardTaskCompleted{Board: t.about(now), Assignee: now.Assignee, Run: closed, Summary: handoff,
+			DataUse: hooks.TurnOf(ctx).DataUse})
 		if done.Run == 0 && now.Status == Running {
 			t.later(func() { s.stop(now, now.Run, "The task was completed on the task board.") })
 		}

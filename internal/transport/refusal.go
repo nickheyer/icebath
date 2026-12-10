@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,12 +30,6 @@ const (
 	FieldToolSchema = "tools.function.parameters"
 )
 
-// RoleField returns the path a refusal of the message role is kept under, such as messages.role.system. Remedy value:"<role>": the
-// messages are sent with that role instead; drop: their text goes at the start of the first user message.
-func RoleField(role string) string {
-	return "messages.role." + role
-}
-
 // EchoField returns the path a provider's demand that every replayed assistant turn carries the reasoning field is kept under, such as
 // messages.reasoning_content. Remedy on: every replayed assistant turn carries the field, empty when its reply had none.
 func EchoField(field string) string {
@@ -48,6 +43,8 @@ type Lesson struct {
 	Field, Remedy string
 	// MaxOutput is the most output tokens the refusal says the model writes, 0 for none.
 	MaxOutput int
+	// MinOutput is the least output cap in tokens the refusal says the model takes, 0 for none.
+	MinOutput int
 	// NoTools reports that the refusal says the model takes no tools.
 	NoTools bool
 }
@@ -57,6 +54,8 @@ func (l Lesson) String() string {
 	switch {
 	case l.MaxOutput > 0:
 		return fmt.Sprintf("max_output=%d", l.MaxOutput)
+	case l.MinOutput > 0:
+		return fmt.Sprintf("min_output=%d", l.MinOutput)
 	case l.NoTools:
 		return "tools=no"
 	}
@@ -68,6 +67,8 @@ func (l Lesson) teach(facts *provider.Facts) {
 	switch {
 	case l.MaxOutput > 0:
 		facts.MaxOutput = l.MaxOutput
+	case l.MinOutput > 0:
+		facts.MinOutput = max(facts.MinOutput, l.MinOutput)
 	case l.NoTools:
 		facts.Tools = provider.No
 	case l.Field != "":
@@ -80,6 +81,8 @@ func (l Lesson) known(facts provider.Facts) bool {
 	switch {
 	case l.MaxOutput > 0:
 		return facts.MaxOutput > 0 && facts.MaxOutput <= l.MaxOutput
+	case l.MinOutput > 0:
+		return facts.MinOutput >= l.MinOutput
 	case l.NoTools:
 		return facts.Tools == provider.No
 	case l.Field == "":
@@ -154,8 +157,9 @@ func Lessons(failure *provider.APIError, sent map[string]any, facts provider.Fac
 		return nil
 	}
 	r := newReading(failure, sent, facts)
-	for _, read := range []func() []Lesson{r.outputCap, r.cacheMarkers, r.tier, r.mandatory, r.echo, r.toolIDs, r.roles, r.schema, r.param,
-		r.located, r.named, r.tools} {
+	// Each reader that reads a narrower refusal runs before every reader that would take that refusal for a broader one
+	for _, read := range []func() []Lesson{r.alternation, r.leastOutput, r.outputCap, r.toolPartMarkers, r.cacheMarkers, r.tier, r.mandatory,
+		r.echo, r.carriers, r.toolIDs, r.roles, r.schema, r.param, r.located, r.named, r.tools} {
 		if lessons := r.keep(read()); len(lessons) > 0 {
 			return lessons
 		}
@@ -170,7 +174,9 @@ type reading struct {
 	facts   provider.Facts
 	// text is every message the refusal gives, and lower the same in lower case
 	text, lower string
-	code        string
+	// whole is lower with the refusal's whole error body after it, also in lower case, where the locations of a validation error show
+	whole string
+	code  string
 	// field is the field the refusal's param names, empty when it names none
 	field string
 }
@@ -197,6 +203,10 @@ func newReading(failure *provider.APIError, sent map[string]any, facts provider.
 	}
 	r.text = strings.Join(kept, "\n")
 	r.lower = strings.ToLower(r.text)
+	r.whole = r.lower
+	if encoded, err := json.Marshal(body); err == nil && len(body) > 0 {
+		r.whole += "\n" + strings.ToLower(string(encoded))
+	}
 	r.code = strings.ToLower(strings.TrimSpace(firstNonEmpty(failure.Code, scalar(inner["code"]), scalar(inner["type"]), scalar(body["code"]))))
 	r.field = strings.TrimSpace(firstNonEmpty(scalar(inner["param"]), scalar(body["param"])))
 	return r
@@ -275,13 +285,21 @@ func (r *reading) refuses() bool {
 		strings.Contains(r.code, "invalid")
 }
 
-// keep returns the lessons that name a field the body carries or a fact, without the ones that would take an essential field out.
+// keep returns the lessons that name a field the body carries or a fact, without the ones that would take an essential field out. A drop of
+// a reasoning key of the messages is kept as the refusal of that carrier, which the wire that builds the messages applies, and is left out
+// for a key every replayed turn must carry.
 func (r *reading) keep(lessons []Lesson) []Lesson {
 	var out []Lesson
 	for _, lesson := range lessons {
 		if lesson.Field != "" && lesson.Remedy == provider.RemedyDrop && !strings.Contains(lesson.Field, ".") &&
 			slices.Contains(essential, strings.ToLower(lesson.Field)) {
 			continue
+		}
+		if key, ok := strings.CutPrefix(lesson.Field, "messages."); ok && lesson.Remedy == provider.RemedyDrop && slices.Contains(echoCarriers, key) {
+			if r.echoes(key) {
+				continue
+			}
+			lesson.Field = provider.CarrierField(key)
 		}
 		if !slices.Contains(out, lesson) {
 			out = append(out, lesson)
@@ -290,8 +308,111 @@ func (r *reading) keep(lessons []Lesson) []Lesson {
 	return out
 }
 
+// alternation reads a refusal that the classifier read as two messages in a row of one role, of a body whose messages hold two user
+// messages in a row that merge: the next requests send each run of user messages as one message.
+func (r *reading) alternation() []Lesson {
+	if r.failure.Reason != provider.ReasonRoleAlternation || !adjacentUsers(r.sent) {
+		return nil
+	}
+	return []Lesson{{Field: provider.FieldAlternation, Remedy: provider.RemedyOn}}
+}
+
 // Keys an output cap goes under, as each wire names it
 var capKeys = []string{"max_tokens", "max_completion_tokens", "max_output_tokens", "maxoutputtokens", "maxtokens"}
+
+// Words that state the least value a field takes, those of a bound just above a value, and the words a refusal that names no field states
+// the least output cap in
+var (
+	leastValue   = regexp.MustCompile(`(?:>=|\x{2265}|greater than or equal to|(?:must|should|needs to) be at least|(?:no|not) less than)\s*(\d+)`)
+	aboveValue   = regexp.MustCompile(`(?:must|should) be greater than\s*(\d+)`)
+	leastUnnamed = regexp.MustCompile(`expected a value\s*(?:>=|\x{2265})\s*(\d+)`)
+)
+
+// leastOutput reads a refusal of an output cap below the least the model takes, which states that least: a refusal that names the cap
+// field, or one that names no field the body carries and says it expected a value of at least the least. A refusal of the room the prompt
+// leaves is left to the session.
+func (r *reading) leastOutput() []Lesson {
+	asked, ok := sentCap(r.sent)
+	if !ok || r.has("context", "prompt", "in the messages", "input tokens", "input length") {
+		return nil
+	}
+	least := 0
+	switch {
+	case r.namesCap():
+		if match := leastValue.FindStringSubmatch(r.lower); match != nil {
+			least, _ = strconv.Atoi(match[1])
+		} else if match := aboveValue.FindStringSubmatch(r.lower); match != nil {
+			if above, err := strconv.Atoi(match[1]); err == nil {
+				least = above + 1
+			}
+		}
+	case r.namesNoField():
+		if match := leastUnnamed.FindStringSubmatch(r.lower); match != nil {
+			least, _ = strconv.Atoi(match[1])
+		}
+	}
+	if least <= asked || r.facts.MaxOutput > 0 && least > r.facts.MaxOutput {
+		return nil
+	}
+	return []Lesson{{MinOutput: least}}
+}
+
+// sentCap returns the output cap the body sent, under any key a wire names it. ok is false when the body sent no cap.
+func sentCap(body map[string]any) (int, bool) {
+	value, found := findKey(body, capKeys)
+	if !found {
+		return 0, false
+	}
+	switch typed := value.(type) {
+	case float64:
+		return int(typed), true
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	case json.Number:
+		if n, err := typed.Int64(); err == nil {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+// namesCap reports whether the refusal names an output cap field: as its param, at a location of a validation error, or in its words.
+func (r *reading) namesCap() bool {
+	if isCapPath(r.field) {
+		return true
+	}
+	for _, violation := range violations(r.failure.Body) {
+		if isCapPath(violation.path) {
+			return true
+		}
+	}
+	return r.has(capKeys...)
+}
+
+// isCapPath reports whether the last key of a path a refusal writes is an output cap.
+func isCapPath(path string) bool {
+	keys := pathKeys(path)
+	if len(keys) == 0 {
+		return false
+	}
+	last := keys[len(keys)-1]
+	return slices.Contains(capKeys, normalKey(last)) || slices.Contains(capKeys, strings.ToLower(last))
+}
+
+// namesNoField reports whether the refusal names no field the body carries: no param, no location of a validation error, no quoted key.
+func (r *reading) namesNoField() bool {
+	if r.field != "" || len(violations(r.failure.Body)) > 0 {
+		return false
+	}
+	for _, match := range quoted.FindAllStringSubmatch(r.text, -1) {
+		if _, _, ok := bodyPath(r.sent, match[1], false); ok {
+			return false
+		}
+	}
+	return true
+}
 
 // outputCap reads a refusal of an output cap above the most the model writes, which states that most. A refusal of a cap above what is left
 // of the window after the prompt states the room of one request, not the model's ceiling, and is left to the session.
@@ -307,6 +428,33 @@ func (r *reading) outputCap() []Lesson {
 		return nil
 	}
 	return []Lesson{{MaxOutput: n}}
+}
+
+// toolPartMarkers reads a refusal of the cache markers on the content parts of tool messages, which a proxy that copies the parts into a
+// tool result as they are hands to a provider that takes no marker there. The next requests leave the markers off tool messages only.
+func (r *reading) toolPartMarkers() []Lesson {
+	if !toolPartMarked(r.sent) || !r.says("cache_control", "cache control", "cachecontrol") || !r.says("tool_result", "tool result", "toolresult") {
+		return nil
+	}
+	return []Lesson{{Field: provider.FieldToolPartMarkers, Remedy: provider.RemedyDrop}}
+}
+
+// toolPartMarked reports whether a tool message of the body carries a cache marker on a part of its content.
+func toolPartMarked(body map[string]any) bool {
+	for _, message := range messageRows(body["messages"]) {
+		if role, _ := message["role"].(string); role != "tool" {
+			continue
+		}
+		parts, _ := listParts(message["content"])
+		for _, part := range parts {
+			if item, ok := part.(map[string]any); ok {
+				if _, marked := item["cache_control"]; marked {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // cacheMarkers reads a refusal of the cache markers the request carried, or of the lifetime they asked.
@@ -373,6 +521,111 @@ func (r *reading) echo() []Lesson {
 	return nil
 }
 
+// Words of a refusal of a key that the schema of a message does not know, and of a schema that reads reasoning as another name of
+// reasoning_content and refuses a message that carries both, with the key named and without
+var (
+	unknownFieldWords = []string{"extra inputs are not permitted", "is unsupported", "no such field", "unknown field",
+		"unrecognized request argument", "unrecognized field", "unknown parameter", "unexpected field", "additional propert", "unknown key"}
+	duplicateField   = regexp.MustCompile(`duplicate field[^a-z0-9_]{0,4}([a-z_][a-z0-9_]*)`)
+	keylessCollision = "use one reasoning field per message"
+	// A reasoning key a refusal names as a whole word; the bare reasoning only on a path of the messages, since a request has a reasoning
+	// field of its own
+	carrierNamed = map[string]*regexp.Regexp{
+		"reasoning_content": regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])reasoning_content(?:[^\p{L}\p{N}_]|$)`),
+		"reasoning_details": regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])reasoning_details(?:[^\p{L}\p{N}_]|$)`),
+		"reasoning":         regexp.MustCompile(`messages[^\n]{0,79}[^\p{L}\p{N}_\n]reasoning(?:[^\p{L}\p{N}_]|$)`),
+	}
+)
+
+// carriers reads a refusal of the reasoning keys that replayed assistant messages carried beside their text. A schema that knows no such
+// key refuses the one it names and the keys it would refuse next: every key the messages carried when it names reasoning_content, the other
+// two otherwise. A schema that reads reasoning as another name of reasoning_content refuses only the keys that rode beside
+// reasoning_content in one message: reasoning when it names the key twice, any other key when it names none. A key every replayed turn
+// must carry is never refused.
+func (r *reading) carriers() []Lesson {
+	const content, alias = "reasoning_content", "reasoning"
+	var replayed []map[string]any
+	for _, message := range messageRows(r.sent["messages"]) {
+		if role, _ := message["role"].(string); role == "assistant" {
+			replayed = append(replayed, message)
+		}
+	}
+	holds := func(message map[string]any, key string) bool {
+		_, ok := message[key]
+		return ok
+	}
+	refused := map[string]bool{}
+	switch {
+	case r.says(keylessCollision):
+		for _, message := range replayed {
+			for _, key := range echoCarriers {
+				if key != content && holds(message, content) && holds(message, key) {
+					refused[key] = true
+				}
+			}
+		}
+	case r.collides():
+		for _, message := range replayed {
+			if holds(message, content) && holds(message, alias) {
+				refused[alias] = true
+			}
+		}
+	case r.says(unknownFieldWords...):
+		sent, named := map[string]bool{}, map[string]bool{}
+		for _, message := range replayed {
+			for _, key := range echoCarriers {
+				if holds(message, key) {
+					sent[key] = true
+				}
+			}
+		}
+		for key := range sent {
+			if carrierNamed[key].MatchString(r.whole) {
+				named[key] = true
+			}
+		}
+		for key := range sent {
+			if len(named) > 0 && (named[content] || key != content) {
+				refused[key] = true
+			}
+		}
+	}
+	var out []Lesson
+	for _, key := range echoCarriers {
+		if refused[key] && !r.echoes(key) {
+			out = append(out, Lesson{Field: provider.CarrierField(key), Remedy: provider.RemedyDrop})
+		}
+	}
+	return out
+}
+
+// collides reports whether the refusal names reasoning_content or reasoning as a key a message carries twice.
+func (r *reading) collides() bool {
+	for _, match := range duplicateField.FindAllStringSubmatch(r.whole, -1) {
+		if match[1] == "reasoning_content" || match[1] == "reasoning" {
+			return true
+		}
+	}
+	return false
+}
+
+// echoes reports whether every replayed assistant turn must carry the reasoning key, as the kind states it or a refusal taught it. A key
+// the user's setting alone has every turn carry is not one: a schema that refuses it wins over the setting
+func (r *reading) echoes(key string) bool {
+	remedy, ok := r.facts.Remedy(EchoField(key))
+	return ok && remedy.Kind == provider.RemedyOn
+}
+
+// says reports whether the refusal's words or its error body hold any of the phrases.
+func (r *reading) says(phrases ...string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(r.whole, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 // toolIDs reads a refusal of the shape of the tool call ids the request replayed.
 func (r *reading) toolIDs() []Lesson {
 	if !toolIDWords.MatchString(r.text) || !r.has("must", "length", "character", "a-z", "format", "invalid") {
@@ -408,14 +661,14 @@ func (r *reading) roles() []Lesson {
 		}
 		for _, other := range instructionRoles {
 			if other != role && slices.Contains(allowed, other) {
-				return []Lesson{{Field: RoleField(role), Remedy: provider.UseValue(other)}}
+				return []Lesson{{Field: provider.RoleField(role), Remedy: provider.UseValue(other)}}
 			}
 		}
 		if match := insteadUse.FindStringSubmatch(r.text); match != nil && slices.Contains(instructionRoles, strings.ToLower(match[1])) &&
 			strings.ToLower(match[1]) != role {
-			return []Lesson{{Field: RoleField(role), Remedy: provider.UseValue(strings.ToLower(match[1]))}}
+			return []Lesson{{Field: provider.RoleField(role), Remedy: provider.UseValue(strings.ToLower(match[1]))}}
 		}
-		return []Lesson{{Field: RoleField(role), Remedy: provider.RemedyDrop}}
+		return []Lesson{{Field: provider.RoleField(role), Remedy: provider.RemedyDrop}}
 	}
 	return nil
 }

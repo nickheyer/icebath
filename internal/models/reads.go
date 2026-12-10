@@ -13,6 +13,9 @@ import (
 // Most keys whose reads a Reads keeps
 const readsLimit = 256
 
+// Longest one read may take, however large what it fetches, before its context ends
+const readWait = 10 * time.Minute
+
 // What slow reads gave, such as a provider's listing asked over the network, kept by key for as long as each read says: one read of a key
 // at a time, the callers that ask while it runs waiting for its answer rather than asking again
 type Reads[T any] struct {
@@ -30,8 +33,8 @@ type readOf[T any] struct {
 
 // Value of the key: what a read gave while it stands, otherwise what the read under way gives, otherwise what read gives now, kept as long
 // as read says. Fresh reads now whatever stands, though a read under way is still waited for rather than made twice. A read runs in a
-// context of its own that the caller ending does not end, so whoever waits for it gets its answer. A caller that ends while it waits takes
-// what stood
+// context of its own that the caller ending does not end, so whoever waits for it gets its answer. A caller that ends while it waits, the
+// one that started the read too, takes what stood
 func (r *Reads[T]) Get(ctx context.Context, key string, fresh bool, read func(ctx context.Context) (T, time.Duration)) T {
 	r.mu.Lock()
 	if r.kept == nil {
@@ -62,12 +65,33 @@ func (r *Reads[T]) Get(ctx context.Context, key string, fresh bool, read func(ct
 	done := make(chan struct{})
 	entry.running = done
 	r.mu.Unlock()
-	value, keep := read(context.WithoutCancel(ctx))
+	// The read runs on its own, so the caller that started it ends at its context as every caller that waits for it does. It is bounded,
+	// and a read that ends without a value still ends, so a source that never answers leaves the key to be read again
+	go func() {
+		reading, cancel := context.WithTimeout(context.WithoutCancel(ctx), readWait)
+		defer cancel()
+		finished := false
+		defer func() {
+			r.mu.Lock()
+			if !finished {
+				entry.running = nil
+			}
+			r.mu.Unlock()
+			close(done)
+		}()
+		value, keep := read(reading)
+		r.mu.Lock()
+		entry.value, entry.until, entry.have, entry.running = value, time.Now().Add(keep), true, nil
+		finished = true
+		r.mu.Unlock()
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 	r.mu.Lock()
-	entry.value, entry.until, entry.have, entry.running = value, time.Now().Add(keep), true, nil
-	r.mu.Unlock()
-	close(done)
-	return value
+	defer r.mu.Unlock()
+	return entry.value
 }
 
 // Keeps a value read some other way for the key, standing as long as keep says, such as a listing read for the list of models that answers

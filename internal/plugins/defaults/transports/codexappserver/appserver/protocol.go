@@ -75,7 +75,6 @@ const (
 	NoticeRateLimits      = "account/rateLimits/updated"
 	NoticeRerouted        = "model/rerouted"
 	NoticeLoginCompleted  = "account/login/completed"
-	NoticeAccountUpdated  = "account/updated"
 	NoticeRequestResolved = "serverRequest/resolved"
 )
 
@@ -87,7 +86,6 @@ const (
 	CodeInvalidRequest = -32600
 	CodeMethodNotFound = -32601
 	CodeInvalidParams  = -32602
-	CodeInternal       = -32603
 )
 
 type ClientInfo struct {
@@ -166,16 +164,14 @@ type Input struct {
 	// Of text
 	Text         string `json:"text,omitempty"`
 	TextElements []any  `json:"text_elements,omitempty"`
-	// Of an image by address, data addresses among them, and of a file of this computer
-	URL  string `json:"url,omitempty"`
-	Path string `json:"path,omitempty"`
+	// Of an image by address, data addresses among them
+	URL string `json:"url,omitempty"`
 }
 
 // Kinds of input
 const (
-	InputText       = "text"
-	InputImage      = "image"
-	InputLocalImage = "localImage"
+	InputText  = "text"
+	InputImage = "image"
 )
 
 // Text input, with the empty list of elements the second protocol asks for
@@ -493,12 +489,11 @@ type FileChangeAsk struct {
 	GrantRoot string `json:"grantRoot"`
 }
 
-// Answers to an ask of leave
+// Answers to an ask of leave: cancel refuses it and stops the turn, for an ask the stop of the turn left unanswered
 const (
-	Accept           = "accept"
-	AcceptForSession = "acceptForSession"
-	Decline          = "decline"
-	Cancel           = "cancel"
+	Accept  = "accept"
+	Decline = "decline"
+	Cancel  = "cancel"
 )
 
 type Decision struct {
@@ -651,9 +646,8 @@ type V1PatchAsk struct {
 	GrantRoot   string                     `json:"grantRoot"`
 }
 
-// Sign-ins of account/login/start
+// Sign-ins of account/login/start, and the kinds of account account/read names
 const (
-	LoginAPIKey      = "apiKey"
 	LoginChatGPT     = "chatgpt"
 	LoginDeviceCode  = "chatgptDeviceCode"
 	LoginTokens      = "chatgptAuthTokens"
@@ -679,6 +673,11 @@ type LoginResponse struct {
 	AuthURL         string `json:"authUrl"`
 	VerificationURL string `json:"verificationUrl"`
 	UserCode        string `json:"userCode"`
+}
+
+// Parameters of account/login/cancel: the sign-in account/login/start began
+type LoginStopParams struct {
+	LoginID string `json:"loginId"`
 }
 
 // The account the program is signed in with

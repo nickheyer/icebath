@@ -14,6 +14,7 @@ import (
 // Text is split as alpha's tokenizer splits it: runs of two letters or more into their overlapping pairs, a run of one letter alone, every
 // other word as it is
 func TestTextIsSplitIntoPairs(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string][]string{
 		"graphiti":    {"graphiti"},
 		"캘린더":         {"캘린", "린더"},
@@ -41,6 +42,7 @@ func TestTextIsSplitIntoPairs(t *testing.T) {
 // The index finds a word of two letters or more wherever it stands in a run, holds no tool output, and its triggers keep it in step as
 // messages change and go
 func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	if err := registerBigrams(); err != nil {
 		t.Fatal(err)
@@ -112,6 +114,7 @@ const (
 // a word match exactly where the word stands in a run. A word with a Latin letter after the run is matched by its pairs and the letter as a
 // whole token without its marks, so the run with a marked i would find the run with a plain i, and the query takes another route
 func TestPairedWordsKeepTheBigramIndexToRunsOfLetters(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string]bool{"東京": true, "東京都 大阪": true, `東京 OR "大阪"`: true, "東 京都": false, "東": false, "Go言語": false,
 		"山水湖i" + dotAbove: false, "山水湖": true, "東京、大阪": false, "OR": false} {
 		if got := pairedWords(query); got != want {
@@ -128,6 +131,7 @@ func TestPairedWordsKeepTheBigramIndexToRunsOfLetters(t *testing.T) {
 // never serves such a query. The cases are upstream's test_search_combining_marks.py: an upper case I with the mark folds to the marked
 // i, the dotted capital I is another letter, and the unmarked query finds the marked rows as well, as a part of their text
 func TestCombiningMarksAfterCJKStayPartOfTheSearchedText(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	texts := []string{"山水湖I" + dotAbove, "山水湖i" + dotAbove, "山水湖" + dottedI, "山水湖i"}
 	cases := map[string][]int{"山水湖i" + dotAbove: {0, 1}, "山水湖i" + dotAbove + "*": {0, 1}, "山水湖i": {0, 1, 3}, `"山水湖i` + dotAbove + `"`: {0, 1}}

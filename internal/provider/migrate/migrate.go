@@ -35,18 +35,19 @@ func Register(host *migrate.Migrate, providers *provider.Registry, creds *creden
 }
 
 // kind returns the provider kind for a provider from another agent's setup, or an empty kind and the reason when no kind fits. The first
-// choice is a kind that claims the address host, with that host or a parent domain in Hostnames, or with that host in its base URL. For a
-// provider without an address, the kind with the provider name comes next. Then comes the kind that reads its key from the variable that
-// the setup gives, then the kind with the provider name when the provider has no address or the kind takes an address from the user. An
-// address that no kind claims gets the first kind for an endpoint that the user runs. The hosts come from httpx.BaseHost, so a bare
-// host[:port][/path] address counts
+// choice is a kind that claims the address host, with that host or a parent domain in Hostnames, with Claims, or with that host in its
+// base URL. For a provider without an address, the kind with the provider name comes next. Then comes the kind that reads its key from the
+// variable that the setup gives, then the kind with the provider name when the provider has no address or the kind takes an address from
+// the user. An address that no kind claims gets the first kind for an endpoint that the user runs. The hosts come from httpx.BaseHost, so
+// a bare host[:port][/path] address counts
 func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
 	host := httpx.BaseHost(v.Address)
 	specs := slices.DeleteFunc(l.providers.Specs(), func(s provider.Spec) bool { return s.Hidden })
 	if host != "" {
 		claims := func(claimed string) bool { return httpx.BaseHostMatches(v.Address, claimed) }
 		for _, spec := range specs {
-			if slices.ContainsFunc(spec.Hostnames, claims) || spec.BaseURL != "" && httpx.BaseHost(spec.BaseURL) == host {
+			if slices.ContainsFunc(spec.Hostnames, claims) || spec.Claims != nil && spec.Claims(v.Address) ||
+				spec.BaseURL != "" && httpx.BaseHost(spec.BaseURL) == host {
 				return spec, ""
 			}
 		}

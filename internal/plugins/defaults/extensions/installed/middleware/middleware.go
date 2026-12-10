@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -190,6 +191,33 @@ func (c *chain) ended(profile string, l link, phase, end string, err error) erro
 		strs.Lower(strs.Full(err.Error()))}
 }
 
+// What the middleware did, as a trace keeps it: its extension, its own name and title, why in its own words when it said, and what it
+// changed
+func (l link) entry(reason string, did map[string]any) map[string]any {
+	entry := map[string]any{"source": "extension", "extension": l.extension.Name, "name": l.name, "title": l.title()}
+	if reason = strings.TrimSpace(reason); reason != "" {
+		entry["reason"] = reason
+	}
+	maps.Copy(entry, did)
+	return entry
+}
+
+// Appends what a middleware did to the request to the exchange's trace, which the attempt carries as it goes out and the hooks of the
+// request hear as its middleware trace
+func traced(ex *transport.Exchange, entry map[string]any) {
+	if ex.Trace != nil {
+		*ex.Trace = append(*ex.Trace, entry)
+	}
+}
+
+// Says in the log why the middleware changed what it took in a phase, when it gave a reason
+func reasoned(profile string, l link, phase, reason string) {
+	if reason = strings.TrimSpace(reason); reason != "" {
+		log.Debug().Str("profile", profile).Str("extension", l.extension.Name).Str("middleware", l.name).Str("phase", phase).
+			Str("reason", reason).Msg("A request middleware of an extension changed what it took")
+	}
+}
+
 // A body a middleware put in place, refused when it is no JSON object or larger than a body may be
 func checked(given []byte) ([]byte, error) {
 	trimmed := bytes.TrimSpace(given)
@@ -212,7 +240,8 @@ func profileOf(ex *transport.Exchange) string {
 
 // Every request the sessions of a profile send the model goes through the middlewares of its extensions that take it, in the order of the
 // chain: each may change it, refuse it or answer it in its place before it goes, and change what comes back, whole or piece by piece. The
-// extensions of the profile are started first, as for its hooks, so a middleware whose code is still starting is waited for, not skipped
+// extensions of the profile are started first, as for its hooks, so a middleware whose code is still starting is waited for, not skipped.
+// Each one that changed the request is noted on the exchange's trace
 func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 	send func(ctx context.Context, call *http.Request, body []byte) (*http.Response, error)) (*http.Response, error) {
 	direct := func() (*http.Response, error) { return send(ctx, ex.Call, ex.Body) }
@@ -258,7 +287,7 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 			c.ended(profile, l, phaseRequest, endAnswered, nil)
 			return answered(ex, change), nil
 		}
-		end := endKept
+		did := map[string]any{}
 		if len(change.GetBody()) > 0 {
 			given, err := checked(change.GetBody())
 			if err != nil {
@@ -267,12 +296,27 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 				}
 				continue
 			}
-			request.Body, changed, end = given, true, endChanged
-		}
-		for name, value := range change.GetHeaders() {
-			if !transport.Withheld(name) {
-				set[name], request.Headers[name], end = value, value, endChanged
+			if !bytes.Equal(given, request.Body) {
+				request.Body, changed, did["body"] = given, true, true
 			}
+		}
+		var named []any
+		for _, name := range slices.Sorted(maps.Keys(change.GetHeaders())) {
+			key, value := http.CanonicalHeaderKey(name), change.GetHeaders()[name]
+			if current, ok := request.Headers[key]; transport.Withheld(key) || ok && current == value {
+				continue
+			}
+			set[key], request.Headers[key] = value, value
+			named = append(named, key)
+		}
+		if len(named) > 0 {
+			did["headers"] = named
+		}
+		end := endKept
+		if len(did) > 0 {
+			end = endChanged
+			traced(ex, l.entry(change.GetReason(), did))
+			reasoned(profile, l, phaseRequest, change.GetReason())
 		}
 		c.ended(profile, l, phaseRequest, end, nil)
 	}
@@ -331,7 +375,10 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 				}
 				continue
 			}
-			data, end = given, endChanged
+			if !bytes.Equal(given, data) {
+				data, end = given, endChanged
+				reasoned(profile, l, phaseAnswer, change.GetReason())
+			}
 		}
 		c.ended(profile, l, phaseAnswer, end, nil)
 	}
@@ -495,6 +542,8 @@ func (c *chain) Wrap(ctx context.Context, def tools.Def, call *tools.Call,
 		end := endKept
 		if change.GetArgs() != nil {
 			args, given, end = change.GetArgs().AsMap(), change.GetArgs().AsMap(), endChanged
+			call.Trace = append(call.Trace, l.entry(change.GetReason(), map[string]any{"args": true}))
+			reasoned(profile, l, phaseTool, change.GetReason())
 		}
 		c.ended(profile, l, phaseTool, end, nil)
 	}
@@ -515,6 +564,7 @@ func (c *chain) Wrap(ctx context.Context, def tools.Def, call *tools.Call,
 		end := endKept
 		if change.Result != nil {
 			result, end = change.GetResult(), endChanged
+			reasoned(profile, l, phaseResult, change.GetReason())
 		}
 		c.ended(profile, l, phaseResult, end, nil)
 	}

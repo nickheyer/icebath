@@ -26,13 +26,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/delegation"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/footer"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/promptcache"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
@@ -40,6 +43,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
@@ -61,6 +65,8 @@ import (
 type Agent struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	// turns numbers the user messages of every run here, so a session's prompt cache never takes a new run's message for an old one's
+	turns atomic.Int64
 
 	config      *config.Config
 	providers   *provider.Registry
@@ -82,6 +88,8 @@ type Agent struct {
 	skills *skills.Registry
 	// Compressions running now over every session
 	slots chan struct{}
+	// What the watchdog of the compressions and their locks tell time by, nil for real time (timing)
+	clock agentClock
 	// Session shells, with sandboxes that see the files in the profile's caches at their real paths
 	terminal *terminal.Terminal
 	// Profiles where this process already swept away old saved tool results
@@ -147,6 +155,24 @@ type Agent struct {
 	// Notes for the agent that go along with each session's next reply without starting a reply, such as reactions people put on replies
 	// (reacted.go)
 	nextNotes map[string][]string
+	// Empty rows each session's requests had filled in, and whether their repeats were escalated (heals.go)
+	heals heals
+	// Forks of sessions that extensions started in this process, by id (forks.go)
+	forks forkTable
+	// One-shot calls admitted and running, by profile (oneshot.go)
+	oneshots oneShots
+	// Memory host, whose review of a turn the turn's end reads. nil until Remembers sets it
+	memory *memory.Registry
+	// Prompt caches of the sessions this process runs: their clocks, keep-alives and cache edges (cache.go). nil for an agent Register did
+	// not make
+	cache *promptcache.Host
+	// Hears where each reply's request stopped extending the one answered before it, such as what measures the agent (cache.go)
+	diverging atomic.Pointer[func(Diverged)]
+}
+
+// Remembers takes the memory host, whose review of each turn the turn's end reports
+func (a *Agent) Remembers(host *memory.Registry) {
+	a.memory = host
 }
 
 type run struct {
@@ -162,6 +188,8 @@ type run struct {
 	holder, surface, title string
 	// Provider account the session is on. Its requests keep using it while the account choice allows
 	seat *credentials.Seat
+	// Data use limits of the content the run's model requests carried so far, which what follows a run is told with its steps. r.mu held
+	uses []string
 	// Held while a transcript change is written and its event published, and while a window reads the transcript as it starts to watch,
 	// so the window misses nothing and receives nothing twice. Never taken with mu held
 	writing sync.Mutex
@@ -256,6 +284,8 @@ type run struct {
 	routed routedAs
 	// Size of its context as last worked out, and the inputs that size came from (phases.go)
 	sized sizing
+	// Where the dial's last size of the context comes from, as contextSource names it
+	sizedSource string
 	// The session's system prompt, built on its first turn and kept until the inputs it was built from change
 	system *system
 	// Text that prompt sections keep while the session lives, such as the workspace snapshot
@@ -267,10 +297,10 @@ type run struct {
 	// A command asked this process to release the session once the command's note is out, such as a handoff to a chat app served by
 	// another icebath, which takes the session up
 	released atomic.Bool
-	// The run was released only because nothing kept it here. A message queued on it after that, numbered past idledSeq, moves to the
+	// The run was released only because nothing kept it here. A message queued on it after that, numbered past unkeptSeq, moves to the
 	// session's next run. r.mu held
-	idled    bool
-	idledSeq int
+	unkept    bool
+	unkeptSeq int
 	// The session answers a one-shot run's single query, so it waits for its background work before it ends
 	oneshot bool
 	// delegated marks a subagent session, which the per-profile limit leaves out.
@@ -278,6 +308,9 @@ type run struct {
 	// The client that sent the last message waits only for that message's turn, like a query run from the command line. No one answers the
 	// turn's prompts, and nothing remains to send the session after it
 	finite atomic.Bool
+	// An icebath turn started the client that sent the last message, such as a command of the terminal tool, so the prompts of its turn
+	// are not a person's
+	launched atomic.Bool
 	// The client's shell, frozen from the session's first message. nil when that message came without a shell
 	client *tools.Client
 	// Session settings layered on top of its profile settings, such as values a command line launch asked for, and the skills its prompt
@@ -311,8 +344,6 @@ type run struct {
 	steering []*steer
 	// The subagent task the session runs, nil when the session is not a subagent
 	child *child
-	// How long the subagent the session runs went without progress before it was given up as stale, 0 while it is not
-	stale time.Duration
 	// Subagents the session's one-shot run started so far
 	spawned int
 	// Provider, account and reset time of the last exhausted account reported to the session's windows, so each account is reported once
@@ -367,6 +398,79 @@ type run struct {
 	once *onceTaken
 	// Whether the provider's answer to the call in flight was told as it opened, so its headers are not read twice
 	opened bool
+	// Id of the running turn, the row of its user message and why it ended, which the turn's end reports. Empty and 0 outside a turn
+	turnID   string
+	turnRow  int64
+	turnExit string
+	// What the session keeps of the turns that failed because it outgrew the model's context window: the hand-over a chat that starts
+	// over waits on, which holds every turn back, and the retries of the active goal (outgrown.go). r.mu held
+	outgrown outgrowth
+	// Turns a person started in the session, which key the keep-alive budget of its prompt cache
+	userTurns int64
+	// Closed while no reply runs and made anew as one starts (markBusy), r.mu held. idled gives it
+	idle chan struct{}
+	// What the recovery rungs of the running turn tried so far (settle.go)
+	recovery recoveryState
+	// Reply text held back from the windows while it may still be an echo of a compaction handoff (stream.go)
+	hold hold
+	// Token of the stream attempt allowed to write the reply, so the late pieces of a superseded attempt are dropped (stream.go)
+	writer atomic.Uint64
+	// Tool definitions the session's requests are pinned to, nil before the first request pins them (toolpin.go)
+	pin *toolPin
+	// Notes about plugins that went live while the session runs, each delivered once with the next tool result or message (livenotes.go)
+	live []liveNote
+	// The running turn answers a warning the windows hide, so its reply stays out of them too
+	muted bool
+	// Guidance that stops the model request in flight and starts the step again with it, nil while none waits (redirect.go)
+	redirect *redirect
+	// Cancels the model request in flight, nil while none runs
+	request context.CancelFunc
+	// Tag of the extension fork the session runs as, which its usage and its cache scope carry. Empty for any other session
+	forkTag string
+	// Forks the session's extensions started from it, by id (forks.go)
+	forks map[string]*fork
+	// The prompt cache event of the newest reply that read or wrote the cache, nil for one that changed nothing, and where that reply's
+	// request stopped extending the one answered before it, which the reply's usage takes (cache.go). r.mu held
+	clock    *promptcache.Event
+	diverged string
+	// A turn holds the prompt cache's edge off from its start until its end, and the session whose stored clock the run's chat took
+	// (cache.go). r.mu held
+	cacheTurn     bool
+	restoredClock string
+}
+
+// markBusy sets whether a reply runs in the session and keeps the idle signal in step with it, r.mu held: a reply that starts makes
+// the signal anew, and a reply that ends closes it
+func (r *run) markBusy(busy bool) {
+	r.busy = busy
+	running := r.idle != nil
+	if running {
+		select {
+		case <-r.idle:
+			running = false
+		default:
+		}
+	}
+	switch {
+	case busy && !running:
+		r.idle = make(chan struct{})
+	case !busy && running:
+		close(r.idle)
+	}
+}
+
+// idled returns a channel that is closed while no reply runs in the session, and closes once the running reply ends
+func (r *run) idled() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.idle == nil {
+		// A run starts idle
+		r.idle = make(chan struct{})
+		if !r.busy {
+			close(r.idle)
+		}
+	}
+	return r.idle
 }
 
 // Records what the session's model request is doing now, which a subagent's liveness counts as progress
@@ -387,13 +491,21 @@ func (r *run) waiting(text string) {
 	if text == r.wait {
 		return
 	}
+	shown := r.activityNow()
 	r.wait = text
-	r.publish(activityEvent(r.activityNow()))
+	// Only a change of what the windows see goes out, such as none while a compaction's line or a muted turn's silence stands over the wait
+	if now := r.activityNow(); now != shown {
+		r.publish(activityEvent(now))
+	}
 }
 
 // activityNow returns what the session does besides its reply, r.mu held: compacting its context while that runs, otherwise what its
 // model request waits on, and empty for neither.
 func (r *run) activityNow() string {
+	// What a muted turn does reaches no window and no listing of the sessions (muted.go)
+	if r.muted {
+		return ""
+	}
 	return cmp.Or(r.cx.status, r.wait)
 }
 
@@ -441,12 +553,6 @@ func echo(line string) string {
 	return "`" + strings.ReplaceAll(line, "`", "'") + "`"
 }
 
-// Note shown when a message waits for the running reply
-const queuedNote = "Your message is queued. It is sent when the current reply finishes."
-
-// Note shown when a message stops the running reply to go next
-const stoppingNote = "Stopping the current reply. Your message is sent next."
-
 // Mark that starts a session note about a refusal
 const refusedMark = "✗ "
 
@@ -482,6 +588,10 @@ func (a *Agent) Close() error {
 	a.mu.Lock()
 	a.cancel()
 	a.mu.Unlock()
+	// The keep-alives and cache edge actions under way end first, with no lock held that they take
+	if a.cache != nil {
+		a.cache.Close()
+	}
 	// Retries armed for accounts stay in their file, taken over by the process that next runs their sessions
 	a.waits.mu.Lock()
 	for id, timer := range a.waits.timers {
@@ -514,7 +624,8 @@ func (a *Agent) Message(ctx context.Context, id, text string, voice, interrupted
 // nearest match among them too. Surface is where the window shows the session, and it takes the session up. Both are empty when no
 // window sent the message
 func (a *Agent) message(ctx context.Context, id, text string, voice, interrupted bool, known []string, surface string) error {
-	return a.wrote(ctx, id, writing{text: text, voice: voice, interrupted: interrupted, known: known, surface: surface})
+	return a.wrote(ctx, id, writing{text: text, voice: voice, interrupted: interrupted, known: known, surface: surface,
+		byline: byline{author: authorOf(ctx)}})
 }
 
 // A message a user sent and how it arrived, from a window, a chat app or a code editor
@@ -552,6 +663,9 @@ type writing struct {
 	chipped string
 	// Person whose chat message started the turn, zero for a window or another source
 	asker approvals.Asker
+	// Who wrote it, as the entrance that took it names them, such as a relay sending for a bot or a chat app's user, and in what words
+	// besides its text, as a chat app gives them. Zero when nothing named an author
+	byline
 }
 
 // Moves the session to the surface a user wrote on when another surface had it, like a chat app taking up a session it continues. Later
@@ -653,10 +767,11 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		}
 		// A skill's command may install a program the skill lacks, so the session's approvals ask you first
 		consent := &tools.Env{Cwd: session.GetDirectory(), Config: settings, Platform: platformOf(session)}
-		a.approvals.Bind(consent, approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()})
+		a.approvals.Bind(consent, approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(),
+			Launched: r.launched.Load()})
 		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
-		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, platform: message.platform, window: !message.picks &&
-			message.surface != ""})
+		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, author: message.author, platform: message.platform,
+			window: !message.picks && message.surface != ""})
 		note, err := command.Run(ctx, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(), Platform: platformOf(session),
 			Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks})
 		if err != nil {
@@ -677,7 +792,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		unknown := a.unknownCommand(settings, folder, word, message.known)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		// A cut spoken reply waits for the next message queued, past a mistyped command
+		// A cut spoken reply is told with the next message the agent reads, past a mistyped command
 		r.cut = r.cut || message.interrupted
 		a.notify(r, echo(line)+"\n\n"+unknown)
 		return nil
@@ -695,7 +810,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	// A turn cut short when icebath stopped holds the session until it is picked up or dropped. The store is read before the run's lock
 	block := a.blocked(ctx, r)
 	r.mu.Lock()
-	// A cut spoken reply waits for the next message queued, past a steer or a refusal
+	// A cut spoken reply is told with the next message the agent reads, queued, steered or correcting the reply, past a refusal
 	r.cut = r.cut || message.interrupted
 	// The session's inputs are admitted for whoever wrote last from a surface, such as a chat app or a window
 	if principal := a.principalFor(message); principal != "" {
@@ -728,13 +843,22 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	}
 	if mode == agentconfig.BusySteer && len(message.media) == 0 {
 		r.mu.Unlock()
-		if a.steerAll(ctx, r, text, message.voice, message.platform, message.asker.ID) {
+		if a.steerAll(ctx, r, text, message.voice, message.platform, message.asker.ID, message.byline) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			a.notify(r, steeredNote(text))
 			return nil
 		}
 		// The reply ended meanwhile, so the message starts the next one
+		r.mu.Lock()
+	}
+	// A message that would stop the reply corrects it instead: the model request in flight stops alone and its step starts again with the
+	// message, or the message is read at the next step while no request is in flight. The reply stops only when no correction is taken
+	if mode == agentconfig.BusyInterrupt && len(message.media) == 0 {
+		r.mu.Unlock()
+		if a.redirect(ctx, r, text, message.voice, message.platform, message.asker.ID, message.byline) {
+			return nil
+		}
 		r.mu.Lock()
 	}
 	r.release()
@@ -748,7 +872,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	r.mu.Unlock()
 	// The message is admitted before it queues, outside the run's lock, so a refusal of the admission ledger, such as a full queue,
 	// reaches the person who sent it in their words. A message the store could not record queues all the same and runs without its row
-	admission, err := a.admitNow(r, principal, "", text, nil, nil)
+	admission, err := a.admitNow(r, principal, "", text, nil, nil, message.byline)
 	var said string
 	switch {
 	case err != nil && refusedFor(err):
@@ -765,6 +889,10 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	}
 	q := r.said(text, message.voice)
 	q.media, q.platform, q.ticket, q.chipped, q.asker = message.media, message.platform, message.turn, message.chipped, message.asker
+	// The turn the message starts names who wrote it, the turn's own and never the one before it, and a chat app's message shows, and is
+	// read by the hooks and memory, as its user wrote it, without what the chat put above it for the model
+	q.byline = message.byline
+	q.display = cmp.Or(message.written, q.display)
 	q.viewer = !message.picks && message.surface != "" && len(r.life.clients) > 0
 	r.push(q.admitted(admission))
 	r.publishQueue()
@@ -773,10 +901,10 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	}
 	r.yield.Store(true)
 	if mode == agentconfig.BusyInterrupt && r.halts(hooks.StopInterrupted) {
-		a.notify(r, stoppingNote)
+		a.notify(r, agentlaunch.Stopping)
 		return nil
 	}
-	a.notify(r, queuedNote)
+	a.notify(r, agentlaunch.Queued)
 	return nil
 }
 
@@ -788,8 +916,10 @@ func (a *Agent) Stop(id string) error {
 		return a.elsewhere(id)
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.halts(hooks.StopAsked)
+	r.mu.Unlock()
+	// The stop reaches the forks the session's extensions run in the background, as it reaches its subagents
+	a.stopForks(r)
 	return nil
 }
 
@@ -1109,7 +1239,8 @@ func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessio
 	if len(r.waitingMessages()) > 0 {
 		pending = append(pending, queueEvent(r))
 	}
-	if r.text.Len()+r.reasoning.Len() > 0 {
+	// What a muted turn streams reaches no window, one that opens while it runs included (muted.go)
+	if r.text.Len()+r.reasoning.Len() > 0 && !r.muted {
 		pending = append(pending, deltaEvent(r.text.String(), r.reasoning.String()))
 	}
 	if prompts := a.approvals.Pending(r.sessionID()); len(prompts) > 0 {
@@ -1194,7 +1325,8 @@ func (a *Agent) start(r *run) error {
 		a.carryQueue(r)
 		return nil
 	}
-	r.busy, r.began = true, time.Now()
+	r.markBusy(true)
+	r.began = time.Now()
 	r.publish(busyEvent(true))
 	a.working.Add(1)
 	a.mu.Unlock()
@@ -1276,7 +1408,7 @@ func (r *run) startable(q queued) bool {
 
 // runnable reports whether the session has a turn to start now: the turn cut short going on, otherwise a message that can start. r.mu held
 func (r *run) runnable() bool {
-	return r.again || slices.ContainsFunc(r.queue, r.startable)
+	return !r.heldOver() && (r.again || slices.ContainsFunc(r.queue, r.startable))
 }
 
 func (a *Agent) work(r *run) {
@@ -1311,7 +1443,8 @@ func (a *Agent) work(r *run) {
 				resumed = r.life.resumed
 				r.again, r.life.resumed, r.life.resuming = false, "", ""
 			}
-			r.busy, r.wait = false, ""
+			r.markBusy(false)
+			r.wait = ""
 			r.started, r.asker, r.viewer = "", approvals.Asker{}, false
 			r.publish(busyEvent(false))
 			r.mu.Unlock()
@@ -1321,9 +1454,12 @@ func (a *Agent) work(r *run) {
 		text, admission := queued{}, ""
 		if r.again {
 			r.again, admission, r.life.resumed = false, r.life.resumed, ""
-			// A turn cut short that a run's message began takes what that run asked of its turn again
-			if c := r.reclaimed; c != nil && c.key == admission && c.wants != nil {
-				text.wants, text.auto = c.wants, true
+			// A turn cut short that a run's message began takes what that run asked of its turn again, and names who wrote its input again
+			if c := r.reclaimed; c != nil && c.key == admission {
+				if c.wants != nil {
+					text.wants, text.auto = c.wants, true
+				}
+				text.author = c.author
 			}
 		} else {
 			// The first message allowed to go, skipping messages a hold keeps out of line and, while a turn cut short holds the queue, the
@@ -1348,7 +1484,10 @@ func (a *Agent) work(r *run) {
 		// usedUp and turnCalls describe one turn, so each turn resets them
 		r.stop, r.usedUp, r.turnCalls, r.turnOutput = stop, false, r.spent.calls, r.spent.Output
 		r.halt, r.severed = "", hooks.Turn{}
+		r.turnID, r.turnRow, r.turnExit = "", 0, ""
 		r.started, r.asker, r.viewer = text.started, text.asker, text.viewer
+		// The request the session sent last before the turn, which tells a request of the turn's own apart from it
+		before := r.sent
 		if text.ticket != nil {
 			text.ticket.began(stop)
 		}
@@ -1371,7 +1510,7 @@ func (a *Agent) work(r *run) {
 		// the run's sender under a new id, behind the member check of a room that sent it. What the admission ledger answered reaches the
 		// claim of the turn
 		if admission == "" && text.wants != nil && text.compact == nil && !text.notice && text.owed == "" {
-			key, err := a.admitNow(r, cmp.Or(text.principal, principal), text.request, text.text, text.wants, text.hosted)
+			key, err := a.admitNow(r, cmp.Or(text.principal, principal), text.request, text.text, text.wants, text.hosted, text.byline)
 			if err != nil && !refusedFor(err) {
 				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record the message a run sent to the session")
 			}
@@ -1400,13 +1539,41 @@ func (a *Agent) work(r *run) {
 			// A message something waits on ends with the refusal, and its input leaves the queue
 			a.settleAdmission(r, admission)
 		}
+		// The turn's id, the row of its user message and why it ended, read before its settlement takes them off the run
+		turn, row, exit := "", int64(0), ""
+		// What the end of the turn tells besides its reply, and the words a failed turn ends with, worked out once: the claim's settlement
+		// keeps them in the turn's result, and the windows and whatever waited for the turn hear the same
+		var report endReport
+		var told error
+		var signIn *agentv1.SignIn
+		known := false
+		// Whether something stopped the turn, read once, so its settlement and every reader of its end agree on it
+		stopped := false
 		if err == nil {
 			if text.compact != nil {
 				err = a.compactNow(ctx, r, text.compact)
 			} else {
 				err = a.turn(ctx, r, text)
 			}
-			finish(outcome(ctx, err))
+			stopped = ctx.Err() != nil
+			r.mu.Lock()
+			turn, row, exit = r.turnID, r.turnRow, r.turnExit
+			// What follows a muted turn that ended well is no part of it. The failure of one that failed is told below as muted as the turn
+			r.muted = r.muted && err != nil
+			// A turn that failed because the session outgrew the model's context window holds the session for the chat that starts over
+			a.outgrew(r, text, exit, err)
+			r.mu.Unlock()
+			report, known = a.reported(r, err, stopped, exit, before), true
+			r.mu.Lock()
+			told, signIn = a.toldOf(r, err, stopped, exit, report)
+			if c := r.claimed; c != nil {
+				c.kept.reason, c.kept.retryable = report.reason, report.retryable
+				if told != nil {
+					c.kept.failure = strings.TrimPrefix(told.Error(), agentlaunch.Failed)
+				}
+			}
+			r.mu.Unlock()
+			finish(outcomeAs(stopped, err))
 			// A standing goal is judged on the reply when a turn ended well, and the agent continues when the goal is not done. A turn
 			// from a run nobody types into is never judged, because it worked on the run's message rather than on the goal. The judging
 			// uses the turn's context, which the session's Stop cancels, so a gate or the judge's call ends with it
@@ -1421,6 +1588,15 @@ func (a *Agent) work(r *run) {
 			a.holdBack(r, text)
 		}
 		a.unwant(r)
+		if known {
+			// A stop that came once the turn had ended well, such as while its goal was judged, stopped what followed it and is told as a stop
+			stopped = stopped || err == nil && report.card == nil && ctx.Err() != nil
+		} else {
+			// A turn that could not begin is told from the refusal it ended with. Its report reads the provider and credential registries, so
+			// it is worked out before the run's lock
+			stopped = ctx.Err() != nil
+			report = a.reported(r, err, stopped, exit, before)
+		}
 		// Only a one-shot query answered waits for its background work
 		wait.done = wait.done || wait.rounds == 0 && err != nil
 		r.mu.Lock()
@@ -1434,21 +1610,26 @@ func (a *Agent) work(r *run) {
 		failed := false
 		// A reply stopped from outside is reported to the agent_loop_stopped hooks once the session is released, with the reason and the
 		// turn the stop ended
-		stopped, cause, severed := ctx.Err() != nil, r.halt, r.severed
-		// The failure is reported with possible secrets masked, because a provider's message may quote a key or a signed address.
-		// Whatever waited for the turn receives the same masked words
-		var told error
+		cause, severed := r.halt, r.severed
+		if !known {
+			told, signIn = a.toldOf(r, err, stopped, exit, report)
+		}
 		switch {
 		case stopped:
 			a.notify(r, agentlaunch.Stopped)
 		case err != nil:
-			words, signIn := a.ledFailure(r, err)
-			told = errors.New(agentlaunch.Failed + words)
 			a.notify(r, told.Error())
 			failed = true
 			if signIn != nil {
 				r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_SignIn{SignIn: signIn}})
 			}
+			if report.card != nil {
+				r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Failure{Failure: report.card}})
+			}
+		case report.card != nil:
+			// A turn that its own exit failed, with no error to tell, is told by the card of that exit
+			failed = true
+			r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Failure{Failure: report.card}})
 		}
 		if was := r.failed; was != failed {
 			r.failed = failed
@@ -1456,9 +1637,22 @@ func (a *Agent) work(r *run) {
 				r.stir()
 			}
 		}
+		// Whatever watches the session hears the turn's id, the row of the user message that started it and why it ended, which a host that
+		// addresses the turn by its row reads. Row 0 for a turn that stored no user message, so such a host refuses to address it
+		if turn != "" {
+			r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Turn{Turn: &agentv1.TurnBoundary{TurnId: turn, UserRow: row, Exit: exit}}})
+		}
+		// The turn's end was told, so the session shows what comes next
+		r.muted = false
 		if text.ticket != nil {
-			end := turnEnd{reply: r.final, err: cmp.Or(told, err), stopped: ctx.Err() != nil, halted: cause, exhausted: r.usedUp,
-				answered: r.spent.calls - r.turnCalls}
+			end := turnEnd{reply: r.final, err: cmp.Or(told, err), stopped: stopped, halted: cause, exhausted: r.usedUp,
+				answered: r.spent.calls - r.turnCalls, turn: turn, row: row, exit: exit, models: r.explainers()}
+			if r.usedUp {
+				end.budget = r.steps
+			}
+			if !stopped {
+				end.reason, end.retryable = report.reason, report.retryable
+			}
 			if failure, ok := errors.AsType[*provider.APIError](err); ok {
 				end.cause, end.provider = string(failure.Kind), failure.Provider
 				if reset := resetOf(failure); reset > 0 {
@@ -1486,6 +1680,107 @@ func (a *Agent) work(r *run) {
 		}
 		stop()
 	}
+}
+
+// What the end of a turn tells besides its reply: the card a client draws for its failure, nil for a turn that did not fail, why it failed
+// or ended short in the words of the failure reasons, and whether sending its message again may work
+type endReport struct {
+	card      *agentv1.Failure
+	reason    string
+	retryable bool
+}
+
+// reported works out what the end of the turn tells, r.mu not held: from the exit the turn named, or from the error it failed with on the
+// route it failed on, the main provider named on the card of a fallback whose sign-in failed after the main one's did. Nothing for a turn
+// something stopped. before is the request the session sent last before the turn began
+func (a *Agent) reported(r *run, err error, stopped bool, exit string, before *sentRequest) endReport {
+	var out endReport
+	verdict, named := agentfailure.ExitOf(exit)
+	if stopped || err == nil && !named {
+		return out
+	}
+	settings := a.settings(r)
+	r.mu.Lock()
+	sent := r.sent
+	var signIn *signInFailure
+	var active provider.Route
+	if f := r.failover; f != nil && f.active.Model != "" {
+		signIn, active = f.signIn, f.active
+	}
+	r.mu.Unlock()
+	route := a.failedRoute(r, settings, err, sent, before)
+	instance, _ := a.providers.Instance(settings, route.Provider)
+	switch {
+	case err != nil:
+		var credential credentials.Credential
+		if instance.ID != "" {
+			credential, _ = a.credentials.Credential(a.credentials.Carried(instance, route))
+		}
+		surface, ok := agentfailure.Of(err, route, instance, credential)
+		if ok && signIn != nil && routeKey(route) == routeKey(active) && route.Account == active.Account {
+			if main, found := a.providers.Instance(settings, signIn.provider); found {
+				surface = surface.Primary(main)
+			}
+		}
+		if ok {
+			out.card = surface.Proto()
+		}
+		failure, refused := errors.AsType[*provider.APIError](err)
+		stands, standing := agentfailure.Verdict(exit)
+		switch {
+		case standing:
+			out.reason, out.retryable = stands.Code, stands.Retryable
+		case refused:
+			out.reason, out.retryable = string(agentfailure.ReasonOf(failure)), failure.Retryable()
+		case ok:
+			out.reason, out.retryable = surface.Code, surface.Retryable
+		}
+	case named:
+		out.reason, out.retryable = verdict.Code, verdict.Retryable
+		if verdict.Fails {
+			out.card = verdict.Surface(route, instance).Proto()
+		}
+	}
+	return out
+}
+
+// toldOf returns the error the end of a turn tells its windows and whatever waited for it, with the mark of a failed turn and possible
+// secrets masked, because a provider's message may quote a key or a signed address, and what a client needs to offer the sign-in that leads
+// it. A turn that its own exit failed with no error to tell is told in the words of that exit. nil for a turn that was stopped or did not
+// fail. r.mu held
+func (a *Agent) toldOf(r *run, err error, stopped bool, exit string, report endReport) (error, *agentv1.SignIn) {
+	switch {
+	case stopped:
+	case err != nil:
+		words, signIn := a.ledFailure(r, err)
+		return errors.New(agentlaunch.Failed + words), signIn
+	case report.card != nil:
+		return errors.New(agentlaunch.Failed + agentfailure.Told(exit, report.card.GetCode(), report.card.GetProviderTitle(),
+			cmp.Or(r.asked, r.model))), nil
+	}
+	return nil, nil
+}
+
+// explainers returns the models an explanation of the turn's end may name: the model its last request went to, the model it asked for and
+// the session's own. r.mu held
+func (r *run) explainers() []string {
+	models := []string{r.asked, r.model}
+	if r.sent != nil {
+		models = append(models, r.sent.route.Model)
+	}
+	return models
+}
+
+// failedRoute returns the route the turn failed on: the one its last request went to when it sent one, otherwise the one the session's
+// next request takes, or the main route as far as it is known when that can't be had
+func (a *Agent) failedRoute(r *run, settings *config.Config, err error, sent, before *sentRequest) provider.Route {
+	if sent != nil && sent != before {
+		return sent.route
+	}
+	if _, route, routeErr := a.currentBy(r, a.viewing(r)); routeErr == nil {
+		return route
+	}
+	return a.unrouted(r, settings, err)
 }
 
 // state returns the state of the session that its windows show, with its record read once for its cost, its goal, its folder, its
@@ -1543,7 +1838,7 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		speed, fastUntil = a.speedState(r)
 		routeFrom = r.ownStands()
 	}
-	used, window, estimated, compressions := a.dialOf(r, read)
+	used, window, estimated, compressions, source := a.dialOf(r, read)
 	// The context engine counts this run's compressions and the store counts every compression in the conversation, so the count never
 	// starts over when the session runs again, here or in another process
 	if store != nil {
@@ -1551,6 +1846,8 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 			compressions = max(compressions, kept.Compressions)
 		}
 	}
+	// Whether a setting pins the window shown or it stands in for one no source gives, from what this computer keeps
+	marker := a.windowMarker(a.ctx, settings, route, window)
 	title := a.providerTitle(settings, route.Provider)
 	goal := shownGoal(session)
 	mixture := a.mixtureOf(r)
@@ -1559,11 +1856,14 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 	images := a.takesImages(r, settings, route)
 	modelFrom, nextModel := a.modelReach(r)
 	hit := cacheHit(session)
+	// The prompt cache is read before the run's lock, which naming the session's route takes
+	cache := a.promptCacheState(r)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	latency, rate := r.spent.pace()
 	// The session's listing shows this provider and model while the record has neither, such as before the first model call
 	r.routed = routedAs{provider: title, model: route.Model}
+	requested, served := r.modelsAsked()
 	// Each window adds whether the session runs on the window's profile, and whether that window may write it, when it reads the state
 	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_State{State: &agentv1.State{
 		Started:          started,
@@ -1585,7 +1885,9 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		Yolo:             a.approvals.Skips(r.sessionID()),
 		ContextUsed:      int64(used),
 		ContextMax:       int64(window),
+		ContextMarker:    marker,
 		ContextEstimated: estimated,
+		ContextSource:    source,
 		Compressions:     int32(compressions),
 		Cost:             cost,
 		BusyInputMode:    busy,
@@ -1601,7 +1903,30 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		ConversationId:   session.GetConversationId(),
 		RouteFrom:        routeFrom,
 		ReplyOutput:      max(r.spent.Output-r.turnOutput, 0),
+		PromptCache:      cache,
+		RequestedModel:   unlessShown(requested, route.Model, model),
+		ServedModel:      unlessShown(served, route.Model, model),
 	}}}
+}
+
+// modelsAsked returns the model the session's last call asked for and the model the provider says served it, r.mu held. A fallback that
+// served the call under its own model, with no deployment named by a response header, is told as the main model it stands in for and the
+// fallback that served it
+func (r *run) modelsAsked() (string, string) {
+	requested, served := r.asked, r.served
+	if f := r.failover; f != nil && f.active.Model != "" && f.primary.Model != "" && f.primary.Model != f.active.Model &&
+		requested == f.active.Model && (served == "" || served == requested) {
+		return f.primary.Model, f.active.Model
+	}
+	return requested, served
+}
+
+// unlessShown returns the model, empty when it is one of the models the state shows already
+func unlessShown(model string, shown ...string) string {
+	if slices.Contains(shown, model) {
+		return ""
+	}
+	return model
 }
 
 // Whether another live process runs the session and records its route, which a view here shows unchanged
@@ -1642,7 +1967,8 @@ func (a *Agent) openEngine(r *run, settings *config.Config, instance provider.In
 	unlock := a.life.owning.lock(id)
 	defer unlock()
 	if a.here(id) == r {
-		a.engine(r, a.contextEnv(a.ctx, r, settings, instance, route, a.helpers(r, settings, route)))
+		// Opened from what this computer keeps, so the state asks no server. A turn's next step binds the engine again with its own context
+		a.engine(r, a.contextEnv(models.Offline(a.ctx), r, settings, instance, route, a.helpers(r, settings, route)))
 	}
 }
 
@@ -1663,41 +1989,50 @@ func costOf(session *sessionsv1.Session) float64 {
 // How full the session's context is, for the dial in its status line: the size, the window, whether the size is estimated, and the
 // compressions so far. Zeros while nothing is known
 func (a *Agent) dial(r *run) (int, int, bool, int) {
-	return a.dialOf(r, nil)
+	used, window, estimated, compressions, _ := a.dialOf(r, nil)
+	return used, window, estimated, compressions
 }
 
-// The session's dial. Session is the record as just read, nil when it was not read. The record shows whether it keeps a provider count
-// to measure the context from. The transcript mark is read first. When the transcript has not moved since the kept size was worked out,
-// its messages are unchanged, so the size is given again without reading them
-func (a *Agent) dialOf(r *run, session *sessionsv1.Session) (int, int, bool, int) {
+// The session's dial, and where its size comes from as contextSource names it. Session is the record as just read, nil when it was not
+// read. The record shows whether it keeps a provider count to measure the context from. The transcript mark is read first. When the
+// transcript has not moved since the kept size was worked out, its messages are unchanged, so the size and its source are given again
+// without reading them
+func (a *Agent) dialOf(r *run, session *sessionsv1.Session) (int, int, bool, int, string) {
 	if a.contexts == nil {
-		return 0, 0, false, 0
+		return 0, 0, false, 0, sourceLocal
 	}
 	engine := a.contexts.Engine(r.sessionID())
 	if engine == nil {
-		return 0, 0, false, 0
+		return 0, 0, false, 0, sourceLocal
 	}
 	status := engine.Status()
 	store, err := a.store()
 	if err != nil || status.Window <= 0 {
-		return 0, 0, false, status.Compressions
+		return 0, 0, false, status.Compressions, sourceLocal
 	}
 	id := r.sessionID()
 	// A record read without a kept count gives nothing to restore, so the store is not asked for the count again
 	restoring := session == nil || keepsAnchor(session)
 	at := markOf(a.ctx, store, id)
 	if used, estimated, ok := r.unmoved(at, restoring); ok {
-		return min(used, status.Window), status.Window, estimated, status.Compressions
+		r.mu.Lock()
+		source := r.sizedSource
+		r.mu.Unlock()
+		return min(used, status.Window), status.Window, estimated, status.Compressions, cmp.Or(source, sourceLocal)
 	}
 	history, err := store.Messages(a.ctx, id, sessions.Model)
 	if err != nil || len(history) == 0 {
-		return 0, status.Window, false, status.Compressions
+		return 0, status.Window, false, status.Compressions, sourceLocal
 	}
 	if restoring {
 		a.restoreAnchor(a.ctx, r, history)
 	}
 	used, estimated := r.measured(history, at)
-	return min(used, status.Window), status.Window, estimated, status.Compressions
+	source := contextSource(r.pricing().anchor, history)
+	r.mu.Lock()
+	r.sizedSource = source
+	r.mu.Unlock()
+	return min(used, status.Window), status.Window, estimated, status.Compressions, source
 }
 
 func (a *Agent) changed(r *run) {
@@ -1738,8 +2073,12 @@ func (a *Agent) append(store sessions.Store, r *run, message *sessionsv1.Message
 	defer r.writing.Unlock()
 	r.mu.Lock()
 	r.charged(message)
-	landed := r.landed
+	landed, muted := r.landed, r.muted
 	r.mu.Unlock()
+	// A row the muted turn adds is kept for the model and hidden from the transcript
+	if muted {
+		hideMuted(message)
+	}
 	if landed != nil && message.GetRole() == sessionsv1.Role_ROLE_USER {
 		if adopted, err := a.adopt(store, r, landed, message); adopted || err != nil {
 			return err
@@ -1781,7 +2120,7 @@ func (a *Agent) land(ctx context.Context, r *run, q queued) bool {
 		return false
 	}
 	id := r.sessionID()
-	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: cmp.Or(q.display, q.text)}
+	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: cmp.Or(q.display, q.text), DataUse: q.dataUse}
 	r.writing.Lock()
 	row, stored, err := store.AppendOnce(ctx, id, key, message)
 	if err == nil && stored {
@@ -1893,7 +2232,7 @@ func (a *Agent) shedCheckpoints(store sessions.Store, r *run, message *sessionsv
 		if shedder == nil {
 			continue
 		}
-		shed := func(old []byte) ([]byte, bool) { return shedder.Shed(key, old) }
+		shed := func(old []byte) ([]byte, bool) { return shedder.Shed(key, carrier, old) }
 		if _, err := store.ShedCarriers(a.ctx, r.sessionID(), message.GetId(), key, shed); err != nil {
 			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Older checkpoints of the provider's compaction could not be dropped")
 		}
@@ -1922,6 +2261,10 @@ func (r *run) restart() {
 // publish shows the event to the session's watchers, with r.mu held. A window's watch queues what it has not taken yet in its backlog,
 // however far behind it falls. Any other watcher that falls too far behind is dropped.
 func (r *run) publish(event *agentv1.WatchResponse) {
+	// A muted turn's work reaches nobody watching the session (muted.go)
+	if r.muted && mutes(event) {
+		return
+	}
 	for events, behind := range r.watchers {
 		if behind != nil {
 			behind.add(event)
@@ -1950,6 +2293,10 @@ func (r *run) publish(event *agentv1.WatchResponse) {
 // notices given after it. It stays in the run for as long as the run lasts, and is stored with the session in the background, so the
 // session's later runs, in this process or another, show it in the same place.
 func (a *Agent) notify(r *run, text string) {
+	// A muted turn's own notice is neither shown nor kept, since a kept one shows to every window that opens the session later
+	if r.muted && mutes(noticeEvent(text)) {
+		return
+	}
 	after, id := r.shown, r.sessionID()
 	r.notices = append(r.notices, notice{after: after, text: text})
 	if !r.reading && id != "" {
@@ -1986,9 +2333,14 @@ func (r *run) forget(kept int64) {
 	r.shown = min(r.shown, kept)
 }
 
-// showMessage returns message with hidden tool call arguments redacted for window, chat and API display.
+// showMessage returns message as a window, a chat app and the API are shown it: the notes the model wrote between steps apart from its
+// reasoning as the profile's setting says, and hidden tool call arguments redacted.
 func (a *Agent) showMessage(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
-	if a.tools == nil || message == nil {
+	if message == nil {
+		return message
+	}
+	message = sessionsserver.Projection(cfg, a.sessions)(message)
+	if a.tools == nil {
 		return message
 	}
 	return a.tools.Show(cfg, message)
@@ -2035,15 +2387,21 @@ func (a *Agent) deliver(r *run, notice tools.Notice) error {
 			return err
 		}
 	}
+	// The settings take r.mu themselves, so they are read before the lock
+	settings := a.settings(r)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if notice.Title != "" {
-		a.notify(r, notice.Title)
+	// The title of a warning whose turn the session's surface hides is hidden with it. News that arrives while a muted turn runs is no part
+	// of that turn, so its title shows
+	if notice.Title != "" && !(notice.Diagnostic && a.quiet(settings, r.known)) {
+		a.notifyLive(r, notice.Title)
 	}
 	if notice.Text == "" {
 		return nil
 	}
-	r.push(queued{text: notice.Text, notice: true, started: approvals.StartedProcess})
+	r.pushNotice(queued{text: notice.Text, notice: true, started: approvals.StartedProcess, title: notice.Title, kind: notice.Kind,
+		key: notice.Key, diagnostic: notice.Diagnostic, resumes: notice.Resumes, wakes: notice.Wakes, beat: notice.Beat,
+		dataUse: notice.DataUse})
 	return a.kick(r)
 }
 
@@ -2070,12 +2428,17 @@ func (a *Agent) noteClosed(r *run, notice tools.Notice) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	row, _, err := store.AppendOnce(a.ctx, id, key, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: notice.Text, Display: "hidden"})
+	note := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: notice.Text, Display: "hidden", DataUse: notice.DataUse}
+	if notice.Diagnostic {
+		note.Category = diagnosticRow
+	}
+	row, _, err := store.AppendOnce(a.ctx, id, key, note)
 	if err != nil {
 		log.Debug().Str("session", id).Err(err).Msg("A notice for an ended session could not be kept as a note, so it waits for the session's next run")
 		return false, nil
 	}
-	if notice.Title != "" {
+	// The title of a warning the session's surface hides is hidden with its note
+	if notice.Title != "" && !(notice.Diagnostic && a.quiet(a.settings(r), session)) {
 		if err := store.Note(a.ctx, id, row, notice.Title); err != nil {
 			log.Debug().Str("session", id).Err(err).Msg("The title of a note kept for an ended session could not be stored")
 		}
@@ -2093,13 +2456,15 @@ func (a *Agent) deliverOwed(r *run, c claimed) error {
 	if !a.holds(r) {
 		return connect.NewError(connect.CodeFailedPrecondition, "This process no longer runs the session.")
 	}
+	// A result that arrives while a muted turn runs is no part of that turn, so its title shows
 	switch {
 	case c.late && c.explain:
-		a.notify(r, c.title+" "+lateResult)
+		a.notifyLive(r, c.title+" "+lateResult)
 	case c.announce:
-		a.notify(r, c.title)
+		a.notifyLive(r, c.title)
 	}
-	r.push(queued{text: c.message, notice: true, owed: c.id, title: c.title, late: c.late, started: approvals.StartedDelegation})
+	r.pushNotice(queued{text: c.message, notice: true, owed: c.id, title: c.title, late: c.late, started: approvals.StartedDelegation,
+		kind: noticeDelegation, resumes: c.resumes, wakes: c.wakes, dataUse: c.dataUse})
 	if c.late {
 		r.publishQueue()
 		return nil

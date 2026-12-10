@@ -37,7 +37,7 @@ func steady(old, now *agentv1.State) *agentv1.State {
 		kept.ConversationId = cmp.Or(kept.GetConversationId(), old.GetConversationId())
 	}
 	if kept.GetContextMax() == 0 {
-		kept.ContextMax = old.GetContextMax()
+		kept.ContextMax, kept.ContextMarker = old.GetContextMax(), old.GetContextMarker()
 	}
 	if kept.GetModel() == "" {
 		kept.Model, kept.Provider, kept.ProviderTitle = old.GetModel(), old.GetProvider(), old.GetProviderTitle()

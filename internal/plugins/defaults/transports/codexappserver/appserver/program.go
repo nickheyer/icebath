@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -134,6 +135,10 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	}
 	if err != nil {
 		p.Close()
+		// A refusal is Codex's words, which reach the screens and may quote the settings it read
+		if refusal, refused := errors.AsType[*acp.Error](err); refused && l.Config != nil {
+			err = errors.New(redact.Text(l.Config.Profile(), refusal.Error(), redact.Mode{Force: true}))
+		}
 		return nil, p.failed("answer its handshake", err)
 	}
 	return p, nil
@@ -150,8 +155,9 @@ func (p *Program) listen(r io.ReadCloser, read chan struct{}) {
 		if p.log != nil {
 			p.log.Write([]byte(line + "\n"))
 		}
+		// What is kept to say why it failed reaches a session's failure and the screens, masked as its log line is
 		p.mu.Lock()
-		if p.tail = append(p.tail, line); len(p.tail) > tailLines {
+		if p.tail = append(p.tail, redact.LogLine(redact.Logged(line))); len(p.tail) > tailLines {
 			p.tail = p.tail[len(p.tail)-tailLines:]
 		}
 		p.mu.Unlock()

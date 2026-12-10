@@ -65,7 +65,7 @@ func (s *service) List(ctx context.Context, request *vaultv1.ListRequest) (*vaul
 			response.Items = append(response.Items, item(vault.Listed{Item: own, Source: vault.OwnTitle, Local: true}))
 		}
 		for _, backend := range s.vault.Of(cfg) {
-			response.Sources = append(response.Sources, &vaultv1.Source{Name: backend.Name, DisplayName: backend.Title})
+			response.Sources = append(response.Sources, &vaultv1.Source{Name: backend.Name, DisplayName: backend.TitleOf(cfg)})
 		}
 		return response, nil
 	}
@@ -83,7 +83,7 @@ func (s *service) List(ctx context.Context, request *vaultv1.ListRequest) (*vaul
 	}
 	for _, source := range sources {
 		response.Sources = append(response.Sources, &vaultv1.Source{Name: source.Name, DisplayName: source.Title, State: source.State, Locked: source.Locked,
-			Ready: source.Ready})
+			Ready: source.Ready, Missing: source.Missing})
 	}
 	for _, kind := range vault.Kinds {
 		message := &vaultv1.Kind{Kind: kind}
@@ -156,7 +156,7 @@ func (s *service) SetSource(ctx context.Context, request *vaultv1.SetSourceReque
 	if err != nil {
 		return nil, refusal(err)
 	}
-	return &vaultv1.SetSourceResponse{DisplayName: backend.Title}, nil
+	return &vaultv1.SetSourceResponse{DisplayName: backend.TitleOf(cfg)}, nil
 }
 
 func (s *service) MoveKey(ctx context.Context, request *vaultv1.MoveKeyRequest) (*vaultv1.Key, error) {

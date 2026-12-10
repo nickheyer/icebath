@@ -69,6 +69,7 @@ func compressionSummary(text string) *sessionsv1.Message {
 // A continuation is published whole in one write: the parent ends for compression and lets its owner go, the continuation takes the
 // parent's record, settings, title, notices and messages, and counts the compression (upstream publish_compression_child)
 func TestContinuePublishesTheContinuationWhole(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, row := compressionStore(t, `{"_settings":{"model":"model-a"},"_goal":{"goal":"ship it","status":"active"}}`,
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "hello"})
@@ -119,6 +120,7 @@ func TestContinuePublishesTheContinuationWhole(t *testing.T) {
 
 // A goal that is cleared, and a goal the continuation is given, stay where they are (upstream _migrate_worker_automation)
 func TestContinueLeavesAGoalThatDoesNotMove(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cleared := `{"_goal":{"goal":"old","status":"cleared"}}`
 	st, parent, _, _ := compressionStore(t, cleared)
@@ -155,6 +157,7 @@ func TestContinueLeavesAGoalThatDoesNotMove(t *testing.T) {
 // The refusals of a publication: an empty handoff, a parent ended at a boundary, a parent already continued and a taken child id; an end
 // no person chose gives way (upstream test_compression_lineage_guard.py)
 func TestContinueRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, _ := compressionStore(t, "")
 	if _, err := st.Continue(ctx, parent, compressionRevision(t, st, parent), &sessionsv1.Session{}, nil); !errors.Is(err, fault.ErrCompressionPublishRefused) {
@@ -193,6 +196,7 @@ func TestContinueRefusals(t *testing.T) {
 // A continuation that carries a message for the model alone also carries the row a person is shown for it, folded, right after it, with
 // the slot of the copy (design 3.31a)
 func TestContinueCarriesTheShownBodyOfAModelOnlyCopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	original := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "the long original"}
 	st, parent, _, row := compressionStore(t, "", original)
@@ -232,6 +236,7 @@ func TestContinueCarriesTheShownBodyOfAModelOnlyCopy(t *testing.T) {
 // Messages the parent stored past the watermark, up to the ceiling, follow the handoff in the continuation, copied with every column, and
 // the originals stay in the closed parent; the summary lock is checked and can be renewed first (upstream publish watermark and lease)
 func TestContinueCopiesTheTailAndChecksTheLease(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, row := compressionStore(t, "", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "read"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "late"}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "flushed"})
@@ -278,6 +283,7 @@ func TestContinueCopiesTheTailAndChecksTheLease(t *testing.T) {
 // the store does not have and for a summary that hands nothing over, and it writes nothing (upstream
 // test_publication_checks_lease_before_missing_parent_and_handoff)
 func TestContinueChecksTheLeaseFirst(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, list := range [][]*sessionsv1.Message{nil, {compressionSummary("so far")}} {
@@ -298,6 +304,7 @@ func TestContinueChecksTheLeaseFirst(t *testing.T) {
 // looked at, and stores nothing (upstream test_publish_unknown_parent_is_refused, test_publish_input_shape_refusals_touch_nothing and the
 // first case of test_publication_preserves_native_refusal)
 func TestContinueRefusesAParentTheStoreDoesNotHave(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, parent := range []string{"missing", ""} {
@@ -315,6 +322,7 @@ func TestContinueRefusesAParentTheStoreDoesNotHave(t *testing.T) {
 // Two publications racing under one summary lock: the holder's lands and the other is refused as busy whatever their order, also after
 // the holder's publication closed the parent and let its owner go (upstream test_two_fenced_publishers_only_the_lease_holder_lands)
 func TestFencedPublicationsRaceToTheLockHolder(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, exec, _ := compressionStore(t, "", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "turn 0"})
 	exec(`INSERT INTO compression_locks (session_id, holder, acquired_at, expires_at) VALUES (?, 'holder-a', 1, 9e9)`, parent)
@@ -342,6 +350,7 @@ func TestFencedPublicationsRaceToTheLockHolder(t *testing.T) {
 // A continuation takes the folder, surface and profile given for it, and the parent's for each one not given (upstream
 // test_publish_child_cwd_falls_back_to_the_parent and the child's own source and profile of publish_compression_child)
 func TestContinueTakesTheFactsGivenForIt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, given := range []*sessionsv1.Session{{Directory: "/own", Surface: "Telegram", Profile: "work"}, {}} {
 		st, parent, exec, _ := compressionStore(t, "")
@@ -363,6 +372,7 @@ func TestContinueTakesTheFactsGivenForIt(t *testing.T) {
 
 // A continuation of a conversation that only the idle sweep archived brings it back, and one a person archived stays archived
 func TestContinueUnarchivesASweptConversation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, swept := range []bool{true, false} {
 		st, parent, exec, _ := compressionStore(t, "")
@@ -386,6 +396,7 @@ func TestContinueUnarchivesASweptConversation(t *testing.T) {
 // the receipt's lineage validates without an adoption, and a session that is no local conversation continues with no receipt written
 // (upstream publish_compression_child, advance_local_target)
 func TestContinueMovesTheReceiptOfALocalConversation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, other, _, _ := compressionStore(t, "")
 	binding := localBinding("req-continue")
@@ -428,6 +439,7 @@ func TestContinueMovesTheReceiptOfALocalConversation(t *testing.T) {
 // or a local conversation publishes, leaves the queue with the session its inputs were admitted to (upstream rehome_queued_inputs,
 // test_rotation_preserves_admission_identity_and_lost_ack_fifo)
 func TestContinueMovesTheWaitingInputsToTheContinuation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	revisionOf := `SELECT runtime_revision FROM sessions WHERE id = ?`
 	st, parent, _, _ := compressionStore(t, "")
@@ -517,6 +529,7 @@ func TestContinueMovesTheWaitingInputsToTheContinuation(t *testing.T) {
 // A message stored while the summary was made moves behind the compaction whole, keeping every column, at the place of its message
 // (defect 7.17)
 func TestCompactMovesLaterMessagesWhole(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, exec, row := compressionStore(t, "", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "one"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "later"})
@@ -573,6 +586,7 @@ func reactionsOn(t *testing.T, row func(string, ...any) *sql.Row, message int64)
 // compaction's tail carries over, so a display read shows them and the reactions not told yet are told once on the row shown (upstream
 // test_row_snapshot_contract.py, the clone carries the original's reactions)
 func TestAMovedMessageKeepsItsReactions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, row := compressionStore(t, "", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "q"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "a"})
@@ -630,6 +644,7 @@ func TestAMovedMessageKeepsItsReactions(t *testing.T) {
 // A continuation shows the reactions on the messages it carries on its own copies, and the reactions not told yet are told once over the
 // lineage (upstream test_row_snapshot_contract.py, the clone carries the original's reactions)
 func TestAContinuationShowsTheReactionsOfWhatItCarries(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, parent, _, row := compressionStore(t, "", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "q"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "a"})
@@ -670,6 +685,7 @@ func TestAContinuationShowsTheReactionsOfWhatItCarries(t *testing.T) {
 // A write tried again starts from the messages as the caller gave them: an id a rolled back attempt stamped never makes the compaction
 // take the summary for a stored message (defect 7.18)
 func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, _, _ := compressionStore(t, "", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "one"})
 	stored, err := st.Messages(ctx, id, sessions.Model)
@@ -718,6 +734,7 @@ func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
 // not end for compression is no step, a branch starts its own lineage, and a second continuation of one parent reads alone
 // (upstream test_lineage.py tip and lineage rules)
 func TestTipAndLineageWalkContinuations(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, root, exec, _ := compressionStore(t, "")
 	middle, err := st.Continue(ctx, root, compressionRevision(t, st, root), &sessionsv1.Session{}, []*sessionsv1.Message{compressionSummary("1")})
@@ -779,6 +796,7 @@ func TestTipAndLineageWalkContinuations(t *testing.T) {
 // ReopenOrphan clears the compression end of a session no continuation follows and no live summary lock holds; an expired lock and a
 // lock of an ended process are deleted with it (upstream reopen_orphaned_compression_session)
 func TestReopenOrphan(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, exec, row := compressionStore(t, "")
 	reopen := func(want bool) {
@@ -831,6 +849,7 @@ func TestReopenOrphan(t *testing.T) {
 // The durable counters read as zero for what is missing or unreadable, store values clamped at zero, count an overload in one statement
 // and arm and disarm the recovery clock (upstream compression counters and their getters)
 func TestCompressionCounters(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id, exec, _ := compressionStore(t, "")
 	if got, err := st.Counters(ctx, "missing"); err != nil || got != (sessions.Counters{}) {

@@ -219,12 +219,15 @@ type supervisor struct {
 	frames  frames
 	active  bool
 	page    string
-	conn    *browser.DevTools
-	seq     int
-	dogs    map[string]*time.Timer
-	stopped bool
-	stop    chan struct{}
-	done    chan struct{}
+	// Per page session of the connection, how many top-level documents it committed: a check made on one document never vouches for
+	// the next
+	documents map[string]int
+	conn      *browser.DevTools
+	seq       int
+	dogs      map[string]*time.Timer
+	stopped   bool
+	stop      chan struct{}
+	done      chan struct{}
 	// Told the first attach went or failed, once
 	ready chan error
 }
@@ -236,8 +239,8 @@ func newSupervisor(env httpx.Env, profile, task, cdp, policy string, timeout tim
 		return nil, fmt.Errorf("Invalid dialog_policy %q, which must be one of ['auto_accept', 'auto_dismiss', 'must_respond']", policy)
 	}
 	return &supervisor{task: task, cdp: cdp, policy: policy, timeout: timeout, env: env, profile: profile, said: said,
-		pending: map[string]pendingDialog{}, dogs: map[string]*time.Timer{}, stop: make(chan struct{}), done: make(chan struct{}),
-		ready: make(chan error, 1)}, nil
+		pending: map[string]pendingDialog{}, documents: map[string]int{}, dogs: map[string]*time.Timer{}, stop: make(chan struct{}),
+		done: make(chan struct{}), ready: make(chan error, 1)}, nil
 }
 
 func (s *supervisor) healthy() bool {
@@ -350,7 +353,7 @@ func (s *supervisor) run(gone func(*supervisor)) {
 			continue
 		}
 		s.mu.Lock()
-		s.conn, s.page = conn, ""
+		s.conn, s.page, s.documents = conn, "", map[string]int{}
 		s.mu.Unlock()
 		off := conn.On(s.dispatch)
 		err = s.attachInitial(conn)
@@ -584,6 +587,12 @@ func (s *supervisor) navigated(frame map[string]any, session string) {
 	}
 	s.frames.set(frameInfo{FrameID: id, URL: str(frame, "url"), Origin: cmp.Or(str(frame, "securityOrigin"), str(frame, "origin")),
 		Parent: cmp.Or(str(frame, "parentId"), old.Parent), OOPIF: old.OOPIF, Session: old.Session, Name: cmp.Or(str(frame, "name"), old.Name)})
+	if session != "" && str(frame, "parentId") == "" {
+		if s.documents == nil {
+			s.documents = map[string]int{}
+		}
+		s.documents[session]++
+	}
 }
 
 func (s *supervisor) targetAttached(p map[string]any) {
@@ -872,20 +881,47 @@ func pyList(items []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-// Evaluates in the attached page over the live connection, again by reference when the value is too deep to send
-func (s *supervisor) evaluate(expression string, byValue, await bool, timeout time.Duration) map[string]any {
+// What a refusal says when the supervisor left the page session a caller checked
+const sessionChanged = "the page session changed since it was validated"
+
+// A failure that names why the page moved
+func moved(msg, code string) map[string]any {
+	return map[string]any{"ok": false, "error": msg, "code": code}
+}
+
+// The page session the supervisor is attached to now, empty when it has none
+func (s *supervisor) current() string {
 	s.mu.Lock()
-	active, session, conn := s.active, s.page, s.conn
+	defer s.mu.Unlock()
+	if !s.active {
+		return ""
+	}
+	return s.page
+}
+
+// Evaluates in the attached page over the live connection, again by reference when the value is too deep to send. With a session it
+// runs only while the supervisor is still on that page session. The answer names the session and how many top-level documents it had
+// committed when the script was sent: a navigation whose event comes later moves the count past it
+func (s *supervisor) evaluate(expression string, byValue, await bool, timeout time.Duration, session string) map[string]any {
+	s.mu.Lock()
+	active, current, conn := s.active, s.page, s.conn
 	s.mu.Unlock()
 	if !active {
 		return failed("supervisor is not active")
 	}
-	if session == "" {
+	if current == "" {
 		return failed("supervisor has no attached page session")
 	}
+	if session != "" && session != current {
+		return moved(sessionChanged, "session_changed")
+	}
+	document := 0
 	run := func(value bool) (json.RawMessage, error) {
+		s.mu.Lock()
+		document = s.documents[current]
+		s.mu.Unlock()
 		return s.call(conn, "Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": value, "awaitPromise": await,
-			"userGesture": true}, session, timeout)
+			"userGesture": true}, current, timeout)
 	}
 	raw, err := run(byValue)
 	if err != nil {
@@ -919,7 +955,29 @@ func (s *supervisor) evaluate(expression string, byValue, await bool, timeout ti
 			value = nil
 		}
 	}
-	return map[string]any{"ok": true, "result": value, "result_type": kind}
+	return map[string]any{"ok": true, "result": value, "result_type": kind, "session": current, "document": document}
+}
+
+// Types the text as trusted input into whatever holds focus in the page session, which the page cannot tell from a person typing. It
+// does not know which element that is: the caller asserts focus first. Refused when the supervisor moved to another page session, or
+// the session committed another top-level document than the one the caller's check ran on, both checked right before the command goes
+func (s *supervisor) insertText(text, session string, document int, timeout time.Duration) map[string]any {
+	s.mu.Lock()
+	active, current, conn, committed := s.active, s.page, s.conn, s.documents[session]
+	s.mu.Unlock()
+	if !active {
+		return failed("supervisor is not active")
+	}
+	if session == "" || session != current {
+		return moved(sessionChanged, "session_changed")
+	}
+	if committed != document {
+		return moved("the page navigated or moved since it was checked", "document_changed")
+	}
+	if _, err := s.call(conn, "Input.insertText", map[string]any{"text": text}, session, timeout); err != nil {
+		return failed("Input.insertText failed: " + err.Error())
+	}
+	return map[string]any{"ok": true}
 }
 
 // Moves the page session to an open page of the origin, the first where accept holds when given
@@ -975,7 +1033,7 @@ func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[str
 		s.mu.Lock()
 		s.page = session
 		s.mu.Unlock()
-		return map[string]any{"ok": true, "url": c.url}
+		return map[string]any{"ok": true, "url": c.url, "session": session}
 	}
 	where := cmp.Or(origin, "any site")
 	suffix := ""

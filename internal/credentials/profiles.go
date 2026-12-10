@@ -22,7 +22,7 @@ type Rotating interface {
 }
 
 // Whether the account holds a sign-in its refresh token can renew only once
-func (r *Registry) Rotates(account Account) bool {
+func (r *Registry) RenewsOnce(account Account) bool {
 	for _, registrant := range r.root().registrants {
 		if rotating, ok := registrant.(Rotating); ok && rotating.Rotates(account) {
 			return true
@@ -52,7 +52,7 @@ func (p Profiles) dropRotating(cfg *config.Config) ([]provider.Instance, error) 
 	var dropped []provider.Instance
 	for _, instance := range p.Providers.Every(cfg) {
 		for _, name := range instance.Accounts {
-			if !p.Credentials.Rotates(Account{Name: name, Provider: instance, Fields: instance.AccountFields(name)}) {
+			if !p.Credentials.RenewsOnce(Account{Name: name, Provider: instance, Fields: instance.AccountFields(name)}) {
 				continue
 			}
 			if err := instance.AccountFields(name).Remove(); err != nil {

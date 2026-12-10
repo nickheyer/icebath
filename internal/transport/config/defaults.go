@@ -43,8 +43,10 @@ func Register(cfg *config.Config) {
 					{Title: "Value", About: "Header value.", Default: ""}}}},
 			{Key: PromptCacheTTL, Title: "Prompt cache duration", About: "How long the provider caches request text.", Default: CacheAuto, Advanced: true,
 				Options: config.Options(config.Option{Value: CacheShort, Title: "5 minutes"}, config.Option{Value: CacheLong, Title: "1 hour"},
-					config.Option{Value: CacheAuto, Title: "Automatic", About: "1 hour for interactive sessions; 5 minutes for scheduled and scripted runs"},
+					config.Option{Value: CacheAuto, Title: "Automatic", About: "5 minutes, then 1 hour once a paused chat's cache expires"},
 					config.Option{Value: CacheOff, Title: "Off"})},
+			{Key: ReasoningEcho, Title: "Echo reasoning", About: "Send earlier model reasoning back with every replayed turn.",
+				Help: "Turn on for a gateway in front of a model that refuses a tool call turn without its reasoning.", Default: false, Advanced: true},
 		},
 	}})
 }

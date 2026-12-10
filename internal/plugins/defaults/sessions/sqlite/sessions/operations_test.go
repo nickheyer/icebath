@@ -159,6 +159,7 @@ func opsAssistant(text string) *sessionsv1.Message {
 // The session family holds every session operation, the usage and turn lease operations and the finish, and no name of the compression
 // family, so the two together run every operation a worker sends from its payload alone
 func TestSessionOpsHoldTheSessionFamily(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ops, compression := st.sessionOps(), st.compressionOps()
 	want := slices.Concat(workers.SessionOperations(), []string{workers.OpMainUsage, workers.OpAuxUsage, workers.OpTurnAcquire,
@@ -183,6 +184,7 @@ func TestSessionOpsHoldTheSessionFamily(t *testing.T) {
 // Each operation checks its payload after the fences and refuses a malformed one with invalid_params, leaving the sequence where it was.
 // A list pin of many names and a versioned pin with a delegation backend land, the pin kept as Python's json.dumps writes it
 func TestSessionOpsCheckPayloadsBeforeTheSequenceMoves(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	long := func(c string, n int) string { return strings.Repeat(c, n) }
 	for _, bad := range []struct{ operation, payload string }{
@@ -234,6 +236,7 @@ func TestSessionOpsCheckPayloadsBeforeTheSequenceMoves(t *testing.T) {
 // The epoch fence answers before the payload check of an operation: a payload the operation refuses is stale_epoch on an epoch the store
 // never issued, and invalid_params once the fences pass
 func TestSessionOpsFenceTheEpochBeforeThePayload(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	never := o.at(1)
 	never.Epoch = 0
@@ -249,6 +252,7 @@ func TestSessionOpsFenceTheEpochBeforeThePayload(t *testing.T) {
 // and one too long, are receipted refusals, not errors: the exact resend replays the refusal and another payload at its place conflicts.
 // An empty title clears the title and its source
 func TestSessionOpsTitleFollowsPrecedenceAndRecordsRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	o := newOpsRig(t, t.TempDir())
 	other := authoritySession(t, o.st)
@@ -297,6 +301,7 @@ func TestSessionOpsTitleFollowsPrecedenceAndRecordsRefusals(t *testing.T) {
 
 // The title of a compression ancestor passes down the chain to the worker session that continues it
 func TestSessionOpsTitleTakesTheTitleOfACompressionAncestor(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	o := newOpsRig(t, t.TempDir())
 	parent := authoritySession(t, o.st)
@@ -316,6 +321,7 @@ func TestSessionOpsTitleTakesTheTitleOfACompressionAncestor(t *testing.T) {
 
 // The title source needs a title to land on
 func TestSessionOpsTitleSourceNeedsATitle(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	if got := o.value(workers.OpTitleSource, `{"source": "llm"}`); got != "false" {
 		t.Errorf("a session without a title answered %s", got)
@@ -341,6 +347,7 @@ func TestSessionOpsTitleSourceNeedsATitle(t *testing.T) {
 // The next title is allowed for the session's own title and for a candidate a refused title receipt of the running execution kept. The
 // numbering reads every numbered title of the base in the profile, the base in any ASCII case
 func TestSessionOpsNextTitleNeedsTheTitleOrARefusedCandidate(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	o := newOpsRig(t, t.TempDir())
 	other, third := authoritySession(t, o.st), authoritySession(t, o.st)
@@ -367,6 +374,7 @@ func TestSessionOpsNextTitleNeedsTheTitleOrARefusedCandidate(t *testing.T) {
 
 // The activity stamp moves only forward, and a clear empties the labels and keeps the stamp
 func TestSessionOpsActivityMovesForwardOnlyAndClearKeepsTheStamp(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	stamp := float64(time.Date(2099, 9, 25, 10, 0, 0, 0, time.UTC).Unix())
 	at := strconv.FormatFloat(stamp, 'f', -1, 64)
@@ -387,6 +395,7 @@ func TestSessionOpsActivityMovesForwardOnlyAndClearKeepsTheStamp(t *testing.T) {
 
 // A billing route replaces the provider and base URL and keeps the mode it leaves null and the stored prompt
 func TestSessionOpsBillingRouteKeepsTheStoredPrompt(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	o.ran(workers.OpPrompt, `{"system_prompt": "cached"}`)
 	o.ran(workers.OpBillingRoute, `{"provider": "p", "base_url": "https://b", "billing_mode": "metered"}`)
@@ -404,6 +413,7 @@ func TestSessionOpsBillingRouteKeepsTheStoredPrompt(t *testing.T) {
 // The prompt, the tool pin and the sidecars land on the session and clear again. A pin stays kept while another session is deleted, so
 // the sweep of unused prompts never meets the reference from tools_hash
 func TestSessionOpsPromptToolsAndSidecarsLand(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	o := newOpsRig(t, t.TempDir())
 	o.ran(workers.OpPrompt, `{"system_prompt": "be brief"}`)
@@ -448,6 +458,7 @@ func TestSessionOpsPromptToolsAndSidecarsLand(t *testing.T) {
 
 // A create fills an unset model and settings and refuses a foreign source or identity, comparing a fact as stored text
 func TestSessionOpsCreateFillsUnsetFactsAndRefusesForeignIdentity(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	origin := `{"platform": "telegram", "chat_id": "7"}`
 	fencedExec(t, o.st, `UPDATE sessions SET session_key = 'peer', origin_json = ? WHERE id = ?`, origin, o.session)
@@ -473,6 +484,7 @@ func TestSessionOpsCreateFillsUnsetFactsAndRefusesForeignIdentity(t *testing.T) 
 // The constructor settings of a create merge beside the marker of a reserved subagent row, and beside a reset marker that is all a row
 // holds
 func TestSessionOpsCreateMergesConstructorKeysBesideAMarker(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	parent := authoritySession(t, o.st)
 	fencedExec(t, o.st, `UPDATE sessions SET model_config = ?, relation = 'subagent', parent_session_id = ? WHERE id = ?`,
@@ -495,6 +507,7 @@ func TestSessionOpsCreateMergesConstructorKeysBesideAMarker(t *testing.T) {
 
 // An end keeps the first reason, and the lifecycle reads the newest message of any visibility
 func TestSessionOpsEndKeepsTheFirstReasonAndLifecycleReadsTheNewestRow(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	lifecycle := func() string { return o.value(workers.OpLifecycle, `{}`) }
 	if got := lifecycle(); got != `"`+string(workers.LifecycleEmpty)+`"` {
@@ -519,6 +532,7 @@ func TestSessionOpsEndKeepsTheFirstReasonAndLifecycleReadsTheNewestRow(t *testin
 
 // The text sent to the model lands on the newest active user row only while its stored text matches the content
 func TestSessionOpsAPIContentLandsOnTheNewestMatchingUserRowOnly(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	o.put(o.session, opsUser("first"), opsUser("second"))
 	if got := o.value(workers.OpAPIContent, `{"content": "first", "api_content": "sent-1"}`); got != "0" {
@@ -538,6 +552,7 @@ func TestSessionOpsAPIContentLandsOnTheNewestMatchingUserRowOnly(t *testing.T) {
 
 // The row-addressed edits touch only an active user row of this session
 func TestSessionOpsRowEditsTouchOnlyAnActiveUserRowOfThisSession(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	other := authoritySession(t, o.st)
 	ids := o.put(o.session, opsUser("first"), opsAssistant("reply"))
@@ -567,6 +582,7 @@ func TestSessionOpsRowEditsTouchOnlyAnActiveUserRowOfThisSession(t *testing.T) {
 // A user rewrite with display metadata merges it, a null removing its key, and clears the sent text, and the payload takes only a row id,
 // a content and the display metadata
 func TestSessionOpsUserRewriteMergesDisplayMetadata(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	other := authoritySession(t, o.st)
 	ids := o.put(o.session, opsUser("typed"), opsUser("plain"))
@@ -618,6 +634,7 @@ func TestSessionOpsUserRewriteMergesDisplayMetadata(t *testing.T) {
 
 // The tail role and the row role read active rows of this session, and a read receipt replays what it read then
 func TestSessionOpsTailAndRowRolesReadActiveRowsOfThisSession(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	other := authoritySession(t, o.st)
 	if got := o.value(workers.OpTailRole, `{}`); got != "null" {
@@ -652,6 +669,7 @@ func TestSessionOpsTailAndRowRolesReadActiveRowsOfThisSession(t *testing.T) {
 // place and the row answers its new version. A restored row that replays a stored row as it is stored is not stored again, while a
 // restored row that differs is new
 func TestSessionOpsTranscriptAppendsOnceAndTakesNamedRows(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	batch := `{"messages": [{"role": "ROLE_USER", "text": "q"}, {"role": "ROLE_ASSISTANT", "text": ""}]}`
 	result := o.appended(batch)
@@ -717,6 +735,7 @@ func TestSessionOpsTranscriptAppendsOnceAndTakesNamedRows(t *testing.T) {
 
 // A row is the protojson object of a message: a key the message lacks, a row without a role and a batch past the cap are refused
 func TestSessionOpsTranscriptRowsAreMessages(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	row := `{"role": "ROLE_TOOL", "text": "out", "tool_call_id": "call-1", "tool_name": "terminal", "time": "2026-09-25T12:00:00Z"}`
 	if got := o.appended(`{"messages": [` + row + `]}`); got.Count != 1 {
@@ -744,6 +763,7 @@ func TestSessionOpsTranscriptRowsAreMessages(t *testing.T) {
 // a turn lease another holder has, also for an empty batch, and a session a summary ended, which refuses with the tip of its chain. Rows
 // are judged in order, so a row of another session refuses before a later row without a role. The append writes no activity stamp
 func TestSessionOpsTranscriptRefusalsCommitNothing(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	o := newOpsRig(t, t.TempDir())
 	other := authoritySession(t, o.st)
@@ -791,6 +811,7 @@ func TestSessionOpsTranscriptRefusalsCommitNothing(t *testing.T) {
 // stream at 1. The first receipt replays across a reopen either way (upstream test_runtime_worker.py
 // test_worker_append_preserves_compression_write_guards)
 func TestSessionOpsTranscriptAppendKeepsTheCompressionGuards(t *testing.T) {
+	t.Parallel()
 	for _, closed := range []bool{false, true} {
 		o := newOpsRig(t, t.TempDir())
 		first := `{"messages": [{"role": "ROLE_ASSISTANT", "text": "before closure"}]}`
@@ -850,6 +871,7 @@ func usageRead(t *testing.T, st *store, id string) (string, []string) {
 // A usage report lands on the session counters and its attribution row once: the resend replays it and another payload at its place
 // conflicts. The first accounted report takes the session's model and provider
 func TestSessionOpsUsageLandsOnce(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	usage := `{"input_tokens": 100, "output_tokens": 40, "api_call_count": 2, "estimated_cost_usd": 0.25, "model": "model-x",
 		"billing_provider": "prov"}`
@@ -868,6 +890,7 @@ func TestSessionOpsUsageLandsOnce(t *testing.T) {
 
 // A usage report refuses each value out of its bounds and a key it does not take, and drops a surface label that is not text
 func TestSessionOpsUsageRefusesValuesOutOfBounds(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	for _, bad := range []string{`{"input_tokens": -1}`, `{"api_call_count": true}`, `{"output_tokens": 9007199254740993}`,
 		`{"input_tokens": 1.0}`, `{"estimated_cost_usd": -0.1}`, `{"actual_cost_usd": 2e12}`, `{"absolute": 1}`,
@@ -884,6 +907,7 @@ func TestSessionOpsUsageRefusesValuesOutOfBounds(t *testing.T) {
 // The surface label of a usage report fills an unset source of the session and of the compression ancestors it continues, and a later
 // label replaces nothing
 func TestSessionOpsUsageStampsTheSurfaceOnAnUnsetSource(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	parent := authoritySession(t, o.st)
 	fencedExec(t, o.st, `UPDATE sessions SET source = 'unknown', ended_at = 1, end_reason = 'compression' WHERE id = ?`, parent)
@@ -900,6 +924,7 @@ func TestSessionOpsUsageStampsTheSurfaceOnAnUnsetSource(t *testing.T) {
 // user picked, and the attribution row of the task keeps the route of the turn (upstream test_runtime_worker_usage.py
 // test_worker_voice_turn_usage_counts_but_never_rewrites_the_session_route)
 func TestSessionOpsUsageOfATaskCountsWithoutTheSessionRoute(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	fencedExec(t, o.st, `UPDATE sessions SET model = 'main-model' WHERE id = ?`, o.session)
 	o.ran(workers.OpMainUsage, `{"input_tokens": 10, "api_call_count": 1, "model": "voice-model", "billing_provider": "voicep",
@@ -912,6 +937,7 @@ func TestSessionOpsUsageOfATaskCountsWithoutTheSessionRoute(t *testing.T) {
 
 // An absolute report sets the counters and records no attribution row
 func TestSessionOpsUsageAbsoluteSetsTheCountersWithoutAttribution(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	o.ran(workers.OpMainUsage, `{"input_tokens": 10, "api_call_count": 2, "model": "m", "billing_provider": "p"}`)
 	o.ran(workers.OpMainUsage, `{"input_tokens": 4, "api_call_count": 1, "absolute": true}`)
@@ -924,6 +950,7 @@ func TestSessionOpsUsageAbsoluteSetsTheCountersWithoutAttribution(t *testing.T) 
 // A helper report lands on the attribution row of its task alone, one call when it names none, and refuses an empty task and the keys of
 // the main loop
 func TestSessionOpsAuxiliaryUsageKeepsOffTheSessionCounters(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	baseline, _ := usageRead(t, o.st, o.session)
 	o.ran(workers.OpAuxUsage, `{"task": "vision", "input_tokens": 50, "api_call_count": 3, "model": "model-aux"}`)
@@ -941,6 +968,7 @@ func TestSessionOpsAuxiliaryUsageKeepsOffTheSessionCounters(t *testing.T) {
 // A prompt cache clock that is a JSON object gets the context generation of the session, a clock that is not is kept as sent, and a
 // report without a clock keeps the stored one
 func TestSessionOpsUsageClockStampsTheContextGeneration(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	o.put(o.session, opsUser("turn 0"), opsAssistant("turn 1"), opsUser("turn 2"))
 	fencedExec(t, o.st, `UPDATE messages SET active = 0, compacted = 1 WHERE session_id = ?`, o.session)
@@ -973,6 +1001,7 @@ func TestSessionOpsUsageClockStampsTheContextGeneration(t *testing.T) {
 // The turn lease operations share the lease of the coordination facet: an acquire takes a free, expired or dead holder's lease and keeps
 // a live one of another holder, a renew moves only the holder's own lease, and the payload takes exactly a holder and a lease time
 func TestSessionOpsTurnLeaseSharesTheCoordinationLease(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	o := newOpsRig(t, dir)
@@ -1027,6 +1056,7 @@ func TestSessionOpsTurnLeaseSharesTheCoordinationLease(t *testing.T) {
 
 // The finish of the session family ends the execution
 func TestSessionOpsFinishEndsTheExecution(t *testing.T) {
+	t.Parallel()
 	o := newOpsRig(t, t.TempDir())
 	if got := o.ran(workers.OpFinish, `{}`); got != `{"status":"terminal"}` {
 		t.Errorf("the finish answered %s", got)

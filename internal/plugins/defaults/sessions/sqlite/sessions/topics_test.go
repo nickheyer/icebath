@@ -44,6 +44,7 @@ func topicHeld(t *testing.T, topics sessions.TopicStore, profile, chat, thread s
 
 // A chat app has topic tables only where the schema declares both of them
 func TestTopicTablesFollowTheSchema(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, platform := range []string{"telegram", "Telegram"} {
 		if _, ok := st.Routing().Topics(platform); !ok {
@@ -60,6 +61,7 @@ func TestTopicTablesFollowTheSchema(t *testing.T) {
 // The mode of a chat is the enabling user's, keeps its first time on through a disable, and moves to the user who turns it on again.
 // Rows keep apart by the profile read through TopicProfile
 func TestTopicModesAreKeyedToTheEnablingUser(t *testing.T) {
+	t.Parallel()
 	st, topics := topicStore(t)
 	ctx := t.Context()
 	yes, no := true, false
@@ -109,6 +111,7 @@ func TestTopicModesAreKeyedToTheEnablingUser(t *testing.T) {
 // A bind round trips its row, a bind of the same topic keeps its first link time, a session bound elsewhere is refused unless it moves
 // within its profile, and an expected session makes the bind a compare and swap
 func TestTopicBindings(t *testing.T) {
+	t.Parallel()
 	_, topics := topicStore(t, "s1", "s2", "s3", "s-old", "s-new")
 	ctx := t.Context()
 	bind := func(profile, chat, thread, session string) sessions.TopicBind {
@@ -187,6 +190,7 @@ func TestTopicBindings(t *testing.T) {
 
 // The bindings of a chat list the most recently bound first, scoped by profile and chat, and a delete of a session drops its binding
 func TestTopicBindingsListAndCascade(t *testing.T) {
+	t.Parallel()
 	st, topics := topicStore(t, "s1", "s2", "s3")
 	ctx := t.Context()
 	for _, each := range [][3]string{{"c", "t1", "s1"}, {"other", "t2", "s2"}, {"c", "t3", "s3"}} {
@@ -238,6 +242,7 @@ func TestTopicBindingsListAndCascade(t *testing.T) {
 // and no binding kept under its name or in its chat namespace, and the rows of other profiles stay (upstream test_rekey_profile_state,
 // test_purge_profile_state)
 func TestTopicRowsFollowTheProfile(t *testing.T) {
+	t.Parallel()
 	st, topics := topicStore(t, "s1", "s2", "s3", "s4")
 	ctx := t.Context()
 	held := func(profile, chat, thread string) *sessions.TopicBinding {
@@ -318,6 +323,7 @@ func TestTopicRowsFollowTheProfile(t *testing.T) {
 // Deleting a topic's binding leaves the chat's other bindings, and deleting its last turns topics off for the chat. Turning topics off
 // with clear deletes the chat's bindings of the profile alone
 func TestTopicDeletesAndClears(t *testing.T) {
+	t.Parallel()
 	_, topics := topicStore(t, "s1", "s2", "s3")
 	ctx := t.Context()
 	if err := topics.EnableTopics(ctx, "", "c", "c", nil, nil); err != nil {

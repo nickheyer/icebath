@@ -33,14 +33,16 @@ type MemoryAsk struct {
 	Query   string
 }
 
-// A turn of a session as it begins: its number among the session's turns, 1 for the first, the message, and who wrote it as a chat app
-// tells it, empty where nobody says
+// A turn of a session as it begins: its number among the session's turns, 1 for the first, the message, who wrote it as a chat app tells
+// it, empty where nobody says, the model that answers it, and the last message the user sent before it, empty for none
 type MemoryTurn struct {
 	Number     int
 	Message    string
 	AuthorID   string
 	AuthorName string
 	AuthorBot  bool
+	Model      string
+	Previous   string
 }
 
 // The work of a subagent once it ended: the task it was handed, what it answered, and its own session
@@ -227,7 +229,8 @@ func (m MemoryProvider) bind() (*binding, error) {
 					return nil, nil
 				}
 				return nil, m.Turn(ctx, asked.GetSession(), MemoryTurn{Number: int(asked.GetNumber()), Message: asked.GetMessage(),
-					AuthorID: asked.GetAuthorId(), AuthorName: asked.GetAuthorName(), AuthorBot: asked.GetAuthorBot()})
+					AuthorID: asked.GetAuthorId(), AuthorName: asked.GetAuthorName(), AuthorBot: asked.GetAuthorBot(), Model: asked.GetModel(),
+					Previous: asked.GetPreviousMessage()})
 			case *protocolv1.MemoryQueue:
 				if m.Queue == nil {
 					return nil, nil

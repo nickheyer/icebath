@@ -59,6 +59,7 @@ func expiringAre(t *testing.T, st *store, ids []string, want ...string) {
 // it is no sweep's marker, and a walk of a chain that starts at it moves on to the next generation, which a create may then use. A live id
 // is refused as an existing session, a free id passes, and a walk without a chain or from below zero is refused
 func TestDeletedIDIsNeverRecreatedAfterTheHorizon(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	live := authoritySession(t, st)
@@ -106,6 +107,7 @@ func TestDeletedIDIsNeverRecreatedAfterTheHorizon(t *testing.T) {
 // create and for a walk, and it is no longer an expiring retirement. A walk that binds its successor makes the markers it passed
 // permanent, so they never age out, and refuses to bind when a passed generation lost its marker since the walk
 func TestSweptFenceAgesOut(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	retiredMarker(t, st, "swept", now(), true)
@@ -174,6 +176,7 @@ func TestSweptFenceAgesOut(t *testing.T) {
 // and the retired copy answers it, while a new request and another request id move on to the next generation. The deleted id is never
 // made again
 func TestReplayFromATombstone(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	epoch := begunEpoch(t, st, "replay")
@@ -209,6 +212,7 @@ func TestReplayFromATombstone(t *testing.T) {
 // A mutation receipt is found by its sender, session and request id alone, whatever change it answered, and an identity that is not an
 // identity text is refused as invalid_params before the store is read
 func TestHasMutationReceiptFindsTheIdentity(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	session := authoritySession(t, st)
@@ -242,6 +246,7 @@ func TestHasMutationReceiptFindsTheIdentity(t *testing.T) {
 // A delete that keeps pins is refused as session_pinned when any session its walk reaches is pinned, also a delegated session the named
 // one does not show, and passes once no target is pinned. The footprint of the delete names the same targets, the named session first
 func TestKeptPinsRefuseTheWholeWalk(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	parent := authoritySession(t, st)
@@ -279,6 +284,7 @@ func TestKeptPinsRefuseTheWholeWalk(t *testing.T) {
 // pinned though the named session is not, because the walk from the tip reaches the segment; a walk with no pin passes (upstream
 // test_keep_pinned_delete_refuses_when_any_walked_row_is_pinned)
 func TestKeptPinsReachAnEarlierSegment(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	walkSession(t, st, "k-root", "", "", sessions.EndCompression)

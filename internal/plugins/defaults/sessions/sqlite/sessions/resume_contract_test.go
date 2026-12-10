@@ -12,6 +12,7 @@ import (
 // platform id, the reasoning and finish reason of a reply and the tool of a result, each row with its id and version (upstream
 // test_read_conversation_projection_policy, the sidecars Icebath stores)
 func TestConversationReplaysWhatTheRowsStore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	ask := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first ask", Sent: "first ask [exact api bytes]", PlatformId: "tg-1"}
 	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "final", Reasoning: "why", FinishReason: "stop",
@@ -47,6 +48,7 @@ func TestConversationReplaysWhatTheRowsStore(t *testing.T) {
 // not at all (upstream test_latest_conversation_boundary_is_the_peer_generation and
 // test_latest_conversation_boundary_reads_the_counter_the_end_transition_advances)
 func TestConversationGenerationFollowsTheEndsOfAChat(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := pruneOwned(t)
 	exec := storeExec(t, st)

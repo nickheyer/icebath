@@ -13,6 +13,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -43,10 +45,14 @@ type steer struct {
 	from    origin
 	// Spoken in voice mode, so sent on as the next message it runs on the voice mode model
 	voice bool
+	// The person cut a spoken reply off before it, so the session's own agent reads that note before the text
+	cut bool
 	// Record of the user's steer in the store until it is read, so a restart sends it on as a message
 	admission string
 	// Id the chat app the user wrote in knows the steer by, empty for one typed in a window
 	platform string
+	// Who wrote it and in what words besides its text, zero for the person at a window
+	byline
 	// Subagent the user's steer is for, nil for the session's own agent and every subagent under it
 	to *child
 	// Subagents the user's steer went to as well, and the names of those that read it
@@ -65,7 +71,20 @@ const steeredReply = "steered"
 // The user's steer as the message it is sent as when no step of the reply reads it, in its place among what they sent, for the person
 // who asked in the turn it joined
 func (s *steer) queued(asker approvals.Asker) queued {
-	return queued{text: s.text, display: s.display, voice: s.voice, admission: s.admission, seq: s.seq, platform: s.platform, asker: asker}
+	q := queued{text: s.words(), display: s.display, voice: s.voice, admission: s.admission, seq: s.seq, platform: s.platform, asker: asker,
+		byline: s.byline}
+	if s.cut {
+		q.display = cmp.Or(s.display, s.text)
+	}
+	return q
+}
+
+// The text of the user's steer as the session's own agent reads it, after the note that the person cut a spoken reply off when they did
+func (s *steer) words() string {
+	if s.cut {
+		return speechInterrupted + "\n\n" + s.text
+	}
+	return s.text
 }
 
 // Next number in the order of what the session's queue and steering hold, r.mu held
@@ -132,7 +151,7 @@ func (a *Agent) kick(r *run) error {
 // Holds what waits in the queue out of line for the reason, until the user sends another message or sends them from the queue: what
 // they sent, or everything while the account of the provider given ran out, which a hold of theirs never replaces. Nothing when nothing the
 // hold is for waits, r.mu held
-func (r *run) hold(reason, provider string) {
+func (r *run) holdQueue(reason, provider string) {
 	if r.heldOn != "" && provider == "" {
 		return
 	}
@@ -190,15 +209,19 @@ func (c *child) under(r *run) bool {
 }
 
 // Sends the user's guidance to the reply running, read at the next step of the session's own agent and of every subagent running under
-// it. The sender is the chat id of the person who sent it, empty for a window, a run or an agent. false when no reply runs, the guidance
-// not taken
-func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, platform, sender string) bool {
+// it. The sender is the chat id of the person who sent it, empty for a window, a run or an agent. false when no reply runs or a stop of it
+// is pending, as no step of it is taken any more, the guidance not taken
+func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, platform, sender string, by byline) bool {
 	r.mu.Lock()
-	if !r.busy || r.child != nil {
+	if !r.busy || r.child != nil || r.halt != "" {
 		r.mu.Unlock()
 		return false
 	}
-	s := &steer{seq: r.next(), text: text, from: fromPerson, voice: voice, admission: a.admit(r, text), platform: platform}
+	// The note of a spoken reply the person cut off goes with the next of their messages the agent reads. A chat app's message shows as
+	// its user wrote it
+	s := &steer{seq: r.next(), text: text, display: by.written, from: fromPerson, voice: voice, cut: r.cut, admission: a.admit(r, text, by),
+		platform: platform, byline: by}
+	r.cut = false
 	r.steering = append(r.steering, s)
 	r.joined(sender)
 	// A long tool hands its work to the background, so the agent reads the guidance sooner
@@ -217,18 +240,17 @@ func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, p
 // unattended one icebath started, and a turn that carries another sender's message too has no single person who asked, so only the
 // approvers answer its prompts
 func (r *run) joined(sender string) {
+	// A turn a person's message joined answers them, so what it does from here on shows, however icebath started it (muted.go)
+	r.unmute()
 	r.started = ""
 	if r.asker.ID != sender {
 		r.asker.ID, r.asker.Name = "", ""
 	}
 }
 
-// Start of what a person whose message the reply running reads at its next step is told
-const steeredLead = "The agent reads your message at its next step: "
-
 // Told a person whose message the reply running reads at its next step
 func steeredNote(text string) string {
-	return steeredLead + "“" + strs.Line(text) + "”."
+	return agentlaunch.Steered + "“" + strs.Line(text) + "”."
 }
 
 // Gives the subagent its copy of the user's steer at the session's own agent, once and while the session's agent has not read it yet;
@@ -280,7 +302,7 @@ func (c *child) take(s *steer) bool {
 // then. Why it was not taken when it was not
 func (a *Agent) steerOne(r *run, c *child, text string) (bool, string) {
 	r.mu.Lock()
-	s := &steer{seq: r.next(), text: text, from: fromPerson, to: c, admission: a.admit(r, text)}
+	s := &steer{seq: r.next(), text: text, from: fromPerson, to: c, admission: a.admit(r, text, byline{})}
 	r.steering = append(r.steering, s)
 	r.publishQueue()
 	r.mu.Unlock()
@@ -303,11 +325,14 @@ func (a *Agent) steerOne(r *run, c *child, text string) (bool, string) {
 
 // Whether guidance waits for the agent's next step that an answer it just gave waits for: at the session's own agent the user's for every
 // agent, at a subagent what the user or the agent that delegated sent and did not take back. A note of icebath's, such as that the idle
-// limit nears, never holds an answer back
+// limit nears, never holds an answer back, and nothing does once a stop of the agent's reply is pending, as no step reads it any more
 func (r *run) guided() bool {
 	r.mu.Lock()
 	c := r.child
 	waiting := slices.Clone(r.steering)
+	if r.halt != "" {
+		waiting = nil
+	}
 	r.mu.Unlock()
 	for _, s := range waiting {
 		switch {
@@ -336,9 +361,14 @@ func (a *Agent) steered(store sessions.Store, r *run) (bool, error) {
 
 // Delivers the guidance waiting at the agent as messages where it stands in its session: the user's steers at the session's own agent
 // with the subagents named that got them too. At a subagent what the user sent it, what the agent that delegated to it sent and what
-// icebath notes. The messages it stored, those stored before a failure with it
+// icebath notes. The messages it stored, those stored before a failure with it. Nothing once a stop of the agent's reply is pending: the
+// guidance waits for the reply's end, which holds it or sends it on (unsteered, closeSteering)
 func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Message, error) {
 	r.mu.Lock()
+	if r.halt != "" {
+		r.mu.Unlock()
+		return nil, nil
+	}
 	c := r.child
 	var due []*steer
 	r.steering = slices.DeleteFunc(r.steering, func(s *steer) bool {
@@ -395,7 +425,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 					"you included:\n"+text)
 			}
 		default:
-			typed, said = append(typed, s.text), append(said, s)
+			typed, said = append(typed, s.words()), append(said, s)
 			if c == nil {
 				if s.admission != "" {
 					inputs = append(inputs, s.admission)
@@ -435,7 +465,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 		if c == nil && refer != nil {
 			// What the @ references of the user's own words attach goes with them as with a message of theirs. Guidance whose references
 			// take more of the window than a message may goes without, the user told why
-			added, kept, err := refer(shown)
+			added, kept, err := refer(strings.Join(referable(due), "\n\n"))
 			if err != nil {
 				a.tell(r, "⚠ "+err.Error())
 			} else if added != "" {
@@ -622,6 +652,22 @@ func texts(steers []*steer) []string {
 	return out
 }
 
+// What of each of the user's own steers its @ references attach from: the words a chat app's user typed alone, never what the chat put
+// above them such as other members' messages or the message answered, and all a window's user wrote
+func referable(steers []*steer) []string {
+	out := make([]string, 0, len(steers))
+	for _, s := range steers {
+		switch {
+		case s.from != fromPerson || s.of != nil:
+		case !s.chat:
+			out = append(out, cmp.Or(s.display, s.text))
+		case s.typed != "":
+			out = append(out, s.typed)
+		}
+	}
+	return out
+}
+
 // Tells the session the subagent read the user's steer: among those that read it in its queue, and once it is the one the steer was
 // for, out of the queue with a note saying so. Passed says the input of the steer passed to the claim of the running turn, whose
 // settlement decides it, and otherwise the input leaves the queue.
@@ -691,27 +737,74 @@ func (c *child) closeSteering() string {
 	return strings.TrimSpace(strings.Join(late, "\n"))
 }
 
+// Why the user's messages wait in the queue once they stopped the reply before the agent read their guidance, as the session says it
+// after "held because"
+const heldStop = "you stopped the reply"
+
 // Sends the user's guidance the reply ended before the session's own agent read on as the next message, in its place among what the
-// person sent, and says so; r.mu held
+// person sent, and says so: their steers, and their corrections that no step took again. Once the person stopped the reply themselves it
+// waits in the queue held instead, with the rest of what they sent, so no reply they did not ask for starts; r.mu held
 func (a *Agent) unsteered(r *run) {
-	moved := 0
+	var left []*steer
 	r.steering = slices.DeleteFunc(r.steering, func(s *steer) bool {
 		if s.to != nil {
 			return false
 		}
-		r.place(s.queued(r.asker))
-		moved++
+		left = append(left, s)
 		return true
 	})
-	if moved == 0 {
+	if r.redirect != nil {
+		left = append(left, r.redirect.parts...)
+		r.redirect = nil
+	}
+	if len(left) == 0 {
+		return
+	}
+	for _, s := range left {
+		r.place(s.queued(r.asker))
+	}
+	if r.halt == hooks.StopAsked {
+		// A hold for an account that ran out keeps everything back already
+		if r.heldOn == "" {
+			r.holdQueue(heldStop, "")
+		} else {
+			r.publishQueue()
+		}
+		if len(left) == 1 {
+			a.notify(r, "You stopped the reply before the agent read your message, so it waits in the queue. Send another message or /queue "+
+				"send to send it.")
+			return
+		}
+		a.notify(r, fmt.Sprintf("You stopped the reply before the agent read your %d messages, so they wait in the queue. Send another "+
+			"message or /queue send to send them.", len(left)))
 		return
 	}
 	r.publishQueue()
-	if moved == 1 {
+	if len(left) == 1 {
 		a.notify(r, "The reply ended before the agent read your message, so it is sent as your next one.")
 		return
 	}
-	a.notify(r, fmt.Sprintf("The reply ended before the agent read your %d messages, so they are sent next.", moved))
+	a.notify(r, fmt.Sprintf("The reply ended before the agent read your %d messages, so they are sent next.", len(left)))
+}
+
+// leftover returns the person's guidance at the session's own agent that no step read, in the order they sent it, one text to a line: the
+// steers and the corrections the turn that ended left, for its result. Empty when none waits; r.mu held
+func (r *run) leftover() string {
+	var left []*steer
+	for _, s := range r.steering {
+		if s.from == fromPerson && s.of == nil && s.to == nil {
+			left = append(left, s)
+		}
+	}
+	if r.redirect != nil {
+		left = append(left, r.redirect.parts...)
+	}
+	slices.SortFunc(left, func(x, y *steer) int { return cmp.Compare(x.seq, y.seq) })
+	lines := make([]string, len(left))
+	for i, s := range left {
+		lines[i] = s.text
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Guidance as the model is sent it, inside the marks the prompt names as the only text mid turn that is the user's own

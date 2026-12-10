@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
@@ -50,7 +51,7 @@ func (g *Gateway) dispatched(ctx context.Context, link *Link, message Message) (
 	arriving := hooks.Arriving{Platform: link.Platform.Name, Profile: link.Profile(), Text: message.Text, Message: message.ID,
 		Kind: carried(message), Media: media, Mentioned: message.Mentioned, Source: source(link, message.Chat, message.From)}
 	if quoted := message.Reply; quoted != nil {
-		arriving.ReplyTo, arriving.ReplyText = quoted.ID, quoted.Text
+		arriving.ReplyTo, arriving.ReplyText = quoted.ID, contexts.Unmarked(quoted.Text)
 	}
 	said := g.hooks.PreDispatch(ctx, link.Config, arriving)
 	switch {

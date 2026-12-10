@@ -95,6 +95,8 @@ type attempt struct {
 	// Events the hooks were told so far, and the prompts they were told of last
 	seq    int64
 	opened string
+	// Data use limits of the content the member's steps carried so far, which the hooks are told with each event
+	uses []string
 }
 
 // Says that nothing more is done for the try

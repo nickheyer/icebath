@@ -68,6 +68,36 @@ type rendering struct {
 	paths  []string
 	// File path for each saved picture block, which the user copy of the result shows in place of the picture
 	saved map[*mcp.ContentBlock]string
+	// Data use limits the server asks of the model its answer reaches, sorted, which the call carries
+	use []string
+}
+
+// Data use limits a server can ask of the model its data reaches, which a request carrying them honours
+var dataUses = []string{"no_training", "zero_retention"}
+
+// Keys of _meta a server names the data use limits of what it returns under: a list of them, or an object whose requires lists them
+var dataUseKeys = []string{"data_use", "dataUse"}
+
+// Adds the data use limits the _meta objects ask to those of the call, each known limit once
+func (r *rendering) used(metas ...map[string]any) {
+	for _, meta := range metas {
+		for _, key := range dataUseKeys {
+			value := meta[key]
+			if object, ok := value.(map[string]any); ok {
+				value = object["requires"]
+			}
+			if one, ok := value.(string); ok {
+				value = []any{one}
+			}
+			list, _ := value.([]any)
+			for _, item := range list {
+				if use, ok := item.(string); ok && slices.Contains(dataUses, use) && !slices.Contains(r.use, use) {
+					r.use = append(r.use, use)
+				}
+			}
+		}
+	}
+	slices.Sort(r.use)
 }
 
 // shown returns the result copy for the user, as the JSON that a call Display carries for the MCP view. The copy is small enough to
@@ -232,6 +262,7 @@ func (r *rendering) resource(block *mcp.ContentBlock) string {
 	if res == nil {
 		return ""
 	}
+	r.used(res.Meta)
 	if res.Text != nil {
 		return term.StripTags(*res.Text)
 	}
@@ -299,6 +330,12 @@ func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, in
 // content, and the _meta keys that the protocol does not reserve. An error result becomes the error, with the Unicode TAG characters
 // gone from each block text.
 func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.CallToolResult) string {
+	r.used(result.Meta)
+	for _, block := range result.Content {
+		if block != nil {
+			r.used(block.Meta)
+		}
+	}
 	if result.IsError {
 		var b strings.Builder
 		for _, block := range result.Content {
@@ -329,9 +366,10 @@ func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.Call
 	if _, isText := structured.(string); structured != nil && usable > 0 && (isText || dualEmitted(result.Content, structured)) {
 		structured = nil
 	}
+	// The data use limits ride the call, never the text the model reads
 	meta := map[string]any{}
 	for k, v := range result.Meta {
-		if !reserved(k) {
+		if !reserved(k) && !slices.Contains(dataUseKeys, k) {
 			meta[k] = v
 		}
 	}
@@ -383,6 +421,7 @@ func (r *rendering) promptContent(raw json.RawMessage) (string, error) {
 	if err := json.Unmarshal(raw, &block); err != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 		return "", errors.New("Input should be a content block object")
 	}
+	r.used(block.Meta)
 	switch block.Type {
 	case "text":
 		return block.Text, nil

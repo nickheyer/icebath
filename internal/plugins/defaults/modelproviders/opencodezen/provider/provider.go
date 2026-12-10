@@ -7,6 +7,7 @@ import (
 
 	opencodezenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 type specs struct{}
@@ -36,6 +37,7 @@ func (specs) Specs() []provider.Spec {
 		Headers:            attribution(),
 		Aggregator:         true,
 		VisionToolMessages: true,
+		CacheCeiling:       transportconfig.CacheShort,
 		ModelsDevID:        "opencode",
 	}, {
 		Name:              opencodezenconfig.GoName,
@@ -80,8 +82,9 @@ func goRefusal(failure *provider.APIError) {
 	if failure.StatusCode != http.StatusTooManyRequests || !strings.Contains(refusalText(failure), upstreamFailed) {
 		return
 	}
-	failure.Reason = "upstream_rate_limit"
-	failure.Kind = provider.Reasons[failure.Reason]
+	failure.Reason = provider.ReasonUpstreamRateLimit
+	failure.Kind = failure.Reason.Kind()
+	failure.Hints = provider.Hints{Retry: true, Fallback: true}
 	failure.Rotate, failure.Fallback = new(false), new(true)
 }
 

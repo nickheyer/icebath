@@ -167,7 +167,7 @@ func TestSanitizePairsKeepsTheStampsOfAReplyItStrips(t *testing.T) {
 
 // A compaction carries the stamps of the results it dropped, and drops the early trim runway, also one a prune left waiting to be stored
 func TestFinishCarriesTheStampsAndDropsTheRunway(t *testing.T) {
-	c := &compressor{pruneRearm: 10, pendingRearm: 20, reclaimed: "prune:nothing_eligible"}
+	c := &compressor{pruneRearm: contexts.Sized{Tokens: 10}, pendingRearm: contexts.Sized{Tokens: 20}, reclaimed: "prune:nothing_eligible"}
 	given := []*sessionsv1.Message{
 		userMessage(1, "u1", "go"),
 		{Id: 2, Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "looking"},
@@ -178,8 +178,8 @@ func TestFinishCarriesTheStampsAndDropsTheRunway(t *testing.T) {
 	if len(out) != 3 || !slices.Equal(out[1].GetAbsorbedIds(), []int64{3}) {
 		t.Fatalf("the compaction left %v", out)
 	}
-	if c.pruneRearm != 0 || c.pendingRearm != 0 || c.reclaimed != "" || c.compressions != 1 {
-		t.Errorf("the compaction left the runway %d, the waiting runway %d, the warning %q and %d compressions", c.pruneRearm, c.pendingRearm,
+	if c.pruneRearm != (contexts.Sized{}) || c.pendingRearm != (contexts.Sized{}) || c.reclaimed != "" || c.compressions != 1 {
+		t.Errorf("the compaction left the runway %v, the waiting runway %v, the warning %q and %d compressions", c.pruneRearm, c.pendingRearm,
 			c.reclaimed, c.compressions)
 	}
 }

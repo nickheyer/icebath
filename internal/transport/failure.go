@@ -3,21 +3,16 @@ package transport
 import (
 	"cmp"
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -73,10 +68,13 @@ func (e *StreamError) Error() string {
 	return text
 }
 
-// CodeNotJSON and CodeEmptyFrame are the error codes for a stream frame that wasn't JSON and for an empty stream frame
+// CodeNotJSON and CodeEmptyFrame are the error codes for a stream frame that wasn't JSON and for an empty stream frame. CodePromptBlocked is
+// the code of a stream error a wire returns when the provider's safety filter blocked the prompt and sent no reply, with the block's reason
+// as its message
 const (
-	CodeNotJSON    = "provider_stream_non_json_data"
-	CodeEmptyFrame = "provider_stream_empty_frame"
+	CodeNotJSON       = "provider_stream_non_json_data"
+	CodeEmptyFrame    = "provider_stream_empty_frame"
+	CodePromptBlocked = "prompt_blocked"
 )
 
 // FrameError returns the error for a stream frame that the decoder refused or that was empty. The frame's text is masked whatever the
@@ -238,9 +236,13 @@ type Refused struct {
 	// Sent is the request body that went out, or nil when the wire does not keep it. When the provider refuses a field that the body did not
 	// carry, the provider's own server added that field
 	Sent map[string]any
+	// Known is what is known of the request's model on its route, which tells a 404 for a bare model id the catalog lists only under a
+	// vendor prefix from a wrong address. It is nil when the wire knows nothing of the model
+	Known *Model
 }
 
-// HTTP returns the error for a request the provider refused, with the status and the whole body.
+// HTTP returns the error for a request the provider refused, with the status and the whole body. The whole body is read with its message,
+// as a provider's code, type and param say what its words may not
 func (r Refused) HTTP(status int, body []byte, header http.Header) *provider.APIError {
 	text := strings.ToValidUTF8(string(body), "�")
 	raw := fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(text))
@@ -251,15 +253,15 @@ func (r Refused) HTTP(status int, body []byte, header http.Header) *provider.API
 	} else if strings.TrimSpace(text) == "" {
 		raw = fmt.Sprintf("HTTP %d: %s", status, http.StatusText(status))
 	}
-	return r.classify(status, text, header, errors.New(raw), raw)
+	return r.classify(status, text, header, errors.New(raw), raw, true)
 }
 
 // Stream returns the error for a provider error inside a stream
 func (r Refused) Stream(err *StreamError) *provider.APIError {
 	encoded, _ := json.Marshal(err.Body)
-	failure := r.classify(err.Status, string(encoded), err.Header, err, err.Error())
+	failure := r.classify(err.Status, string(encoded), err.Header, err, err.Error(), false)
 	if failure.Message == "" {
-		failure.Message = err.Error()
+		failure.Message = strs.Head(err.Error(), messageLimit)
 	}
 	return failure
 }
@@ -271,54 +273,17 @@ func (r Refused) Transport(ctx context.Context, err error) error {
 		return ctx.Err()
 	}
 	if refusal, ok := errors.AsType[*Refusal](err); ok {
-		return &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: provider.ErrInvalidRequest, Message: refusal.Message, Err: err,
-			Own: true, Retry: new(bool)}
+		return &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: vFormat.reason.Kind(), Reason: vFormat.reason,
+			Hints: vFormat.hints, Message: refusal.Message, Err: err, Own: true}
 	}
-	return r.classify(0, "", nil, err, err.Error())
+	return r.classify(0, "", nil, err, err.Error(), false)
 }
 
 // Empty returns the error for a reply that came back empty, with the given message
 func (r Refused) Empty(message string, err error) *provider.APIError {
-	failure := &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: provider.ErrEmptyResponse, Message: message, Err: err, Own: true}
-	r.classified(failure)
-	return failure
-}
-
-// classified hands a failure to the kind's own reading of a refusal, then to the request's, each able to change what the wire does about it
-func (r Refused) classified(failure *provider.APIError) {
-	if r.Spec.Classify != nil {
-		r.Spec.Classify(failure)
-	}
-	if r.Classify != nil {
-		r.Classify(failure)
-	}
-}
-
-func (r Refused) classify(status int, body string, header http.Header, err error, raw string) *provider.APIError {
-	payload := object(body)
-	if status == 0 {
-		status = bodyStatus(payload)
-	}
-	c := &classing{status: status, body: payload, header: header, err: err, provider: strings.ToLower(cmp.Or(r.Route.Spec, r.Route.Provider)), sent: r.Sent,
-		message: messageOf(strings.ToLower(raw), payload, body), code: strings.ToLower(errorCode(payload))}
-	kind := c.kind()
-	message := extracted(raw, payload)
-	own := watched(err)
-	if timeout, ok := Summary(err, r.Route.Provider); ok && status == 0 && !watched(err) {
-		message, own = timeout, true
-	}
-	if kind == provider.ErrAuth && !r.owns() {
-		message += ". The request went to " + shownHost(r.Route)
-	}
-	if r.Spec.RejectionHint != nil {
-		if hint := r.Spec.RejectionHint(status, r.Route.BaseURL, message); len(hint) > 0 {
-			message += "\n" + strings.Join(hint, "\n")
-		}
-	}
-	now := time.Now()
-	failure := &provider.APIError{Provider: r.Route.Provider, Model: r.Model, StatusCode: status, Message: message, Kind: kind, Err: err,
-		Body: payload, Type: fmt.Sprintf("%T", err), Code: errorCode(payload), Own: own, RetryAfter: c.reset(now),
-		WindowOpen: provider.UnifiedOf(header, now).Open}
+	v := verdictOf(provider.ReasonEmpty)
+	failure := &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: v.reason.Kind(), Reason: v.reason, Hints: v.hints,
+		Message: message, Err: err, Own: true}
 	r.classified(failure)
 	return failure
 }
@@ -349,25 +314,10 @@ func (r Refused) owns() bool {
 			return true
 		}
 	}
-	return r.Spec.BaseURL == ""
-}
-
-// retryAfterValue returns the wait in a body's retry_after field: seconds as a number or as text, or a date
-func retryAfterValue(v any) (time.Duration, bool) {
-	switch n := v.(type) {
-	case float64:
-		if !(n >= 0) {
-			return 0, false
-		}
-		// A wait longer than a duration holds is the longest one, never a wrapped count
-		if n*float64(time.Second) >= math.MaxInt64 {
-			return time.Duration(math.MaxInt64), true
-		}
-		return time.Duration(n * float64(time.Second)), true
-	case string:
-		return httpx.RetryAfter(n)
+	if r.Spec.Claims != nil && r.Spec.Claims(r.Route.BaseURL) {
+		return true
 	}
-	return 0, false
+	return r.Spec.BaseURL == ""
 }
 
 func errorObject(body map[string]any) map[string]any {
@@ -393,13 +343,13 @@ func messages(body map[string]any) []string {
 	if body == nil {
 		return nil
 	}
-	out := []string{scalar(errorObject(body)["message"]), scalar(body["message"]), scalar(body["errorMessage"])}
+	out := []string{Text(errorObject(body)["message"]), Text(body["message"]), Text(body["errorMessage"])}
 	if args, ok := body["errorArgs"].(map[string]any); ok {
-		out = append(out, scalar(args["reason"]))
+		out = append(out, Text(args["reason"]))
 	}
 	switch detail := body["detail"].(type) {
 	case map[string]any:
-		out = append(out, scalar(detail["message"]))
+		out = append(out, Text(detail["message"]))
 	case string:
 		out = append(out, detail)
 	}
@@ -457,10 +407,13 @@ func codeOf(payload map[string]any, keys []string, nested bool) string {
 	}
 	if inner, ok := payload["error"].(map[string]any); ok {
 		code := inner["code"]
-		if code == nil || code == "" {
+		if !truthy(code) {
 			code = inner["type"]
 		}
-		if _, text := code.(string); !text && inner["status"] != nil {
+		if !truthy(code) {
+			code = ""
+		}
+		if _, text := code.(string); !text && truthy(inner["status"]) {
 			code = inner["status"]
 		}
 		if s, ok := code.(string); ok && strings.TrimSpace(s) != "" && strings.TrimSpace(s) != "400" {
@@ -474,7 +427,7 @@ func codeOf(payload map[string]any, keys []string, nested bool) string {
 	}
 	for _, key := range keys {
 		value := payload[key]
-		if value == nil || value == "" || value == false {
+		if !truthy(value) {
 			continue
 		}
 		text := ""
@@ -482,7 +435,11 @@ func codeOf(payload map[string]any, keys []string, nested bool) string {
 		case string:
 			text = strings.TrimSpace(t)
 		case float64:
-			text = strconv.FormatFloat(t, 'f', -1, 64)
+			if t == math.Trunc(t) && !math.IsInf(t, 0) {
+				text = strconv.FormatFloat(t, 'f', -1, 64)
+			}
+		case bool:
+			text = "True"
 		}
 		if text != "" && text != "400" {
 			return text
@@ -497,7 +454,8 @@ func watched(err error) bool {
 	_, stalled := errors.AsType[*StallError](err)
 	_, quiet := errors.AsType[*QuietError](err)
 	_, capped := errors.AsType[*LifetimeError](err)
-	return stalled || quiet || capped
+	_, cut := errors.AsType[*CutError](err)
+	return stalled || quiet || capped || cut
 }
 
 // Summary returns a line with the request's timeout phase and the setting to raise, or false for another error
@@ -572,465 +530,4 @@ func Timed(err error, phase string) error {
 		phase = found
 	}
 	return &TimeoutError{Phase: phase, Err: err}
-}
-
-// classing is the data that the classifier reads from one request's refusal
-type classing struct {
-	status   int
-	body     map[string]any
-	header   http.Header
-	err      error
-	provider string
-	sent     map[string]any
-	message  string
-	code     string
-}
-
-func (c *classing) has(patterns []string) bool {
-	return containsAny(c.message, patterns...)
-}
-
-// containsAny reports whether the text contains any of the phrases.
-func containsAny(text string, phrases ...string) bool {
-	for _, phrase := range phrases {
-		if strings.Contains(text, phrase) {
-			return true
-		}
-	}
-	return false
-}
-
-// Kind of the refusal: the provider's special cases, then its status, its error code, its message, and how its connection failed
-func (c *classing) kind() provider.ErrorKind {
-	if c.err != nil && errors.Is(c.err, context.Canceled) {
-		return provider.ErrUnknown
-	}
-	for _, stage := range []func() (provider.ErrorKind, bool){c.special, c.byStatus, c.byCode, c.byMessage, c.byTransport} {
-		if kind, ok := stage(); ok {
-			return kind
-		}
-	}
-	return provider.ErrUnknown
-}
-
-func (c *classing) special() (provider.ErrorKind, bool) {
-	msg, status := c.message, c.status
-	switch {
-	case c.code == "data_policy_denied":
-		return provider.ErrInvalidRequest, true
-	case c.has(contentPolicyBlocked):
-		return provider.ErrContentFilter, true
-	case c.has(accountPolicyBlock):
-		return provider.ErrInvalidRequest, true
-	case c.codexMaskedReplay():
-		return provider.ErrInvalidRequest, true
-	case status == 400 && (c.code == "thinking_signature_invalid" || strings.Contains(msg, "thinking_signature_invalid")):
-		return provider.ErrInvalidRequest, true
-	case status == 400 && strings.Contains(msg, "thinking") && (containsAny(msg, "signature", "cannot be modified", "must remain as") ||
-		strings.Contains(msg, "redacted_thinking") && strings.Contains(msg, "invalid")):
-		return provider.ErrInvalidRequest, true
-	case status == 429 && strings.Contains(msg, "extra usage") && strings.Contains(msg, "long context"):
-		return provider.ErrContextOverflow, true
-	case status == 400 && strings.Contains(msg, "long context beta") && strings.Contains(msg, "yet available"):
-		return provider.ErrInvalidRequest, true
-	case status == 400 && c.grammar() && !strings.Contains(msg, noUserQuery):
-		return provider.ErrInvalidRequest, true
-	case strings.Contains(msg, "do not have an active") && strings.Contains(msg, "subscription"),
-		strings.Contains(msg, "out of available resources") && containsAny(msg, "subscription", "your plan"):
-		return provider.ErrAuth, true
-	}
-	return "", false
-}
-
-// A llama.cpp server that couldn't turn the request's schema into a grammar
-func (c *classing) grammar() bool {
-	msg := c.message
-	return strings.Contains(msg, "error parsing grammar") || strings.Contains(msg, "json-schema-to-grammar") ||
-		strings.Contains(msg, "unable to generate parser") && strings.Contains(msg, "template") ||
-		strings.Contains(msg, "invalid json schema") && strings.Contains(msg, "regex lookaround") && strings.Contains(msg, "not supported")
-}
-
-// codexMaskedReplay reports whether the openai provider refused a replayed item with content that the provider masked
-func (c *classing) codexMaskedReplay() bool {
-	if c.provider != "openai" || c.status != 0 && c.status != 400 {
-		return false
-	}
-	if detail, _ := c.body["detail"].(string); strings.ToLower(strings.TrimSpace(detail)) == "unsupported content type" ||
-		len(c.body) == 0 && strings.Contains(c.message, "unsupported content type") && strings.Contains(c.message, "detail") {
-		return true
-	}
-	bodyMessage := ""
-	for _, candidate := range messages(c.body) {
-		if candidate != "" {
-			bodyMessage = strings.ToLower(strings.TrimSpace(candidate))
-			break
-		}
-	}
-	return c.code == "invalid_prompt" && bodyMessage == "request blocked." || strings.TrimSpace(c.message) == "invalid_prompt: request blocked."
-}
-
-func (c *classing) byStatus() (provider.ErrorKind, bool) {
-	switch status := c.status; {
-	case status == 0:
-		return "", false
-	case status == 400:
-		return c.bad(), true
-	case status == 401:
-		return provider.ErrAuth, true
-	case status == 402:
-		return c.payment(), true
-	case status == 403:
-		switch {
-		case c.code == "upstream_unavailable":
-			return provider.ErrServer, true
-		case c.provider == "xai" && c.code == xaiSpendingLimit || c.has(append([]string{"key limit exceeded", "spending limit"}, billing...)):
-			return provider.ErrQuota, true
-		}
-		return provider.ErrAuth, true
-	case status == 404:
-		switch {
-		case billingCodes[c.code] || c.has(billing):
-			return provider.ErrQuota, true
-		case c.has(policyBlocked):
-			return provider.ErrInvalidRequest, true
-		case c.has(modelNotFound):
-			return provider.ErrModelNotFound, true
-		}
-		return provider.ErrUnknown, true
-	case status == 408:
-		return provider.ErrNetwork, true
-	case status == 413:
-		return provider.ErrContextOverflow, true
-	case status == 422:
-		return provider.ErrInvalidRequest, true
-	case status == 429:
-		return c.limited(), true
-	case status == 500 || status == 502:
-		if (c.has(requestValidation) || c.code == "unknown_parameter" || c.code == "unsupported_parameter" || c.code == "invalid_request_error") &&
-			!c.injected() {
-			return provider.ErrInvalidRequest, true
-		}
-		if kind, ok := c.overflowing(); ok {
-			return kind, true
-		}
-		return provider.ErrServer, true
-	case status == 503 || status == 529:
-		if kind, ok := c.overflowing(); ok {
-			return kind, true
-		}
-		return provider.ErrServer, true
-	case status >= 400 && status < 500:
-		return provider.ErrInvalidRequest, true
-	case status >= 500 && status < 600:
-		return provider.ErrServer, true
-	}
-	return "", false
-}
-
-// A server error that is an empty reply, a full memory or a context overflow underneath
-func (c *classing) overflowing() (provider.ErrorKind, bool) {
-	switch {
-	case c.has(emptyResponse), c.has(memoryCeiling):
-		return provider.ErrServer, true
-	case c.has(contextOverflow):
-		return provider.ErrContextOverflow, true
-	}
-	return "", false
-}
-
-func (c *classing) bad() provider.ErrorKind {
-	msg := c.message
-	switch {
-	case c.has(multimodalTool), c.has(imageCorrupt), c.has(imageTooLarge):
-		return provider.ErrInvalidRequest
-	case strings.Contains(msg, "model is not supported when using codex with a chatgpt account"):
-		return provider.ErrModelNotFound
-	case c.encrypted():
-		return provider.ErrInvalidRequest
-	case strings.Contains(msg, "reasoning is mandatory"):
-		return provider.ErrInvalidRequest
-	case c.injected():
-		return provider.ErrServer
-	case c.has(malformedArgs), c.has(roleAlternation), c.has(validation400), c.code == "unknown_parameter", c.code == "unsupported_parameter",
-		c.has(invalidBody), c.code == "invalid_request_body":
-		return provider.ErrInvalidRequest
-	case memoryCodes[c.code]:
-		return provider.ErrServer
-	}
-	if kind, ok := c.overflowing(); ok {
-		return kind
-	}
-	switch {
-	case c.has(policyBlocked):
-		return provider.ErrInvalidRequest
-	case c.has(modelNotFound):
-		return provider.ErrModelNotFound
-	case c.has(rateLimit):
-		return provider.ErrRateLimit
-	case c.has(billing):
-		return provider.ErrQuota
-	}
-	return provider.ErrInvalidRequest
-}
-
-// encrypted reports whether the refusal is about a replayed encrypted reasoning item
-func (c *classing) encrypted() bool {
-	msg := c.message
-	return c.code == "invalid_encrypted_content" || strings.Contains(msg, "invalid_encrypted_content") ||
-		strings.Contains(msg, "encrypted content for item") && strings.Contains(msg, "could not be verified") ||
-		strings.Contains(msg, "could not decrypt the provided encrypted_content") ||
-		strings.Contains(msg, "encrypted content could not be decrypted or parsed") ||
-		strings.Contains(msg, "encrypted_content") && strings.Contains(msg, "was not issued to this caller") ||
-		strings.Contains(msg, "conflicting authenticated continuation identities")
-}
-
-// injected reports whether the provider's own server added a parameter to the request and then refused it, which no change to the request
-// fixes: a refused prompt_cache_retention that the sent request did not carry
-func (c *classing) injected() bool {
-	if !strings.Contains(c.message, "prompt_cache_retention") || !c.has([]string{"not supported", "unsupported", "unknown", "unrecognized"}) {
-		return false
-	}
-	_, carried := c.sent["prompt_cache_retention"]
-	return !carried
-}
-
-// A 402: a usage limit that resets is a rate limit, anything else wants credit
-func (c *classing) payment() provider.ErrorKind {
-	if c.has(usageLimit) && c.has(usageLimitTransient) {
-		return provider.ErrRateLimit
-	}
-	return provider.ErrQuota
-}
-
-func (c *classing) limited() provider.ErrorKind {
-	switch {
-	case billingCodes[c.code]:
-		return provider.ErrQuota
-	case c.has(overloaded):
-		return provider.ErrServer
-	}
-	wall := c.code == "usage_limit_reached" || c.has(append(append([]string{"usage_limit_reached"}, usageLimit...), billing...))
-	if wall && !c.has(rateLimit) && !c.transient() {
-		return provider.ErrQuota
-	}
-	return provider.ErrRateLimit
-}
-
-// Whether a usage limit says when it lifts, so it is waited out rather than paid
-func (c *classing) transient() bool {
-	if c.has(usageLimitTransient) {
-		return true
-	}
-	for _, payload := range []map[string]any{c.body, errorObject(c.body)} {
-		for _, field := range resetFields {
-			if v, ok := payload[field]; ok && v != nil && v != "" {
-				return true
-			}
-		}
-	}
-	_, asked := provider.Wait(c.header, time.Now())
-	return asked
-}
-
-// Headers of Anthropic's plan windows on a refused answer: the status that says one refuses the account, the window that refuses it, and
-// when that window resets
-const (
-	unifiedStatus = "anthropic-ratelimit-unified-status"
-	unifiedClaim  = "anthropic-ratelimit-unified-representative-claim"
-	unifiedReset  = "anthropic-ratelimit-unified-reset"
-)
-
-// Plan windows that hold the whole account rather than one family of models, so a refusal in one lifts only when that window resets
-var accountWindows = []string{"five_hour", "seven_day"}
-
-// Header OpenRouter puts the reset of its limiter in on the refusal of a limit hit
-const rateLimitReset = "x-ratelimit-reset"
-
-// Wait until the refused request may go again, from the first source that states a reset ahead: what the refusal itself states (stated),
-// then the plan window refusing the account, which for an account-wide window replaces anything stated before it, then the windows the
-// headers state, then the account-wide windows when they block, then a wait the message names. 0 when nothing says
-func (c *classing) reset(now time.Time) time.Duration {
-	wait, found := c.stated(now)
-	if plan, whole, ok := planWindow(c.header, now); ok && (!found || whole) {
-		wait, found = plan, true
-	}
-	if !found {
-		wait, found = provider.Refill(c.header, now)
-	}
-	if unified := provider.UnifiedOf(c.header, now); !found && unified.Blocked && unified.Reset > 0 {
-		wait, found = unified.Reset, true
-	}
-	if !found {
-		wait, found = credentials.Delay(c.message)
-	}
-	// A reset stated as at once still lifts the limit then, so it is never read as a wait nothing stated
-	if found && wait == 0 {
-		return liftsNow
-	}
-	return wait
-}
-
-// Wait a refusal is given whose limit lifts at once: the least wait, as a wait of 0 says nothing stated when the limit lifts
-const liftsNow = time.Millisecond
-
-// Wait a refusal states, from the first source that states one, a moment already past counting as none: the body's reset moment
-// (resets_at, then reset_at), its relative reset (resets_in_seconds), the X-RateLimit-Reset an aggregator copied into the body, the wait
-// the headers ask for (retry-after-ms, then Retry-After), the body's retry_after, then the X-RateLimit-Reset header. Each body field is
-// read from the error object first, then from the top of the body
-func (c *classing) stated(now time.Time) (time.Duration, bool) {
-	payloads := []map[string]any{errorObject(c.body), c.body}
-	for _, payload := range payloads {
-		for _, field := range []string{"resets_at", "reset_at"} {
-			if at, ok := instant(payload[field]); ok && at.After(now) {
-				return at.Sub(now), true
-			}
-		}
-	}
-	for _, payload := range payloads {
-		if wait, ok := retryAfterValue(payload["resets_in_seconds"]); ok {
-			return wait, true
-		}
-	}
-	if wait, ok := provider.MetadataReset(c.body, now); ok && wait > 0 {
-		return wait, true
-	}
-	asked := c.header.Clone()
-	asked.Del(rateLimitReset)
-	if wait, ok := provider.Wait(asked, now); ok {
-		return wait, true
-	}
-	for _, payload := range payloads {
-		if wait, ok := retryAfterValue(payload["retry_after"]); ok {
-			return wait, true
-		}
-	}
-	if wait, ok := provider.ResetIn(c.header.Get(rateLimitReset), now); ok && wait > 0 {
-		return wait, true
-	}
-	return 0, false
-}
-
-// Wait until the plan window that refused the account resets, as Anthropic's unified headers name it, and whether that window holds the
-// whole account. false when the headers name no refusing window with a reset ahead
-func planWindow(header http.Header, now time.Time) (time.Duration, bool, bool) {
-	if strings.ToLower(strings.TrimSpace(header.Get(unifiedStatus))) != "rejected" {
-		return 0, false, false
-	}
-	at, ok := provider.Instant(header.Get(unifiedReset))
-	if !ok || !at.After(now) {
-		return 0, false, false
-	}
-	return at.Sub(now), slices.Contains(accountWindows, strings.ToLower(strings.TrimSpace(header.Get(unifiedClaim)))), true
-}
-
-// Moment a body's reset field names: epoch seconds, epoch milliseconds past 1e12 or an ISO 8601 time as provider.Instant reads them, or an
-// HTTP date
-func instant(value any) (time.Time, bool) {
-	switch v := value.(type) {
-	case float64:
-		return provider.Instant(strconv.FormatFloat(v, 'f', -1, 64))
-	case string:
-		if at, ok := provider.Instant(v); ok {
-			return at, true
-		}
-		if at, err := http.ParseTime(strings.TrimSpace(v)); err == nil {
-			return at, true
-		}
-	}
-	return time.Time{}, false
-}
-
-func (c *classing) byCode() (provider.ErrorKind, bool) {
-	switch code := c.code; {
-	case code == CodeNotJSON && strings.Contains(c.message, "request validation failed:"):
-		return provider.ErrInvalidRequest, true
-	case code == "resource_exhausted", code == "throttled", code == "rate_limit_exceeded", code == "rate_limit_error":
-		return provider.ErrRateLimit, true
-	case code == "model_not_found", code == "model_not_available", code == "invalid_model":
-		return provider.ErrModelNotFound, true
-	case code == "context_length_exceeded", code == "max_tokens_exceeded":
-		return provider.ErrContextOverflow, true
-	case code == "invalid_encrypted_content":
-		return provider.ErrInvalidRequest, true
-	case billingCodes[code]:
-		return provider.ErrQuota, true
-	case memoryCodes[code], code == "server_error", code == "unavailable", code == "internal", code == "api_error":
-		return provider.ErrServer, true
-	case code == "deadline_exceeded":
-		return provider.ErrNetwork, true
-	}
-	return "", false
-}
-
-func (c *classing) byMessage() (provider.ErrorKind, bool) {
-	switch {
-	case c.has(memoryCeiling):
-		return provider.ErrServer, true
-	case c.has(payloadTooLarge):
-		return provider.ErrContextOverflow, true
-	case c.has(roleAlternation), c.has(renderError), c.has(multimodalTool), c.has(imageCorrupt), c.has(imageTooLarge):
-		return provider.ErrInvalidRequest, true
-	case c.has(usageLimit):
-		return c.payment(), true
-	case c.has(overloaded):
-		return provider.ErrServer, true
-	case c.has(billing):
-		return provider.ErrQuota, true
-	case c.has(rateLimit):
-		return provider.ErrRateLimit, true
-	case c.has(emptyResponse):
-		return provider.ErrServer, true
-	case c.has(contextOverflow):
-		return provider.ErrContextOverflow, true
-	case c.has(auth):
-		return provider.ErrAuth, true
-	case c.has(policyBlocked):
-		return provider.ErrInvalidRequest, true
-	case c.has(modelNotFound):
-		return provider.ErrModelNotFound, true
-	case c.has(timeoutMessages), c.has(connectionMessages):
-		return provider.ErrNetwork, true
-	}
-	return "", false
-}
-
-func (c *classing) byTransport() (provider.ErrorKind, bool) {
-	switch {
-	case c.has(certificateFailures), c.has(tlsTransient), certificate(c.err):
-		return provider.ErrNetwork, true
-	case c.status == 0 && c.has(disconnects):
-		return provider.ErrNetwork, true
-	case strings.Contains(c.message, "in a row, so icebath stopped asking"):
-		return provider.ErrNetwork, true
-	case unreached(c.err):
-		return provider.ErrNetwork, true
-	}
-	return "", false
-}
-
-// unreached reports whether err is a connection failure rather than an answer from the provider
-func unreached(err error) bool {
-	if err == nil {
-		return false
-	}
-	if _, ok := errors.AsType[*url.Error](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[*TimeoutError](err); ok {
-		return true
-	}
-	if _, ok := errors.AsType[net.Error](err); ok {
-		return true
-	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)
-}
-
-func certificate(err error) bool {
-	if err == nil {
-		return false
-	}
-	_, unknown := errors.AsType[x509.UnknownAuthorityError](err)
-	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
-	_, host := errors.AsType[x509.HostnameError](err)
-	return unknown || invalid || host
 }

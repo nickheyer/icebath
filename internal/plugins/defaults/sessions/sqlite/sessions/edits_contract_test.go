@@ -11,6 +11,7 @@ import (
 // Restamp stores its own copy of the metadata it takes: changing a nested value of the map afterwards leaves the stored metadata as it
 // was (upstream test_changing_display_metadata_after_restamping_it_changes_nothing_stored)
 func TestRestampKeepsItsOwnCopyOfTheMetadata(t *testing.T) {
+	t.Parallel()
 	row := plainMessage(sessionsv1.Role_ROLE_USER, "plain")
 	st, id := pruneOwned(t, row)
 	nested := map[string]any{"k": 1}
@@ -27,6 +28,7 @@ func TestRestampKeepsItsOwnCopyOfTheMetadata(t *testing.T) {
 // stamps nothing, and the stamp changes nothing the model reads (upstream
 // test_set_latest_matching_message_display_kind_stamps_the_newest_active_match_only)
 func TestRestampPassesOverRewoundRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	older, newer := plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "same text"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "same text")
 	ask, after := plainMessage(sessionsv1.Role_ROLE_USER, "same text"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "same text")
@@ -65,6 +67,7 @@ func TestRestampPassesOverRewoundRows(t *testing.T) {
 // its counts catch up at the compaction, where they meet Icebath's (upstream test_deactivation_leaves_totals_until_a_recounting_write and
 // test_deactivate_messages_by_display_kind_rewinds_only_live_rows_of_the_kind, its counts)
 func TestDeactivateCountsTheActiveRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	called := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "a1", ToolCalls: messagesContractCalls(2, "d")}
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "u0"), called, plainMessage(sessionsv1.Role_ROLE_USER, "u2"))

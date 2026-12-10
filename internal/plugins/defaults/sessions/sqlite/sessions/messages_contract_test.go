@@ -12,6 +12,7 @@ import (
 // The reads of a session the store does not have are empty answers, never errors: every view of its rows, its watermark and its count of
 // shown messages, while its record is the typed not found (upstream test_unknown_session_reads_are_typed_empties_not_errors)
 func TestReadsOfAnUnknownSessionAreEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := pruneOwned(t)
 	for _, view := range []sessions.View{sessions.Model, sessions.All, sessions.Display} {
@@ -36,6 +37,7 @@ func TestReadsOfAnUnknownSessionAreEmpty(t *testing.T) {
 // state. No roles keep every role, no bookends read none, and a message of another session reads an empty window (upstream
 // test_read_anchored_view_role_filter_and_bookends)
 func TestAroundKeepsTheRolesAndReadsTheBookends(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	other := ownedTestSession(t, st)
@@ -106,6 +108,7 @@ func TestAroundKeepsTheRolesAndReadsTheBookends(t *testing.T) {
 // A read hands out the caller's own copy: changing the text or a tool call of a row a read returned leaves the next read as stored, for
 // the transcript read and for the replay read (upstream test_changing_a_read_row_changes_nothing_stored)
 func TestReadsHandOutTheirOwnCopies(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "as stored", ToolCalls: messagesContractCalls(1, "n")})
 	reads := map[string]func() ([]*sessionsv1.Message, error){

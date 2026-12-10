@@ -6,19 +6,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -60,12 +66,48 @@ type turnClaim struct {
 	mark, seq      int64
 	wants          *wants
 	stream         *workers.Stream
+	// Who wrote the input of a turn cut short that resume took again, as its row keeps them, zero for a person at a window
+	author tools.Author
 	// passing guards transfers, which the steps of the turn write as they deliver steers and the settlement of the claim reads
 	passing sync.Mutex
 	// transfers holds the rows of the inputs of users' steers that passSteers passed to the claim, each with whether an agent of the turn
 	// read its text. The settlement of the claim decides each with it: steered once the turn completed, interrupted otherwise, and queued
 	// again at its place when its text was never read
 	transfers map[string]bool
+	// What the turn leaves for its settlement to keep in its result, written while the turn runs and as it ends. r.mu held
+	kept turnKept
+}
+
+// What a turn leaves for the settlement of its claim to keep in its result, beside what the run holds
+type turnKept struct {
+	// The hooks' view of the turn, nil for a turn that never began, such as a compaction alone
+	turn *turning
+	// What the session store said went wrong of a turn whose write it failed, unknown for any other turn
+	cause fault.Cause
+	// The transform_llm_output hooks rewrote the reply, and the reply as they were handed it, empty for a held turn, whose reply leaves
+	// only as they made it
+	transformed bool
+	original    string
+	// The verdict of the guardrails that stopped the turn, nil when none did
+	guardrail map[string]any
+	// Why the turn failed or ended short and whether sending its message again may work, as its watchers and whatever waited for it hear,
+	// and the words a failed turn ended with, masked. Empty for a turn that ended well or was stopped
+	reason    string
+	retryable bool
+	failure   string
+}
+
+// guardrailOf returns the verdict of the guardrails that stopped a turn as the turn's result keeps it: what they did, why, their words, the
+// tool and how often it repeated, and the hash of the call's arguments, never the arguments themselves
+func guardrailOf(v *verdict) map[string]any {
+	if v == nil {
+		return nil
+	}
+	kept := map[string]any{"action": v.action, "code": v.code, "message": v.message, "tool_name": v.tool, "count": v.count}
+	if v.hash != "" {
+		kept["signature"] = map[string]any{"tool_name": v.tool, "args_hash": v.hash}
+	}
+	return kept
 }
 
 // claimAnswer is the answer of a claim: the row it started with the scope of the execution reserved for it, or whether the front of the
@@ -196,7 +238,17 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 			// before every end of the stream: its finish, its settlement and the cut of a turn icebath stopped, which leaves it unfinished
 			a.async.executing(r, nil)
 		}
+		// A turn that returned no error but ended on an exit that fails it, such as one stopped on a pending tool result, ended failed
+		r.mu.Lock()
+		exit := r.turnExit
+		r.mu.Unlock()
+		if verdict, ok := agentfailure.ExitOf(exit); ok && verdict.Fails && outcome == turnComplete {
+			outcome = turnFailed
+		}
 		a.settleTurn(r, c, outcome)
+		r.mu.Lock()
+		r.turnID, r.turnRow, r.turnExit = "", 0, ""
+		r.mu.Unlock()
 		if c == nil && stream != nil {
 			a.finishTurn(r, stream)
 		}
@@ -856,11 +908,16 @@ func (a *Agent) settleTurn(r *run, c *turnClaim, outcome string) {
 	closing := a.ctx.Err() != nil
 	settled := outcomeOf(outcome)
 	reply := ""
+	r.mu.Lock()
 	if settled == authority.OutcomeCompleted {
-		r.mu.Lock()
 		reply = r.final
-		r.mu.Unlock()
 	}
+	// Every turn icebath started itself carries what started it, notices included
+	automated, kept := r.started != "", c.kept
+	r.mu.Unlock()
+	// The result is read off the run as the turn ended, before the run goes on, and what the store holds of the turn once its writes landed
+	result, session := resultOf(reply, settled, kept.turn, r), r.sessionID()
+	kept.into(result)
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
 		defer r.ledger.forget(c.key)
 		admissions := store.Ledger()
@@ -876,11 +933,12 @@ func (a *Agent) settleTurn(r *run, c *turnClaim, outcome string) {
 				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not end the execution of a turn before its settlement")
 			}
 		}
+		landed(ctx, store, session, result, kept.turn)
 		var boundary *authority.TurnBoundary
 		if outcome == turnFailed {
-			boundary = boundaryOf(ctx, store, r.sessionID(), c.mark)
+			boundary = boundaryOf(ctx, store, r.sessionID(), c.mark, automated)
 		}
-		if _, err := admissions.Settle(ctx, c.fence, c.admission, settled, resultOf(reply, settled), transfers, boundary); err != nil {
+		if _, err := admissions.Settle(ctx, c.fence, c.admission, settled, result, transfers, boundary); err != nil {
 			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not settle the turn in the session store")
 			if _, err := admissions.MarkUnknown(ctx, c.fence, c.admission, transfers); err != nil {
 				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not mark the turn cut short after its settlement failed")
@@ -900,27 +958,173 @@ func outcomeOf(outcome string) authority.AdmissionOutcome {
 	return authority.OutcomeFailed
 }
 
-// resultOf returns the result a settled turn keeps in the admission ledger: its reply, and for a turn that did not complete the flag that
-// says how it ended, in the shape every reader of a stored result takes.
-func resultOf(reply string, outcome authority.AdmissionOutcome) map[string]any {
-	value := map[string]any{"final_response": reply, "messages": []any{}}
-	switch outcome {
-	case authority.OutcomeFailed:
-		value["failed"], value["completed"] = true, false
-	case authority.OutcomeInterrupted:
-		value["interrupted"], value["completed"] = true, false
+// The error a turn that failed to write the session keeps when it has no reply of its own to keep
+const unsavedError = "The session store could not be written. Check its health with /doctor, then send your message again."
+
+// resultOf returns the result a settled turn keeps in the admission ledger, in the shape every reader of a stored result takes: its reply
+// without the recalled memory it repeats, whether it completed, failed or was stopped, why it ended, the model calls it made, the model
+// and provider it ran on last with the address the settings write and the model asked and served, the tokens of the newest prompt, the
+// session, whether the reply repeats text already shown, the tool calls it attempted and refused, and the person's guidance it left
+// unread. Why it failed and its error are kept by turnKept.into. The turn's id with the row of its user message when it stored one: a turn that stored no user message names neither, so a host that addresses the turn by its row
+// refuses to. th is nil for a turn that never began
+func resultOf(reply string, outcome authority.AdmissionOutcome, th *turning, r *run) map[string]any {
+	failed := outcome == authority.OutcomeFailed
+	value := map[string]any{"final_response": memory.Unfenced(reply), "messages": []any{}, "completed": outcome == authority.OutcomeCompleted,
+		"failed": failed, "interrupted": outcome == authority.OutcomeInterrupted, "session_id": r.sessionID()}
+	r.mu.Lock()
+	turn, row, exit := r.turnID, r.turnRow, r.turnExit
+	asked, served := r.modelsAsked()
+	prompt := r.spent.prompt
+	var address string
+	if r.sent != nil {
+		address = r.sent.route.Shown()
+	}
+	// The person's guidance the turn left unread, which the work loop sends on as the next message once the turn settled (steer.go)
+	pending := r.leftover()
+	// The message whose arrival stopped the turn, which waits in the queue as the next one (upstream interrupt_message)
+	interrupting := ""
+	if outcome == authority.OutcomeInterrupted && r.halt == hooks.StopInterrupted {
+		for _, q := range slices.Backward(r.queue) {
+			if q.mine() {
+				interrupting = cmp.Or(q.display, q.text)
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	// A turn at its step limit did not complete, whatever it answered there
+	if exit == agentfailure.ExitBudget || strings.HasPrefix(exit, agentfailure.ExitSteps) {
+		value["completed"] = false
+	}
+	// A reply cut at its output limit that could not be continued leaves the turn unfinished, with what came (upstream partial_result)
+	if strings.HasPrefix(exit, agentfailure.ExitTruncated) || strings.HasPrefix(exit, agentfailure.ExitCallDropped) {
+		value["completed"], value["partial"] = false, true
+	}
+	if turn != "" && row > 0 {
+		value["turn_id"], value["user_row"] = turn, row
+	}
+	if pending != "" {
+		value["pending_steer"] = pending
+	}
+	if interrupting != "" {
+		value["interrupt_message"] = interrupting
+	}
+	if exit != "" {
+		value["turn_exit_reason"] = exit
+	}
+	if asked != "" {
+		value["requested_model"] = asked
+		value["served_model"] = nil
+		if served != "" {
+			value["served_model"] = served
+		}
+	}
+	if address != "" {
+		value["base_url"] = address
+	}
+	value["last_prompt_tokens"] = prompt
+	if th != nil {
+		value["api_calls"], value["model"], value["provider"] = th.calls, th.model, th.provider
+		value["response_reused"] = th.reused && reply != ""
+		maps.Copy(value, th.tally.export())
 	}
 	return map[string]any{"result": value, "usage": map[string]any{}}
+}
+
+// into puts what the turn left for its settlement into the result resultOf made: whether the hooks rewrote the reply and the reply they
+// were handed, the guardrails' verdict that stopped the turn, why the turn failed or ended short and whether sending again may work as
+// every other reader of its end hears it, the words a failed turn ended with as its error, and for a turn that failed to write the session
+// the reason with what the store said went wrong
+func (k turnKept) into(result map[string]any) {
+	value, _ := result["result"].(map[string]any)
+	if value == nil {
+		return
+	}
+	value["response_transformed"] = k.transformed
+	value["pre_transform_response"] = nil
+	if k.original != "" {
+		value["pre_transform_response"] = memory.Unfenced(k.original)
+	}
+	if k.guardrail != nil {
+		value["guardrail"] = k.guardrail
+	}
+	if k.reason != "" {
+		value["failure_reason"], value["failure_retryable"] = k.reason, k.retryable
+	}
+	if value["failed"] != true {
+		return
+	}
+	final := ""
+	if k.turn != nil {
+		final = memory.Unfenced(k.turn.final)
+	}
+	if words := cmp.Or(k.failure, final); words != "" {
+		value["error"] = words
+	}
+	if value["turn_exit_reason"] == agentfailure.ExitPersistence {
+		value["error"] = cmp.Or(k.failure, final, unsavedError)
+		value["failure_reason"] = agentfailure.ExitPersistence + ":" + string(cmp.Or(k.cause, fault.CauseUnknown))
+	}
+}
+
+// landed puts into the result what the store holds of the turn once its writes landed: the newest reasoning a reply of the turn carries,
+// and the tokens and cost the session took so far. A store that can't be read leaves them out
+func landed(ctx context.Context, store sessions.Store, session string, result map[string]any, th *turning) {
+	value, _ := result["result"].(map[string]any)
+	if value == nil {
+		return
+	}
+	if th != nil {
+		if messages, err := store.Messages(ctx, session, sessions.Model); err == nil {
+			if reasoning := turnReasoning(messages, th.row); reasoning != "" {
+				value["last_reasoning"] = reasoning
+			}
+		}
+	}
+	record, err := store.Get(ctx, session)
+	if err != nil {
+		return
+	}
+	used := record.GetUsage()
+	prompt := used.GetInput() + used.GetCacheRead() + used.GetCacheWrite()
+	maps.Copy(value, map[string]any{"input_tokens": used.GetInput(), "output_tokens": used.GetOutput(), "cache_read_tokens": used.GetCacheRead(),
+		"cache_write_tokens": used.GetCacheWrite(), "reasoning_tokens": used.GetReasoning(), "prompt_tokens": prompt,
+		"completion_tokens": used.GetOutput(), "total_tokens": prompt + used.GetOutput(), "estimated_cost_usd": used.GetEstimatedCost(),
+		"cost_status": cmp.Or(used.GetCostStatus(), "unknown"), "cost_source": cmp.Or(used.GetCostSource(), "none")})
+}
+
+// The newest reasoning a reply of the turn whose user message is the row carries, after that row and before the next message of a person,
+// empty when none carries any. A turn that stored no user message reads from the end of the transcript back to the last person's message
+func turnReasoning(messages []*sessionsv1.Message, row int64) string {
+	reasoning := ""
+	for _, m := range messages {
+		switch {
+		case row > 0 && m.GetId() <= row:
+			continue
+		case contexts.RealUser(m):
+			if row > 0 {
+				return reasoning
+			}
+			reasoning = ""
+		case m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && strings.TrimSpace(m.GetReasoning()) != "":
+			reasoning = m.GetReasoning()
+		}
+	}
+	return reasoning
 }
 
 // boundaryOf returns the boundary that closes a failed turn on the session's transcript, and nil when the transcript ends closed already,
 // with a reply or a boundary, or holds no message of the conversation. The transcript ends where the ledger reads its end: at its last
 // message from the user, the assistant or a tool, past the system rows the model reads. A turn that ran a tool or asked for one, above the
 // mark of its claim, gets the ledger's hedged words, because some of its actions may have run, and any other turn the words that say
-// nothing of it was done. A transcript the store can't read gets the hedged boundary, which is true of every turn. The boundary replaces
-// one written above the mark rather than adding a second.
-func boundaryOf(ctx context.Context, store sessions.Store, session string, mark int64) *authority.TurnBoundary {
+// nothing of it was done. A transcript the store can't read gets the hedged boundary, which is true of every turn. A turn icebath started
+// itself, such as a scheduled run or a background result, says in place of the hedged words that nobody sent it and it is not run again.
+// The boundary replaces one written above the mark rather than adding a second.
+func boundaryOf(ctx context.Context, store sessions.Store, session string, mark int64, automated bool) *authority.TurnBoundary {
 	boundary := &authority.TurnBoundary{ReplaceAfter: &mark}
+	if automated {
+		boundary.Notice = agentfailure.Automated
+	}
 	messages, err := store.Messages(ctx, session, sessions.Model)
 	if err != nil {
 		return boundary
@@ -979,8 +1183,13 @@ func (a *Agent) supersede(r *run, c *turnClaim) {
 
 // outcome returns how a turn ended, for settling its admission: stopped, refused for safety, failed or complete.
 func outcome(ctx context.Context, err error) string {
+	return outcomeAs(ctx.Err() != nil, err)
+}
+
+// outcomeAs returns how a turn ended as outcome does, from whether something stopped it as the caller read it once
+func outcomeAs(stopped bool, err error) string {
 	switch {
-	case ctx.Err() != nil:
+	case stopped:
 		return turnStopped
 	case err != nil && safetyRefusal(err):
 		return turnRefused

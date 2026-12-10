@@ -1,18 +1,26 @@
 package server
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/rs/zerolog/log"
+
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -50,12 +58,20 @@ func (a *Agent) vet(r *run, env *tools.Env, reply *sessionsv1.Message, history [
 	calls := reply.GetToolCalls()
 	taken := map[string]bool{}
 	for _, m := range history {
+		if m.GetRole() != sessionsv1.Role_ROLE_ASSISTANT {
+			continue
+		}
 		for _, call := range m.GetToolCalls() {
-			taken[call.GetId()] = true
+			if id := pairingID(call.GetId()); id != "" {
+				taken[id] = true
+			}
 		}
 	}
-	uniquify(calls, taken)
-	normalizeIDs(calls)
+	uniquify(r.sessionID(), calls, taken)
+	// Rewritten ids can land on an id an earlier reply of the session has, which a second pass renames
+	if normalizeIDs(r.sessionID(), calls) {
+		uniquify(r.sessionID(), calls, taken)
+	}
 	for _, call := range calls {
 		// A tool that exists and is not offered, such as one tool search finds, is told why rather than taken for another of a like name
 		if _, ok := offered[call.GetName()]; ok || a.tools.Unoffered(env, call.GetName()) != "" {
@@ -119,15 +135,13 @@ func (a *Agent) vet(r *run, env *tools.Env, reply *sessionsv1.Message, history [
 			strike.json = 0
 			a.tell(r, "The model's tool call arrived cut off, so icebath did not run it.")
 			if finish == "length" {
-				said := "The model's reply reached its length limit before its action was whole, so icebath did not run it and nothing " +
-					"changed. Send “continue”, or ask for the work in smaller steps."
+				said := agentfailure.Site(agentfailure.Truncated, agentfailure.Fields{})
 				if mode == provider.ModeAnthropicMessages {
 					said += "\nYou can also raise Max output with /settings max output."
 				}
 				return halted, nil, said
 			}
-			return halted, nil, "The model's action arrived cut off, most likely by a dropped connection, so icebath did not run it and nothing " +
-				"changed. Send /retry, and if it keeps happening, ask for the work in smaller steps."
+			return halted, nil, agentfailure.Site(agentfailure.Unreported, agentfailure.Fields{})
 		}
 	}
 	strike.json++
@@ -284,15 +298,24 @@ func unknownTool(name string, offered []string) string {
 	return fmt.Sprintf("Tool '%s' does not exist. Available tools: %s", name, strings.Join(offered, ", "))
 }
 
+// The half of a call id that pairs the call with its result: the part before a "|" that joins a response item id to it, trimmed, or the
+// whole id when that part is blank
+func pairingID(id string) string {
+	id = strings.TrimSpace(id)
+	half, _, _ := strings.Cut(id, "|")
+	return cmp.Or(strings.TrimSpace(half), id)
+}
+
 // Renames calls whose id an earlier call of the session or of the reply has, with a _d suffix, keeping each result paired with its call
-func uniquify(calls []*sessionsv1.ToolCall, taken map[string]bool) {
+// and the response item half of a joined id. Each rename is logged for the session
+func uniquify(session string, calls []*sessionsv1.ToolCall, taken map[string]bool) {
 	seen := map[string]bool{}
 	for id := range taken {
 		seen[id] = true
 	}
 	for _, call := range calls {
 		id, item, _ := strings.Cut(strings.TrimSpace(call.GetId()), "|")
-		if id == "" {
+		if id = strings.TrimSpace(id); id == "" {
 			continue
 		}
 		if !seen[id] {
@@ -306,6 +329,8 @@ func uniquify(calls []*sessionsv1.ToolCall, taken map[string]bool) {
 			}
 		}
 		seen[fresh] = true
+		log.Warn().Str("session", session).Str("id", id).Str("renamed", fresh).Str("tool", cmp.Or(call.GetName(), "?")).
+			Msg("The model reused a tool call id, so the duplicate was renamed to keep each call paired with its result")
 		if item != "" {
 			fresh += "|" + item
 		}
@@ -313,16 +338,19 @@ func uniquify(calls []*sessionsv1.ToolCall, taken map[string]bool) {
 	}
 }
 
-// Gives the calls of a batch whose ids all carry a prefix some providers mint ids of their own, which a replay of the batch keeps apart
-func normalizeIDs(calls []*sessionsv1.ToolCall) {
+// Gives the calls of a batch whose ids all carry a prefix some providers mint ids of their own, which a replay of the batch keeps apart.
+// Whether it did, which is logged for the session
+func normalizeIDs(session string, calls []*sessionsv1.ToolCall) bool {
 	if len(calls) < 2 {
-		return
+		return false
 	}
 	for _, call := range calls {
-		if !minted(call.GetId()) {
-			return
+		if !minted(pairingID(call.GetId())) {
+			return false
 		}
 	}
+	log.Warn().Str("session", session).Int("calls", len(calls)).
+		Msg("The provider gave every call of a batch an id of its own making, so the ids were rewritten for a replay of the batch to be taken")
 	for _, call := range calls {
 		id, item, hasItem := strings.Cut(strings.TrimSpace(call.GetId()), "|")
 		sum := sha256.Sum256([]byte(strings.TrimSpace(id)))
@@ -331,29 +359,60 @@ func normalizeIDs(calls []*sessionsv1.ToolCall) {
 			call.Id += "|" + item
 		}
 	}
+	return true
 }
 
 func minted(id string) bool {
 	return slices.ContainsFunc(mintedPrefixes, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
 }
 
-// Drops calls repeating an earlier call of the reply with the same tool and arguments, the first kept
+// Drops calls repeating an earlier call of the reply with the same tool and arguments, the first kept. Arguments that are JSON compare by
+// what they hold, whatever their key order and spacing: whole numbers by their exact value, so two calls apart only in a large id both run
 func deduplicate(calls []*sessionsv1.ToolCall) []*sessionsv1.ToolCall {
 	seen := map[string]bool{}
 	var unique []*sessionsv1.ToolCall
 	for _, call := range calls {
 		args := call.GetArguments()
 		var parsed any
-		if json.Unmarshal([]byte(args), &parsed) == nil {
-			data, _ := json.Marshal(parsed)
-			args = string(data)
+		if transport.Exact([]byte(args), &parsed) {
+			if data, err := json.Marshal(spelled(parsed)); err == nil {
+				args = string(data)
+			}
 		}
 		key := call.GetName() + "\x00" + args
 		if seen[key] {
+			log.Warn().Msg("Removed duplicate tool call: " + call.GetName())
 			continue
 		}
 		seen[key] = true
 		unique = append(unique, call)
 	}
 	return unique
+}
+
+// spelled gives each number of a decoded JSON value one spelling for its value: a whole number its digits, another number its shortest
+// form with a decimal point, so 1e2 and 100.0 match and 100 stays apart from both
+func spelled(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, inner := range v {
+			v[key] = spelled(inner)
+		}
+	case []any:
+		for i, inner := range v {
+			v[i] = spelled(inner)
+		}
+	case json.Number:
+		if whole, ok := new(big.Int).SetString(string(v), 10); ok {
+			return json.Number(whole.String())
+		}
+		if f, err := strconv.ParseFloat(string(v), 64); err == nil && !math.IsInf(f, 0) {
+			text := strconv.FormatFloat(f, 'g', -1, 64)
+			if !strings.ContainsAny(text, ".e") {
+				text += ".0"
+			}
+			return json.Number(text)
+		}
+	}
+	return value
 }

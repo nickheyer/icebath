@@ -33,10 +33,12 @@ func (f *follow) recover(ctx context.Context) {
 	r := f.relay
 	d := f.delivery
 	at := origin(d.ID, d.Tries)
-	tick := time.NewTicker(followPoll)
-	defer tick.Stop()
-	renewed := time.Now()
+	defer r.watchRuns(d.Target)()
+	renew := time.NewTimer(renewEvery)
+	defer renew.Stop()
 	for {
+		// Both are taken before the look, so a run that ends during it wakes the next one
+		shifted, ran := r.host.Shifted(), r.runEnded()
 		record, live := r.record(d.Target, at)
 		switch {
 		case record == nil:
@@ -54,19 +56,21 @@ func (f *follow) recover(ctx context.Context) {
 		case <-f.leaving:
 			f.free(ctx)
 			return
-		case <-tick.C:
-		}
-		if time.Since(renewed) < renewEvery {
+		case <-shifted:
 			continue
+		case <-ran:
+			continue
+		case <-renew.C:
 		}
 		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
 		switch {
 		case err != nil:
 			log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a bot message could not be renewed")
+			renew.Reset(renewRetry)
 		case !held:
 			return
 		default:
-			renewed = time.Now()
+			renew.Reset(renewEvery)
 			if found.Stop != "" {
 				f.mu.Lock()
 				f.why, f.asked = found.Stop, true

@@ -156,7 +156,7 @@ func TestToolsRefusedWhereTheModelHasNone(t *testing.T) {
 	if !errors.As(err, &refusal) || !strings.HasPrefix(err.Error(), "model-a on provider-a can't call tools") {
 		t.Fatalf("a call with tools came to %v", err)
 	}
-	if reason := fallbackReason(err); reason != reasonModel {
+	if reason := fallbackReason(err, false); reason != reasonModel {
 		t.Errorf("the refusal falls back for %q, want %q", reason, reasonModel)
 	}
 	if len(wire.asked) != 0 {

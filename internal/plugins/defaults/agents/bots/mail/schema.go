@@ -4,8 +4,8 @@ package mail
 const application = 1112493139
 
 // Tables and indexes of the file of the bots, each made where it is missing. The shape sqlitex keeps the file in is read from them. Every
-// time is whole milliseconds since 1970. The deliveries between the bots of every profile, the pauses of their loop guards and the ids the
-// peers of each profile told are one file, as a delivery goes from one profile to another
+// time is whole milliseconds since 1970. The deliveries between the bots of every profile, the pauses of their loop guards, the exchanges
+// their bots are in and the ids the peers of each profile told are one file, as a delivery goes from one profile to another
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
   name TEXT PRIMARY KEY,
@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   name TEXT NOT NULL DEFAULT '',
   origin TEXT NOT NULL DEFAULT '',
   reply_to TEXT NOT NULL DEFAULT '',
+  hops INTEGER NOT NULL DEFAULT 0 CHECK (hops >= 0),
   category TEXT NOT NULL,
   message TEXT NOT NULL,
   text TEXT NOT NULL,
@@ -54,6 +55,23 @@ CREATE TABLE IF NOT EXISTS pauses (
   target TEXT PRIMARY KEY,
   until INTEGER NOT NULL,
   at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chains (
+  bot TEXT PRIMARY KEY,
+  hops INTEGER NOT NULL DEFAULT 0 CHECK (hops >= 0),
+  sent INTEGER NOT NULL DEFAULT 0 CHECK (sent >= 0),
+  quiet TEXT NOT NULL DEFAULT '',
+  turn TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  waiting TEXT NOT NULL DEFAULT '',
+  handed_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS chain_asks (
+  bot TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  PRIMARY KEY (bot, recipient, digest)
 );
 CREATE TABLE IF NOT EXISTS icebaths (
   profile TEXT NOT NULL,

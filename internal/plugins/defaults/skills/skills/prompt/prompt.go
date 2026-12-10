@@ -62,7 +62,7 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 		})
 		out = append(out, prompt.Section{Tier: prompt.Project, Name: "preloaded skills", Text: text})
 	}
-	index, err := s.skills.Index(ctx, env)
+	index, err := s.skills.IndexNaming(ctx, env, s.skills.Basic(env.Config, env.Tools))
 	if err != nil {
 		return nil, err
 	}

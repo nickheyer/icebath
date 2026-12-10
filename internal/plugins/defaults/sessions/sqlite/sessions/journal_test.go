@@ -14,6 +14,7 @@ import (
 // write-ahead log, a network file system starts one only when Journal mode was chosen, a store that has one keeps it, and a file system of
 // this computer takes one
 func TestTheJournalFollowsItsFileSystem(t *testing.T) {
+	t.Parallel()
 	wal, rollback := sqliteconfig.WAL, sqliteconfig.Delete
 	for _, c := range []struct {
 		name string

@@ -38,6 +38,7 @@ func labelIs(t *testing.T, st *store, id, title, source string, hidden bool) {
 // nothing and gives no error, a title another session holds is refused with a conflict that names that session and changes nothing, and
 // a label under an epoch a later begin retired is stale_epoch, also for a session the store does not have
 func TestLabelHiddenTitlesAndHidesUnderTheEpoch(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	room, other := sessionFrom(t, st, "api"), sessionFrom(t, st, "api")
@@ -152,6 +153,7 @@ func TestLabelHiddenKeepsTheStoreRules(t *testing.T) {
 // of it as it is, without a write, so a session a person brought back into the lists stays there. A title another session holds takes
 // the next free number, a new title is given under a new epoch once the old one was retired, and a title too long for a session is refused
 func TestLabelNumbersATakenTitleAndBeginsAnEpoch(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	first, second := sessionFrom(t, st, "room"), sessionFrom(t, st, "room")

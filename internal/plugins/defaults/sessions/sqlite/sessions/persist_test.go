@@ -208,6 +208,7 @@ func persistSpaced(t *testing.T, payload string) string {
 // family and the compression family together, with execution.finish from the session family. No operation that only ReserveChild or
 // Ledger runs is in it
 func TestPersistTableIsEveryPersistOperation(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ops := st.persistOps()
 	want := slices.Sorted(slices.Values(workers.PersistOperations()))
@@ -232,6 +233,7 @@ func TestPersistTableIsEveryPersistOperation(t *testing.T) {
 // The store declares the Receipts capability once the executions facet commits each composite change together with its receipt, through
 // the earning method of persist.go
 func TestPersistEarnsTheReceiptsCapability(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	if !st.Capabilities().Receipts {
 		t.Fatal("the store with the receipt stream does not declare Receipts")
@@ -250,6 +252,7 @@ func TestPersistEarnsTheReceiptsCapability(t *testing.T) {
 // before the store too, and none of the refusals takes a place in the stream (upstream
 // test_persist_operation_refuses_operations_outside_its_table_before_the_store)
 func TestPersistRefusesOperationsOutsideItsTableBeforeTheStore(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	stale := r.at(r.session, 1)
 	stale.Epoch = r.epoch + 7
@@ -278,6 +281,7 @@ func TestPersistRefusesOperationsOutsideItsTableBeforeTheStore(t *testing.T) {
 // the operation refuses it as invalid_params, with the place of the stream left free (upstream
 // test_persist_operation_fences_before_the_payload_shape)
 func TestPersistFencesBeforeThePayloadShape(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	stale := r.at(r.session, 1)
 	stale.Epoch = r.epoch + 7
@@ -302,6 +306,7 @@ func TestPersistFencesBeforeThePayloadShape(t *testing.T) {
 // resend of a typed read replays that, and another payload at the place of the read conflicts. The transcript holds the one row and the
 // stream took two places (upstream test_persist_operation_shares_the_typed_verbs_receipt)
 func TestPersistSharesTheReceiptOfTheTypedVerbs(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	ctx := t.Context()
 	raw := r.sent(r.at(r.session, 1), workers.OpTranscriptAppend, `{"messages":[{"role":"ROLE_ASSISTANT","text":"work"}]}`)
@@ -340,6 +345,7 @@ func TestPersistSharesTheReceiptOfTheTypedVerbs(t *testing.T) {
 // change and every read without rows still replays, while the receipt of a read that carried rows is retired, so its resend is
 // stale_generation, and so is a new write
 func TestPersistReplaysTheFirstAnswer(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "a"))
 	steps := []struct {
@@ -418,6 +424,7 @@ func TestPersistReplaysTheFirstAnswer(t *testing.T) {
 // the whole write once and replays it (upstream test_a_process_killed_inside_the_receipt_transaction_rolls_back_then_replays_exactly, with
 // the transcript and usage cases of its CRASH_OPERATIONS)
 func TestPersistEndedInsideTheReceiptPublishesNothing(t *testing.T) {
+	t.Parallel()
 	for _, c := range persistCrashes() {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPersistRig(t)
@@ -472,6 +479,7 @@ func TestPersistEndedInsideTheReceiptPublishesNothing(t *testing.T) {
 // every table as it was, and nothing of the write survives the store letting go of the file. The exact resend then lands the whole write
 // once and replays it (upstream test_verb_is_one_transaction of test_worker_verbs.py and test_worker_leases.py)
 func TestPersistRollsBackAtEveryStatementOfTheReceipt(t *testing.T) {
+	t.Parallel()
 	for _, c := range persistCrashes() {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPersistRig(t)
@@ -516,6 +524,7 @@ func TestPersistRollsBackAtEveryStatementOfTheReceipt(t *testing.T) {
 // the finish replayed, after which a new write is stale_generation (upstream test_runtime_worker_operations.py
 // test_structured_worker_receipts_are_atomic_and_scoped)
 func TestPersistStructuredReceiptsAreAtomicAndScoped(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	foreign := authoritySession(t, r.st)
 	if got := r.sent(r.at(r.session, 1), workers.OpTurnAcquire, `{"holder":"worker-lease","ttl_seconds":300}`); got != `{"value":true}` {
@@ -599,6 +608,7 @@ func TestPersistStructuredReceiptsAreAtomicAndScoped(t *testing.T) {
 // replies of the two turns alone (defect 7.16; upstream test_runtime_worker.py
 // test_worker_receipts_require_exact_sequence_assignment_and_adoption, the claim at its end)
 func TestPersistRefusesTheWritesOfAnEarlierTurn(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	facet, l := executions{st}, ledger{st}
@@ -673,6 +683,7 @@ func TestPersistRefusesTheWritesOfAnEarlierTurn(t *testing.T) {
 // execution finished there the claim takes the input (upstream test_runtime_worker_compression_admission.py
 // test_fifo_stays_blocked_while_its_worker_lives_on_a_compression_child)
 func TestPersistQueueWaitsForAnExecutionOnTheContinuation(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	l := ledger{r.st}
 	compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "kept"))
@@ -697,6 +708,7 @@ func TestPersistQueueWaitsForAnExecutionOnTheContinuation(t *testing.T) {
 // on the session the write addressed, with nothing written and the place of the stream free (upstream persist_operation, which answers
 // the precondition refusal of compression.publish as CompressionPublishRefused on the session)
 func TestPersistAnswersARefusedPublicationOnItsSession(t *testing.T) {
+	t.Parallel()
 	r := newPersistRig(t)
 	compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "a"))
 	lockTaken(t, r.st.Coordination(), r.session, compressingHolder, authority.CompressionLockTTL, true)

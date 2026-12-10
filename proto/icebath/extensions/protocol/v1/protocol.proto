@@ -367,6 +367,83 @@ message SideAnswer {
   int64 cache_write = 6;
 }
 
+// Where the subagents of the profile may run, each with whether it can run them now. For a manifest whose requests name delegation. Asked
+// as an Ask, answered with DelegationMethodList
+message DelegationMethods {}
+
+message DelegationMethodList {
+  // The one the profile uses by default first, the rest by name
+  repeated DelegationMethod methods = 1;
+}
+
+// One place subagents run
+message DelegationMethod {
+  // As the delegation setting names it, what a user calls it, and what it does
+  string name = 1;
+  string title = 2;
+  string summary = 3;
+  // It can run subagents now, and why not when it can't
+  bool available = 4;
+  string reason = 5;
+  // Keys of the settings it reads
+  repeated string keys = 6;
+}
+
+// Sets where the subagents of the profile's new sessions run, by the name of the method. With now the session named also takes it from
+// its next message. For a manifest whose requests name delegation. Asked as an Ask, answered with nothing
+message SetDelegationMethod {
+  string name = 1;
+  string session = 2;
+  bool now = 3;
+}
+
+// Runs the agent of a session of the profile in the background over the session's last request, which keeps the provider's prompt cache,
+// with tools of the extension alone and every approval denied. Its tokens are counted to the session as the extension's. For a manifest
+// whose requests name session_forks. Asked as an Ask, answered with Fork
+message SessionFork {
+  string session = 1;
+  // What the fork is to do, 8192 characters at most
+  string prompt = 2;
+  // Tools it may call, of those the extension registered and those the user grants it. Any other call is denied
+  repeated string tools = 3;
+  // Rounds of model calls, 8 when unset, from 1 to 16
+  int32 max_iterations = 4;
+  // Input tokens it may spend, at most the bound the user sets for background reviews, which applies when unset
+  int64 input_budget = 5;
+  // Helper task of the extension whose model runs it, the session's own model when empty
+  string task = 6;
+  // Longest it may run in seconds, no limit when unset and 1800 at most
+  double timeout_seconds = 7;
+}
+
+// A fork of a session the extension started, as it stands
+message Fork {
+  string id = 1;
+  // deferred, running, ok, cancelled, superseded, timeout, budget_exhausted, error, or refused: with the reason after the colon
+  string outcome = 2;
+  // Its final text, empty until it ends
+  string result = 3;
+  // Tools it called, in order
+  repeated string actions = 4;
+}
+
+// A fork the extension started, by its id. Answered with Fork
+message ForkLook {
+  string id = 1;
+}
+
+// Waits until a fork the extension started ended. Answered with Fork, still running when the time ran out first
+message ForkWait {
+  string id = 1;
+  // Longest it waits, in seconds
+  double timeout_seconds = 2;
+}
+
+// Cancels a fork the extension started. Answered with Fork
+message ForkCancel {
+  string id = 1;
+}
+
 // Calls a tool of an MCP server of the profile as the agent calls it, through the servers' own call with its checks: the trust of the
 // server, its spending limit, its circuit breaker, its sign in. Only a server, or a server's tool, the user allows the extension under
 // Allowed in its settings. For a manifest whose requests name mcp. The call goes for the session named, whose approvals ask the user where

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // countFields lists the Messages request fields that the count_tokens endpoint reads. The other fields shape a reply, and a count does not
@@ -20,11 +19,12 @@ var countFields = []string{"model", "messages", "system", "tools", "tool_choice"
 // countTimeout limits how long icebath waits for a count
 const countTimeout = 20 * time.Second
 
-// Count returns the input token count that Anthropic reports for the request body at the count_tokens endpoint on the Anthropic API host.
-// It returns provider.ErrNoCount for every other endpoint that speaks the API, Bedrock and Vertex among them, and when the endpoint answers
-// 404.
+// Count returns the input token count that Anthropic reports for the request body at the count_tokens endpoint, where the kind says its
+// Messages API counts. It returns provider.ErrNoCount for every other endpoint that speaks the API, Bedrock and Vertex among them, and
+// when the endpoint answers 404.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
-	if platform(c.route) != direct || cmp.Or(httpx.BaseHost(normalized(c.route.BaseURL)), "api.anthropic.com") != "api.anthropic.com" {
+	spec, hosted := c.kinds(cmp.Or(request.Config, c.r.config))
+	if platform(c.route, spec, hosted) != direct || !spec.MessagesCounts && !hosted.MessagesCounts {
 		return 0, provider.ErrNoCount
 	}
 	p, err := c.prepare(ctx, request, nil)

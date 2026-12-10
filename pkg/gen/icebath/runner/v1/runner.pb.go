@@ -996,7 +996,9 @@ type Attempt struct {
 	Address  string `protobuf:"bytes,24,opt,name=address,proto3" json:"address,omitempty"`
 	Delivery string `protobuf:"bytes,25,opt,name=delivery,proto3" json:"delivery,omitempty"`
 	// Outcome is delivered, waiting, given up or unknown. For a run, it sums up the delivery results
-	Outcome       string `protobuf:"bytes,26,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Outcome string `protobuf:"bytes,26,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// The classifier's reason or the turn's code that ended it, such as rate_limit or truncated
+	Reason        string `protobuf:"bytes,27,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1209,6 +1211,13 @@ func (x *Attempt) GetDelivery() string {
 func (x *Attempt) GetOutcome() string {
 	if x != nil {
 		return x.Outcome
+	}
+	return ""
+}
+
+func (x *Attempt) GetReason() string {
+	if x != nil {
+		return x.Reason
 	}
 	return ""
 }
@@ -2659,7 +2668,7 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x02id\x18\x06 \x01(\tR\x02id\x12\x18\n" +
 	"\aunknown\x18\a \x01(\bR\aunknown\x12\x12\n" +
 	"\x04held\x18\b \x01(\tR\x04held\x12\x18\n" +
-	"\afailure\x18\t \x01(\bR\afailure\"\x8f\x06\n" +
+	"\afailure\x18\t \x01(\bR\afailure\"\xa7\x06\n" +
 	"\aAttempt\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -2687,7 +2696,8 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\asession\x18\x17 \x01(\tR\asession\x12\x18\n" +
 	"\aaddress\x18\x18 \x01(\tR\aaddress\x12\x1a\n" +
 	"\bdelivery\x18\x19 \x01(\tR\bdelivery\x12\x18\n" +
-	"\aoutcome\x18\x1a \x01(\tR\aoutcome\"\x95\x02\n" +
+	"\aoutcome\x18\x1a \x01(\tR\aoutcome\x12\x16\n" +
+	"\x06reason\x18\x1b \x01(\tR\x06reason\"\x95\x02\n" +
 	"\x0fAttemptsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
 	"\x03run\x18\x02 \x01(\tR\x03run\x12\x16\n" +

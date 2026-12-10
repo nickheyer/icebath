@@ -6,21 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -134,18 +135,15 @@ func (a *Agent) preview(ctx context.Context, r *run, keep int, focus string) (st
 	if err != nil {
 		return "", err
 	}
-	var shown []*sessionsv1.Message
-	for _, m := range history {
-		if role := m.GetRole(); (role == sessionsv1.Role_ROLE_USER || role == sessionsv1.Role_ROLE_ASSISTANT) && strings.TrimSpace(contexts.Text(m)) != "" {
-			shown = append(shown, m)
-		}
-	}
-	head, tail := shown, []*sessionsv1.Message(nil)
+	// The preview counts what the compression itself would take: every message of the session, and the request they go out in
+	_, route, _ := a.currentBy(r, a.viewing(r))
+	weigh := a.weigher(ctx, r, store, a.settings(r), route)
+	head, tail := history, []*sessionsv1.Message(nil)
 	if keep > 0 {
-		head, tail = splitKeep(shown, keep)
+		head, tail = splitKeep(history, keep)
 	}
-	lines := []string{"This is a preview, and nothing was changed.", fmt.Sprintf("It would summarize %s out of %s, which now take about %s tokens.",
-		strs.Number(float64(len(head))), strs.Count(len(shown), "message"), strs.Thousands(requestTokens(r.counted(), nil, sent(shown), nil)))}
+	lines := []string{"This is a preview, and nothing was changed.", fmt.Sprintf("It would summarize %s out of %s, and the request now takes about %s tokens.",
+		strs.Number(float64(len(head))), strs.Count(len(history), "message"), strs.Thousands(weigh(history)))}
 	switch {
 	case keep > 0 && len(tail) > 0:
 		lines = append(lines, fmt.Sprintf("Your last %s and the replies to them stay whole, %s in all.", strs.Count(keep, "message"),
@@ -183,15 +181,18 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	if err != nil {
 		return err
 	}
+	began := time.Now()
 	if err := a.uncheckpointed(settings, route); err != nil {
+		a.logHeld(ctx, r, settings, route, began, attemptEnd{status: "aborted", failure: raisedClass(ctx, err)})
 		return err
 	}
 	// A provider that keeps the session's messages itself compacts them on its own side
-	if said, held, err := a.transports.Compact(ctx, settings, route, r.sessionID()); held {
+	if done, held, err := a.transports.Compact(ctx, settings, route, r.sessionID()); held {
+		a.logHeld(ctx, r, settings, route, began, heldEnd(ctx, done, err))
 		if err != nil {
 			return err
 		}
-		a.tell(r, said)
+		a.tell(r, done.Said)
 		return nil
 	}
 	aux := a.helpers(r, settings, route)
@@ -213,7 +214,9 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 			"messages kept, which /settings messages kept changes, set how many.")
 		return nil
 	}
-	before := requestTokens(r.counted(), nil, sent(history), nil)
+	// The request before and after is weighed with the same prompt, tools and prices, so the two sizes compare
+	weigh := a.weigher(ctx, r, store, settings, route)
+	before := weigh(history)
 	a.tell(r, fmt.Sprintf("Summarizing %s, about %s tokens.", strs.Count(len(history), "message"), strs.Thousands(before)))
 	done, err := a.compress(ctx, r, settings, env, engine, compressing{trigger: "manual", tokens: before, focus: job.focus, force: true, bypass: true,
 		aggressive: job.aggressive, keep: job.keep})
@@ -225,7 +228,7 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	}
 	switch done.reason {
 	case "lock":
-		a.tell(r, "Older messages are already being summarized. Wait for that to finish.")
+		a.tell(r, lockNotice(r.lockHolder()))
 		return nil
 	case "stale":
 		a.tell(r, "Nothing was summarized because the session's messages changed during the summary. Try again.")
@@ -233,13 +236,97 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	case "saturated":
 		a.tell(r, "Nothing was summarized, because too many summaries are running right now. Try again shortly.")
 		return nil
-	case "timeout", "rotated":
+	case "timeout":
 		return nil
 	}
-	after := requestTokens(r.counted(), nil, sent(done.after), nil)
+	switch {
+	// Another summary moved the session on and the run took its continuation: what the session holds now is what the summary came to
+	case done.reason == "rotated" && done.stored:
+		now, err := store.Messages(ctx, r.sessionID(), sessions.Model)
+		if err != nil {
+			return err
+		}
+		done.before, done.after = history, now
+	// An attempt that ended before it read the session changed nothing of what was read here
+	case done.before == nil:
+		done.before, done.after = history, history
+	}
+	after := weigh(done.after)
 	a.settle(r, settings)
 	a.tell(r, a.feedback(settings.Profile(), done, before, after, job.focus))
 	return nil
+}
+
+// weigher returns what weighs a request of messages as a compression the user asked for sizes the session before and after (upstream
+// estimate_request_tokens): the messages with the system prompt and the tool definitions the requests carry, at the prices the run holds
+// now. The prompt is the one a turn of the run built, otherwise the one the store keeps from the session's last turn, and the tools those of
+// the request the run sent last. No messages weigh nothing
+func (a *Agent) weigher(ctx context.Context, r *run, store sessions.Store, settings *config.Config, route provider.Route) func(
+	[]*sessionsv1.Message) int {
+	p := r.pricing()
+	r.mu.Lock()
+	built, last := r.system, r.sent
+	r.mu.Unlock()
+	var head system
+	if built != nil {
+		head = *built
+	} else {
+		if text, err := store.SystemPrompt(ctx, r.sessionID()); err == nil {
+			head.text = text
+		}
+		head.prefill, _ = agentprompt.Prefill(settings, r.shell())
+		head.overlay = agentprompt.Overlay(settings, r.shell())
+		if c := r.subagent(); c != nil {
+			head.overlay = c.prompt
+		}
+	}
+	start := head.messages(route, route)
+	var definitions []map[string]any
+	if last != nil && last.request != nil {
+		definitions = last.request.Tools
+	}
+	return func(messages []*sessionsv1.Message) int {
+		if len(messages) == 0 {
+			return 0
+		}
+		return requestTokens(p, noted(start, messages), sent(messages), definitions)
+	}
+}
+
+// What a summary that another one holds off stands in for the holder of the summary lock in the session's deferral, when that holder
+// can't be read
+const unreadHolder = "another compression for this session"
+
+// Holder of the summary lock that held off the session's last compression, empty when it could not be read
+func (r *run) lockHolder() string {
+	r.mu.Lock()
+	deferred := r.cx.deferred
+	r.mu.Unlock()
+	holder, held := strings.CutPrefix(deferred, "lock:")
+	if !held || holder == unreadHolder {
+		return ""
+	}
+	return strings.TrimSpace(holder)
+}
+
+// What the user is told of a compression they asked for that another summary's lock held off: who holds it where that is known. Where it
+// is not, the lock may still be held or its check may have failed
+func lockNotice(holder string) string {
+	if holder != "" {
+		return "Another summary of this session is already running, held by " + holder + ". Wait for it to finish."
+	}
+	return "Nothing was summarized, because this session's summary lock could not be taken. Another summary may still be running, or the " +
+		"lock could not be checked. Try again shortly."
+}
+
+// Why a summary of a session that holds a result from a connected app was not made, and what to do about it
+const dataUseNote = "The summary model may train on your data, and this session holds a result from a connected app, so nothing was " +
+	"summarized. Pick a summary model that does not train on your data with /settings summaries, or start a new session with /new."
+
+// Whether a summary failed because its model may not receive the data the session holds. The failure text leads with the reason, so a cut
+// of its length keeps it
+func dataUseRefused(failure string) bool {
+	return strings.Contains(failure, string(provider.ReasonDataPolicy))
 }
 
 // Headline, size and notes shown after a compression the user asked for
@@ -250,17 +337,29 @@ func (a *Agent) feedback(profile string, done compressed, before, after int, foc
 	}
 	countBefore, countAfter := len(done.before), len(done.after)
 	unchanged := !done.stored
+	dataUse := result.Aborted && dataUseRefused(result.Failure)
 	var headline, note string
 	switch {
 	case done.reason == "refused":
 		headline = fmt.Sprintf("Nothing was summarized, because the summary came out longer than the messages it would replace. All %s are kept.",
 			strs.Count(countBefore, "message"))
+	case dataUse:
+		headline = fmt.Sprintf("Summarizing was skipped. All %s are kept.", strs.Count(countBefore, "message"))
+		note = dataUseNote
 	case result.Aborted:
 		headline = fmt.Sprintf("The summary failed, so nothing changed. All %s are kept.", strs.Count(countBefore, "message"))
 	case result.Fallback && done.stored:
 		dropped := cmp.Or(result.Dropped, max(countBefore-countAfter, 0))
 		headline = fmt.Sprintf("The summary failed, so icebath kept a short stand-in in its place and removed %s.", strs.Count(dropped, "message"))
 		note = fmt.Sprintf("The session went from %s to %s.", strs.Count(countBefore, "message"), strs.Number(float64(countAfter)))
+	case done.reason == "failed":
+		headline = fmt.Sprintf("The summary was made but could not be saved, so nothing changed. All %s are kept.", strs.Count(countBefore, "message"))
+	case done.reason == "aborted" && done.result == nil:
+		headline = fmt.Sprintf("Nothing was summarized, because the sessions this one continues into could not be read. All %s are kept.",
+			strs.Count(countBefore, "message"))
+	case done.reason == "rotated" && !done.stored:
+		headline = fmt.Sprintf("Nothing was summarized, because another summary already moved this session on. All %s are kept.",
+			strs.Count(countBefore, "message"))
 	case unchanged:
 		headline = fmt.Sprintf("Nothing changed. The session still has %s.", strs.Count(countBefore, "message"))
 	default:
@@ -281,12 +380,16 @@ func (a *Agent) feedback(profile string, done compressed, before, after int, foc
 	if note != "" {
 		lines = append(lines, note)
 	}
-	if failure := strings.TrimSpace(result.Failure); failure != "" && (result.Aborted || result.Fallback) {
+	// The note of a summary the data use held off says why, and retrying would not help
+	if failure := strings.TrimSpace(result.Failure); failure != "" && (result.Aborted || result.Fallback) && !dataUse {
 		lines = append(lines, "Reason: "+strs.Full(maskedFailure(profile, failure)))
 	}
 	switch {
+	case dataUse:
 	case result.Aborted:
 		lines = append(lines, "⚠ Type /compress to try again, /new for a new session, or check the summary model with /settings summaries.")
+	case done.reason == "failed" || done.reason == "aborted" && done.result == nil:
+		lines = append(lines, "⚠ Type /compress to try again.")
 	case result.AuxModel != "":
 		lines = append(lines, fmt.Sprintf("⚠ The summary model `%s` failed, so your main model made the summary and nothing was lost. Check its model "+
 			"with /settings summaries.", result.AuxModel))
@@ -303,8 +406,14 @@ const (
 	throughputNote = "_These count every call, not the context size, because each call sends the context again._"
 )
 
+// A category of the context view: its id, what a user calls it and its glyph
+type categoryKind struct{ id, label, glyph string }
+
+// The category of the session's messages, which a view always reports, as a session always has them
+const conversationCategory = "conversation"
+
 // Glyphs of the categories of the context view, in their order, and of the free part of the window
-var categories = []struct{ id, label, glyph string }{
+var categories = []categoryKind{
 	{"system_prompt", "System prompt", "■"},
 	{"tool_definitions", "Tools", "▣"},
 	{"rules", "Rules", "▩"},
@@ -312,107 +421,83 @@ var categories = []struct{ id, label, glyph string }{
 	{"mcp", "MCP tools", "▥"},
 	{"subagent_definitions", "Subagents", "▦"},
 	{"memory", "Memory", "▧"},
-	{"conversation", "Messages", "▨"},
+	{conversationCategory, "Messages", "▨"},
 }
 
 const (
 	freeGlyph   = "·"
 	gridColumns = 20
 	gridRows    = 5
+	// Rows each table of what the toolsets and the skills cost shows, the view keeping every row
+	tableRows = 15
 )
 
 // The context window of the session in detail: how full it is, when it compresses, what compressions did, what the calls took and what
 // takes up the window. With all, what each toolset and skill costs
 func (a *Agent) Context(ctx context.Context, id, argument string) (string, error) {
-	r, err := a.run(id)
+	view, err := a.ContextView(ctx, id, strings.EqualFold(strings.TrimSpace(argument), "all"))
 	if err != nil {
 		return "", err
 	}
-	expanded := strings.EqualFold(strings.TrimSpace(argument), "all")
-	store, err := a.store()
-	if err != nil {
-		return "", err
+	return view.GetText(), nil
+}
+
+// What the text of a view of the context is written from besides its numbers
+type contextShown struct {
+	r       *run
+	session *sessionsv1.Session
+	// The engine that keeps the session's context and what it says of it, nil without one
+	engine contexts.Engine
+	status contexts.Status
+	// Tokenizer that counted every category, empty where any is estimated, and the one the route's model counts with, empty where none does
+	by, tokenizer string
+	// Messages of the session, and whether the view tells what each toolset and skill costs
+	messages int
+	expanded bool
+}
+
+// The context window of the session as /context writes it from the view: how full it is, when it compresses, what compressions did, what
+// the calls took and what takes up the window, and with all what each toolset and skill costs
+func (a *Agent) contextText(view *agentv1.ContextViewResponse, shown contextShown) string {
+	used, window, estimated := int(view.GetUsed()), int(view.GetMax()), int(view.GetEstimatedTotal())
+	// The context files the session's prompt looks for end every view
+	var files []string
+	sources := make([]prompt.Source, 0, len(view.GetContextFiles()))
+	for _, f := range view.GetContextFiles() {
+		sources = append(sources, prompt.Source{Label: f.GetLabel(), Path: f.GetPath(), Chars: int(f.GetChars()), Tokens: int(f.GetTokens()),
+			Status: prompt.SourceStatus(f.GetStatus())})
 	}
-	session, err := store.Get(ctx, id)
-	if err != nil {
-		return "", err
+	if lines := prompt.SourceLines(sources); len(lines) > 0 {
+		files = append([]string{""}, lines...)
 	}
-	history, err := store.Messages(ctx, id, sessions.Model)
-	if err != nil {
-		return "", err
+	if used <= 0 && shown.messages == 0 {
+		return strings.Join(append([]string{emptyContext}, files...), "\n")
 	}
-	settings := a.settings(r)
-	instance, route, routeErr := a.current(r)
-	if routeErr != nil && len(history) == 0 {
-		return emptyContext, nil
+	mark := ""
+	if view.GetEstimated() {
+		mark = "about "
 	}
-	env := a.contextEnv(ctx, r, settings, instance, route, a.helpers(r, settings, route))
-	var status contexts.Status
-	engine := a.engine(r, env)
-	if engine != nil {
-		status = engine.Status()
+	if window <= 0 {
+		return strings.Join(append(a.unwindowed(view, shown, used, estimated, mark), files...), "\n")
 	}
-	window := cmp.Or(env.Window, status.Window)
-	surface := platformOf(session)
-	toolEnv := &tools.Env{Cwd: session.GetDirectory(), Config: settings, OneShot: r.oneshot, Client: r.shell(), Platform: surface}
-	c := r.subagent()
-	if c != nil {
-		toolEnv.Platform, toolEnv.Delegated = c.platform, c.delegated()
-	}
-	focus, coding := agentprompt.Focusing(settings, surface, toolEnv.Cwd)
-	// What the session's requests carry of its tools, as its turns assemble them
-	assembly := a.assemble(ctx, r, toolEnv, settings, route, a.offered(toolEnv, focus, c))
-	offered, definitions := assembly.Defs, assembly.Definitions
-	counter := a.counter(settings, route)
-	breakdown, by := a.breakdown(ctx, r, settings, session, instance, route, offered, definitions, history, shaping{surface: surface, focus: focus,
-		coding: coding}, counter)
-	estimated := 0
-	for _, part := range breakdown {
-		estimated += part.tokens
-	}
-	a.restoreAnchor(ctx, r, history)
-	r.mu.Lock()
-	anchor, spent := r.cx.usage, r.spent
-	r.mu.Unlock()
-	used, source, exact := estimated, "icebath's estimate", by != ""
-	if exact {
-		source = "the model's own tokenizer, " + by
-	}
-	if tokens, held, more := anchor.Counted(history, counter); held {
-		used, source, exact = tokens, "the provider", !more
-		if more {
-			source = "the provider, with newer messages estimated"
-		} else if len(history) > anchor.Count && by != "" {
-			source = "the provider, with newer messages counted with the model's own tokenizer, " + by
-		}
-	}
-	mark := "about "
-	if exact {
-		mark = ""
-	}
-	if used <= 0 || window <= 0 {
-		if len(history) == 0 {
-			return emptyContext, nil
-		}
-		return strings.Join([]string{"**Context window**", "", fmt.Sprintf("About %s tokens across %s.", strs.Thousands(estimated),
-			strs.Count(len(history), "message")), "_The full picture shows after the agent's first reply._"}, "\n"), nil
-	}
-	share := float64(used) / float64(window) * 100
-	filled := int(math.RoundToEven(share / 100 * 24))
+	filled := int(math.RoundToEven(float64(used) / float64(window) * 24))
 	filled = min(max(filled, 0), 24)
 	lines := []string{"**Context window**", ""}
-	if route.Model != "" {
-		lines = append(lines, "Model: `"+route.Model+"`")
+	if model := view.GetModel(); model != "" {
+		lines = append(lines, "Model: `"+model+"`")
 	}
 	// The bar is a line drawn in blocks, a blank line apart from the words above and under it
 	size := "Window: " + strs.Thousands(window) + " tokens"
-	if a.facts(ctx, settings, route).Window <= 0 {
+	switch view.GetWindowMarker() {
+	case models.MarkerPinned:
+		size += ", pinned by your settings"
+	case models.MarkerFallback:
 		size += ", " + notPublished + " for this model, so icebath assumes this size"
 	}
 	lines = append(lines, size,
-		fmt.Sprintf("In use: %s%s of %s tokens, %.0f%%", mark, strs.Thousands(used), strs.Thousands(window), share), "",
+		fmt.Sprintf("In use: %s%s of %s tokens, %d%%", mark, strs.Thousands(used), strs.Thousands(window), view.GetPercent()), "",
 		strings.Repeat("█", filled)+strings.Repeat("░", 24-filled), "", "Room left: "+mark+strs.Thousands(max(0, window-used))+" tokens", "")
-	if engine != nil {
+	if status := shown.status; shown.engine != nil {
 		if threshold := status.Threshold; threshold > 0 {
 			percent := fmt.Sprintf("%.0f", status.Percent*100)
 			if used >= threshold {
@@ -431,7 +516,10 @@ func (a *Agent) Context(ctx context.Context, id, argument string) (string, error
 		}
 		lines = append(lines, status.Lines...)
 	}
-	if total := session.GetUsage(); total != nil && total.GetApiCalls() > 0 {
+	shown.r.mu.Lock()
+	spent := shown.r.spent
+	shown.r.mu.Unlock()
+	if total := shown.session.GetUsage(); total != nil && total.GetApiCalls() > 0 {
 		input := total.GetInput() + total.GetCacheRead() + total.GetCacheWrite()
 		lines = append(lines, "", "Session totals over "+strs.Count(int(total.GetApiCalls()), "model call"),
 			fmt.Sprintf("Input %s · Output %s · Reasoning %s tokens", strs.Thousands(input), strs.Thousands(total.GetOutput()), strs.Thousands(total.GetReasoning())),
@@ -442,34 +530,95 @@ func (a *Agent) Context(ctx context.Context, id, argument string) (string, error
 			"Total billed: "+strs.Thousands(spent.Prompt()+spent.Output)+" tokens", throughputNote)
 	}
 	lines = append(lines, "")
-	lines = append(lines, grid(breakdown, window)...)
-	if by != "" {
+	lines = append(lines, grid(view.GetCategories(), window)...)
+	if shown.by != "" {
 		lines = append(lines, "", "Usage by category")
 	} else {
 		lines = append(lines, "", "Estimated usage by category")
 	}
 	width := utf8.RuneCountInString("Free space")
-	for _, part := range breakdown {
-		width = max(width, utf8.RuneCountInString(part.label))
+	for _, part := range view.GetCategories() {
+		width = max(width, utf8.RuneCountInString(part.GetLabel()))
 	}
 	row := func(glyph, label string, tokens int, share float64) string {
 		return fmt.Sprintf("%s %-*s %9s tokens %5.1f%%", glyph, width, label, strs.Thousands(tokens), share)
 	}
-	for _, part := range breakdown {
-		lines = append(lines, row(part.glyph, part.label, part.tokens, float64(part.tokens)/float64(window)*100))
+	for _, part := range view.GetCategories() {
+		tokens := int(part.GetTokens())
+		lines = append(lines, row(glyphOf(part.GetId()), part.GetLabel(), tokens, float64(tokens)/float64(window)*100))
 	}
 	free := max(0, window-estimated)
 	parts := "The categories are icebath's estimates."
-	if by != "" {
-		parts = "The categories are counted with the model's own tokenizer, " + by + "."
+	if shown.by != "" {
+		parts = "The categories are counted with the model's own tokenizer, " + shown.by + "."
 	}
 	lines = append(lines, row(freeGlyph, "Free space", free, float64(free)/float64(window)*100), "",
-		fmt.Sprintf("Context window: %s%s of %s tokens, %.0f%%", mark, strs.Thousands(used), strs.Thousands(window), share),
-		"In use is counted by "+source+". "+parts)
-	if !expanded {
-		return strings.Join(append(lines, "", "Type /context all to see what each skill and group of tools costs."), "\n"), nil
+		fmt.Sprintf("Context window: %s%s of %s tokens, %d%%", mark, strs.Thousands(used), strs.Thousands(window), view.GetPercent()),
+		"In use is counted by "+sourceWords(view.GetSource(), view.GetEstimated(), shown.tokenizer)+". "+parts)
+	if line := a.contextLine(shown.r); line != "" {
+		lines = append(lines, line)
 	}
-	return strings.Join(append(lines, a.costTables(settings, session, surface, offered, definitions)...), "\n"), nil
+	if shown.expanded {
+		lines = append(lines, costLines(view.GetToolsets(), view.GetSkills())...)
+	} else {
+		lines = append(lines, "", "Type /context all to see what each skill and group of tools costs.")
+	}
+	return strings.Join(append(lines, files...), "\n")
+}
+
+// The view of a session whose model's window is not known: how much is in use, and what takes it up by category, each category's share
+// taken of what the categories hold together
+func (a *Agent) unwindowed(view *agentv1.ContextViewResponse, shown contextShown, used, estimated int, mark string) []string {
+	lines := []string{"**Context window**", ""}
+	if model := view.GetModel(); model != "" {
+		lines = append(lines, "Model: `"+model+"`")
+	}
+	lines = append(lines, "Window: "+notPublished+" for this model, so each category's share is of what they hold together",
+		"In use: "+mark+strs.Thousands(max(used, 0))+" tokens", "")
+	if shown.by != "" {
+		lines = append(lines, "Usage by category")
+	} else {
+		lines = append(lines, "Estimated usage by category")
+	}
+	width := 0
+	for _, part := range view.GetCategories() {
+		width = max(width, utf8.RuneCountInString(part.GetLabel()))
+	}
+	for _, part := range view.GetCategories() {
+		tokens, share := int(part.GetTokens()), 0.0
+		if estimated > 0 {
+			share = float64(tokens) / float64(estimated) * 100
+		}
+		lines = append(lines, fmt.Sprintf("%s %-*s %9s tokens %5.1f%%", glyphOf(part.GetId()), width, part.GetLabel(), strs.Thousands(tokens), share))
+	}
+	parts := "The categories are icebath's estimates."
+	if shown.by != "" {
+		parts = "The categories are counted with the model's own tokenizer, " + shown.by + "."
+	}
+	lines = append(lines, "", "In use is counted by "+sourceWords(view.GetSource(), view.GetEstimated(), shown.tokenizer)+". "+parts)
+	if line := a.contextLine(shown.r); line != "" {
+		lines = append(lines, line)
+	}
+	if shown.expanded {
+		return append(lines, costLines(view.GetToolsets(), view.GetSkills())...)
+	}
+	return append(lines, "", "Type /context all to see what each skill and group of tools costs.")
+}
+
+// What counted the size of the context a view shows, to follow "counted by": the provider, the provider with the messages since its count
+// estimated or counted with the model's own tokenizer, or here alone with that tokenizer or as icebath estimates it
+func sourceWords(source string, estimated bool, tokenizer string) string {
+	switch {
+	case source == sourceProvider:
+		return "the provider"
+	case source == sourceProviderPlus && (estimated || tokenizer == ""):
+		return "the provider, with newer messages estimated"
+	case source == sourceProviderPlus:
+		return "the provider, with newer messages counted with the model's own tokenizer, " + tokenizer
+	case estimated || tokenizer == "":
+		return "icebath's estimate"
+	}
+	return "the model's own tokenizer, " + tokenizer
 }
 
 // One category of what takes up the window
@@ -478,94 +627,12 @@ type category struct {
 	tokens           int
 }
 
-// What takes up the window by category: the system prompt split by what its sections are, the tool definitions by kind, the messages;
-// counted with the model's own tokenizer where the counter has it, whose name it gives, and estimated where it has not, the name then
-// empty. Counted, the tool definitions are what they add to a request of none, shared among the kinds as their estimates are
-func (a *Agent) breakdown(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, instance provider.Instance, route provider.Route,
-	offered []tools.Def, definitions []map[string]any, history []*sessionsv1.Message, shape shaping, counter contexts.Counter) ([]category, string) {
-	by := ""
-	if counter != nil {
-		by = counter.By()
+// Glyph of the category of the id
+func glyphOf(id string) string {
+	if at := slices.IndexFunc(categories, func(c categoryKind) bool { return c.id == id }); at >= 0 {
+		return categories[at].glyph
 	}
-	exact := true
-	text := func(s string) int {
-		if counter != nil {
-			if n, counted := counter.Text(s); counted {
-				return n
-			}
-		}
-		exact = false
-		return contexts.Tokens(s)
-	}
-	sizes := map[string]int{}
-	env := a.promptEnv(settings, session.GetId(), session.GetDirectory(), shape.surface, instance, route, definitions, session.GetCreated().AsTime())
-	env.Focus, env.Coding, env.OneShot = shape.focus, shape.coding, r.oneshot
-	if sections, err := a.prompts.Sections(ctx, env); err == nil {
-		for _, section := range sections {
-			sizes[sectionCategory(section)] += text(section.Text)
-		}
-	} else {
-		r.mu.Lock()
-		built := r.system
-		r.mu.Unlock()
-		if built != nil {
-			sizes["system_prompt"] += text(built.text)
-		}
-	}
-	kinds := map[string]int{}
-	rough := 0
-	for i, def := range offered {
-		if i >= len(definitions) {
-			break
-		}
-		kind := "tool_definitions"
-		switch {
-		case strings.HasPrefix(def.Name, "mcp_"):
-			kind = "mcp"
-		case def.Name == "delegate_task":
-			kind = "subagent_definitions"
-		}
-		estimate := contexts.Definitions(definitions[i : i+1])
-		kinds[kind] += estimate
-		rough += estimate
-	}
-	counted := false
-	if counter != nil && rough > 0 {
-		with, exactWith := counter.Request("", nil, definitions)
-		without, exactWithout := counter.Request("", nil, nil)
-		if exactWith && exactWithout && with > without {
-			total, left := with-without, with-without
-			kept := ""
-			for _, c := range categories {
-				if share, ok := kinds[c.id]; ok {
-					part := total * share / rough
-					sizes[c.id] += part
-					left -= part
-					kept = c.id
-				}
-			}
-			sizes[kept] += left
-			counted = true
-		}
-	}
-	if !counted {
-		exact = exact && rough == 0
-		for kind, estimate := range kinds {
-			sizes[kind] += estimate
-		}
-	}
-	conversation, countedConversation := contexts.Count(counter, sent(history))
-	sizes["conversation"] = conversation
-	if !exact || !countedConversation {
-		by = ""
-	}
-	var out []category
-	for _, c := range categories {
-		if tokens := sizes[c.id]; tokens > 0 {
-			out = append(out, category{id: c.id, label: c.label, glyph: c.glyph, tokens: tokens})
-		}
-	}
-	return out, by
+	return "▪"
 }
 
 // Category of the window a section of the system prompt counts under
@@ -583,16 +650,16 @@ func sectionCategory(section prompt.Section) string {
 }
 
 // Grid of the window, each cell a twentieth of a row, filled by category in order and free after
-func grid(parts []category, window int) []string {
+func grid(parts []*agentv1.ContextCategory, window int) []string {
 	total := gridColumns * gridRows
 	var cells []string
 	for _, part := range parts {
-		n := int(math.RoundToEven(float64(part.tokens) / float64(window) * float64(total)))
-		if n == 0 && part.tokens > 0 {
+		n := int(math.RoundToEven(float64(part.GetTokens()) / float64(window) * float64(total)))
+		if n == 0 && part.GetTokens() > 0 {
 			n = 1
 		}
 		for range n {
-			cells = append(cells, part.glyph)
+			cells = append(cells, glyphOf(part.GetId()))
 		}
 	}
 	cells = cells[:min(len(cells), total)]
@@ -606,75 +673,39 @@ func grid(parts []category, window int) []string {
 	return rows
 }
 
-// Tables of what each toolset's schemas and each skill the session shown on the surface can load cost, largest first
-func (a *Agent) costTables(settings *config.Config, session *sessionsv1.Session, surface string, offered []tools.Def,
-	definitions []map[string]any) []string {
-	type toolset struct {
-		name          string
-		count, tokens int
-	}
-	byName := map[string]*toolset{}
-	for i, def := range offered {
-		if i >= len(definitions) {
-			break
-		}
-		name := cmp.Or(def.Toolset, def.Name)
-		if byName[name] == nil {
-			byName[name] = &toolset{name: name}
-		}
-		byName[name].count++
-		byName[name].tokens += contexts.Definitions(definitions[i : i+1])
-	}
-	sets := make([]*toolset, 0, len(byName))
-	for _, set := range byName {
-		sets = append(sets, set)
-	}
-	slices.SortFunc(sets, func(x, y *toolset) int { return cmp.Or(y.tokens-x.tokens, cmp.Compare(x.name, y.name)) })
+// Tables of what each toolset's schemas and each skill the session can load cost, largest first, each showing its first rows and how many
+// more it has. A skill whose SKILL.md could not be read shows what it costs listed alone
+func costLines(toolsets []*agentv1.ContextToolsetCost, skills []*agentv1.ContextSkillCost) []string {
 	var lines []string
 	table := func(title string, rows []string) {
 		if len(rows) == 0 {
 			return
 		}
-		lines = append(append(lines, "", title), rows...)
+		lines = append(append(lines, "", title), rows[:min(len(rows), tableRows)]...)
+		if len(rows) > tableRows {
+			lines = append(lines, "  And "+strs.Number(float64(len(rows)-tableRows))+" more.")
+		}
 	}
-	// Each name column takes its longest name's width, so every name shows whole and the numbers line up after it
+	// Each name column takes its longest name's width among the rows shown, so every name shows whole and the numbers line up after it
 	setWidth := 0
-	for _, set := range sets {
-		setWidth = max(setWidth, utf8.RuneCountInString(set.name))
+	for _, set := range toolsets[:min(len(toolsets), tableRows)] {
+		setWidth = max(setWidth, utf8.RuneCountInString(set.GetToolset()))
 	}
 	var rows []string
-	for _, set := range sets {
-		rows = append(rows, fmt.Sprintf("  %-*s %9s %8s tokens", setWidth, set.name, strs.Count(set.count, "tool"), strs.Thousands(set.tokens)))
+	for _, set := range toolsets {
+		rows = append(rows, fmt.Sprintf("  %-*s %9s %8s tokens", setWidth, set.GetToolset(), strs.Count(int(set.GetTools()), "tool"),
+			strs.Thousands(int(set.GetSchemaTokens()))))
 	}
 	table("Groups of tools by what their descriptions cost, largest first", rows)
-	if a.skills == nil {
-		return lines
-	}
-	type skill struct {
-		name         string
-		index, whole int
-		known        bool
-	}
-	var skills []skill
-	scope := a.skills.Scope(settings, session.GetDirectory())
-	scope.Platform = surface
-	for _, entry := range scope.Loadable(false) {
-		s := skill{name: entry.Name, index: contexts.Tokens("- " + entry.Name + ": " + entry.Description)}
-		if info, err := os.Stat(entry.Path); err == nil {
-			s.whole, s.known = int(info.Size())/4, true
-		}
-		skills = append(skills, s)
-	}
-	slices.SortFunc(skills, func(x, y skill) int { return cmp.Or(y.index+y.whole-x.index-x.whole, cmp.Compare(x.name, y.name)) })
 	skillWidth := 0
-	for _, s := range skills {
-		skillWidth = max(skillWidth, utf8.RuneCountInString(s.name))
+	for _, s := range skills[:min(len(skills), tableRows)] {
+		skillWidth = max(skillWidth, utf8.RuneCountInString(s.GetName()))
 	}
 	rows = nil
 	for _, s := range skills {
-		line := fmt.Sprintf("  %-*s listed %6s", skillWidth, s.name, strs.Thousands(s.index))
-		if s.known {
-			line += fmt.Sprintf("  loaded %8s tokens", strs.Thousands(s.whole))
+		line := fmt.Sprintf("  %-*s listed %6s", skillWidth, s.GetName(), strs.Thousands(int(s.GetIndexTokens())))
+		if s.GetSkillTokens() > 0 {
+			line += fmt.Sprintf("  loaded %8s tokens", strs.Thousands(int(s.GetSkillTokens())))
 		}
 		rows = append(rows, line)
 	}

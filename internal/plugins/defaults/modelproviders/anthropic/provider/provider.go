@@ -1,10 +1,13 @@
 package provider
 
 import (
+	"strings"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}
@@ -19,6 +22,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               anthropicconfig.Name,
 		Rank:               1,
 		SignIn:             true,
+		SignInKey:          oauthToken,
 		DisplayName:        anthropicconfig.Title,
 		Description:        "Anthropic's models, with an API key or your subscription",
 		BaseURL:            base,
@@ -36,6 +40,11 @@ func (specs) Specs() []provider.Spec {
 		Billing:            []provider.Billing{{Label: "Anthropic", URL: "https://console.anthropic.com/settings/billing", Plan: "https://claude.ai/settings/usage"}},
 		AccountUsage:       accountUsage,
 		HeaderSources:      []provider.HeaderSource{{Variable: anthropicconfig.CustomHeadersEnv}},
+		Codes:              map[string]provider.Reason{"api_error": provider.ReasonServerError, "rate_limit_error": provider.ReasonRateLimit},
+		ModelLimits:        true,
+		ToolCache:          true,
+		MessagesCounts:     true,
+		Resolve:            resolve,
 		Account: []config.Setting{
 			providerconfig.APIKey(),
 			{Key: anthropicconfig.Token, Title: "Sign-in token", About: "Your Claude sign-in token.", Default: "", Secret: true, Internal: true},
@@ -46,4 +55,13 @@ func (specs) Specs() []provider.Spec {
 				Internal: true},
 		},
 	}}
+}
+
+// resolve keeps the cache markers on the tool list and the completed exchanges, and the token count, to Anthropic's own address, as a
+// server in between may refuse them there
+func resolve(spec provider.Spec, _ config.View) provider.Spec {
+	if base := strings.TrimSpace(spec.BaseURL); base != "" && httpx.BaseHost(base) != httpx.BaseHost(anthropicconfig.BaseURL) {
+		spec.ToolCache, spec.MessagesCounts = false, false
+	}
+	return spec
 }

@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,10 +37,14 @@ type session struct {
 	calls     map[string]string
 	exchanged map[string]bool
 	views     map[string]any
+	// Data use limits of what the hooks saw of each request, which its record carries to the plugins
+	uses map[string][]string
 	// Turns of the segment so far, a new segment owed once the session is compacted, and a close owed once its turns end
 	segmentTurns int
 	rotate       bool
 	closing      bool
+	// Its scope was closed and the host forgot it: a step that waited for its lock meanwhile takes the session made in its place
+	closed bool
 }
 
 // The session of the id, made when missing
@@ -47,10 +54,22 @@ func (h *Host) sessionOf(id string) *session {
 	s := h.sessions[id]
 	if s == nil {
 		s = &session{running: map[string]bool{}, turns: map[string]bool{}, calls: map[string]string{}, exchanged: map[string]bool{},
-			views: map[string]any{}}
+			views: map[string]any{}, uses: map[string][]string{}}
 		h.sessions[id] = s
 	}
 	return s
+}
+
+// The session of the id as sessionOf gives it, with its lock held, never one closed while the lock was waited for
+func (h *Host) held(id string) *session {
+	for {
+		s := h.sessionOf(id)
+		s.mu.Lock()
+		if !s.closed {
+			return s
+		}
+		s.mu.Unlock()
+	}
 }
 
 // The session of the id, nil when the host keeps none
@@ -69,22 +88,32 @@ func (h *Host) current() int {
 // One step of a session's scopes, bounded by the step limit: whether it went through. One that failed or ran out of time is said once for
 // the session, and the session goes on without its span
 func (h *Host) step(ctx context.Context, child *bridge.Child, id, method string, params, result any) bool {
+	return h.stepped(ctx, child, id, method, params, result) == nil
+}
+
+// One step of a session's scopes as step takes it: nil when it went through, context.DeadlineExceeded when it ran out of time, the failure
+// otherwise
+func (h *Host) stepped(ctx context.Context, child *bridge.Child, id, method string, params, result any) error {
 	limit := h.settings().GetDuration(nemorelayconfig.ScopeTimeout)
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancel()
 	err := child.Call(bounded, method, params, result)
 	switch {
 	case err == nil:
-		return true
+		return nil
 	case errors.Is(bounded.Err(), context.DeadlineExceeded):
 		h.mu.Lock()
 		h.counts.Lost++
 		h.mu.Unlock()
 		h.once("slow:"+id, fmt.Sprintf("A step of NeMo Relay took longer than %v, so its span is lost and the session goes on: %s.", limit, method))
+		// A runtime that let a step run out of time is ended, so no step of any session waits on it again: what it was asked fails at once,
+		// and it starts again on the ladder. The end runs apart, as the caller holds its session's lock
+		go child.Close()
+		return context.DeadlineExceeded
 	default:
 		h.once("step:"+id+":"+method, fmt.Sprintf("NeMo Relay could not take a step of a session, which goes on without it: %s: %v", method, err))
+		return err
 	}
-	return false
 }
 
 // Opens the session's scope in the runtime running now unless it is open there, the session that started it first: whether it is open
@@ -93,9 +122,15 @@ func (h *Host) opened(ctx context.Context, child *bridge.Child, id string, s *se
 	if s.generation == generation {
 		return true
 	}
-	if s.parent != "" {
-		if parent := h.lookup(s.parent); parent != nil && parent.generation != generation {
-			h.opened(ctx, child, s.parent, parent)
+	if s.parent != "" && s.parent != id {
+		// The parent's scope is opened under the parent's own lock, taken after the subagent's: a session never holds its own lock while
+		// it waits for one of its subagents' sessions
+		if parent := h.lookup(s.parent); parent != nil {
+			parent.mu.Lock()
+			if !parent.closed && parent.generation != generation {
+				h.opened(ctx, child, s.parent, parent)
+			}
+			parent.mu.Unlock()
 		}
 	}
 	params := bridge.SessionOpen{Session: id, Parent: s.parent, ParentTurn: s.parentTurn, At: epoch(time.Now()),
@@ -124,8 +159,7 @@ func (h *Host) managing(ctx context.Context, id, turn string) (*bridge.Child, bo
 	if !managed || skipped {
 		return nil, false
 	}
-	s := h.sessionOf(id)
-	s.mu.Lock()
+	s := h.held(id)
 	defer s.mu.Unlock()
 	if !h.opened(ctx, child, id, s) {
 		return nil, false
@@ -149,8 +183,7 @@ func (r *Runtimes) Prompted(ctx context.Context, cfg *config.Config, e hooks.Pro
 	if h == nil || e.Session == "" || e.Turn == "" {
 		return
 	}
-	s := h.sessionOf(e.Session)
-	s.mu.Lock()
+	s := h.held(e.Session)
 	defer s.mu.Unlock()
 	if len(s.running) > 0 {
 		h.mu.Lock()
@@ -236,6 +269,7 @@ func (r *Runtimes) TurnEnded(ctx context.Context, cfg *config.Config, e hooks.Tu
 			delete(s.calls, request)
 			delete(s.exchanged, request)
 			delete(s.views, request)
+			delete(s.uses, request)
 		}
 	}
 	s.segmentTurns++
@@ -269,7 +303,7 @@ func (r *Runtimes) Requested(ctx context.Context, cfg *config.Config, e hooks.AP
 	if !s.running[e.Turn] {
 		return
 	}
-	s.views[e.ID] = e.Body
+	s.views[e.ID], s.uses[e.ID] = e.Body, slices.Clone(e.DataUse)
 	h.begin(ctx, e.Session, s, e.Turn, e.ID, "primary")
 }
 
@@ -329,10 +363,9 @@ func (r *Runtimes) HelperAsked(ctx context.Context, cfg *config.Config, e hooks.
 	if h.ready(ctx, cfg.GetDuration(nemorelayconfig.ScopeTimeout)) == nil {
 		return
 	}
-	s := h.sessionOf(e.Session)
-	s.mu.Lock()
+	s := h.held(e.Session)
 	defer s.mu.Unlock()
-	s.views[e.ID] = e.Body
+	s.views[e.ID], s.uses[e.ID] = e.Body, slices.Clone(e.DataUse)
 	h.begin(ctx, e.Session, s, e.Turn, e.ID, "auxiliary:"+cmp.Or(e.Job, "unknown"))
 }
 
@@ -375,6 +408,10 @@ func (h *Host) attempted(ctx context.Context, id, request, turn, operation, mode
 		if s.turns[turn] {
 			record.Turn = turn
 		}
+		// The data use limits the content asks of whoever receives it go with its record, as they go with a request Relay manages
+		if uses := s.uses[request]; len(uses) > 0 {
+			record.Metadata = map[string]any{"data_use": uses}
+		}
 		h.step(ctx, child, id, bridge.MethodModelRecord, record, nil)
 	}
 	delete(s.exchanged, request)
@@ -384,6 +421,7 @@ func (h *Host) attempted(ctx context.Context, id, request, turn, operation, mode
 	h.step(ctx, child, id, bridge.MethodCallEnd, bridge.CallEnd{Session: id, Request: request, Output: output, At: epoch(time.Now())}, nil)
 	delete(s.calls, request)
 	delete(s.views, request)
+	delete(s.uses, request)
 }
 
 // A subagent is about to start: its session's scope opens under the turn that started it, on the subagent's first turn
@@ -392,8 +430,7 @@ func (r *Runtimes) SubagentStarted(ctx context.Context, cfg *config.Config, e ho
 	if h == nil || e.ChildSession == nil || e.Parent == nil || *e.ChildSession == *e.Parent {
 		return
 	}
-	s := h.sessionOf(*e.ChildSession)
-	s.mu.Lock()
+	s := h.held(*e.ChildSession)
 	s.parent, s.parentTurn = *e.Parent, e.ParentTurn
 	s.mu.Unlock()
 }
@@ -405,37 +442,106 @@ func (r *Runtimes) SubagentStopped(ctx context.Context, cfg *config.Config, e ho
 	}
 }
 
-// A session's context was compacted: a mark of it in the session, and a new segment owed, or the session it came from closed once its turn
-// ended when the conversation went on in a new one, as the settings ask
-func (r *Runtimes) Compacted(ctx context.Context, cfg *config.Config, e hooks.Compacted) {
+// A mark as the bridge places it: under the turn named, the session's own scope when none is, with the schema its data is written in
+type placed struct {
+	bridge.Mark
+	Turn   string            `json:"turn,omitempty"`
+	Schema map[string]string `json:"data_schema,omitempty"`
+}
+
+// The record of an attempt to rewrite a session's history, as a mark of its name with the record as its data, on the scopes of the session
+// it is of: under that session's turn the context runs, else under the session's own scope, else under the turn the context runs of the
+// session the compacting turn started in, as a compaction that went on in a new session leaves the new one without a scope until its next
+// turn. None from a turn Relay does not follow, and none to a runtime a mark ran out of time in, so a stalled runtime holds up one
+// compaction and no more
+func (r *Runtimes) Marked(ctx context.Context, cfg *config.Config, e hooks.CompactionMark) {
 	h := r.Of(cfg)
 	if h == nil || e.Session == "" {
 		return
 	}
-	if s := h.lookup(e.Session); s != nil {
-		if child := h.alive(); child != nil {
-			s.mu.Lock()
-			if s.generation == h.current() {
-				data := map[string]any{"kind": e.Kind, "reason": e.Reason, "before_tokens": e.Before, "after_tokens": e.After,
-					"messages_removed": e.Removed}
-				if e.Old != "" {
-					data["old_session_id"] = e.Old
-				}
-				h.step(ctx, child, e.Session, bridge.MethodMark, bridge.Mark{Session: e.Session, Name: "icebath.compaction", Data: data,
-					At: epoch(time.Now())}, nil)
-			}
-			s.mu.Unlock()
+	h.mu.Lock()
+	child, generation := h.child, h.generation
+	stalled := "mark:stalled:" + strconv.Itoa(generation)
+	quiet := h.said[stalled]
+	h.mu.Unlock()
+	if child == nil || !child.Alive() || quiet {
+		return
+	}
+	name := cmp.Or(e.Name, hooks.MarkName(e.Record))
+	turn := hooks.TurnOf(ctx)
+	mark := placed{Mark: bridge.Mark{Name: name, Data: e.Record, At: epoch(time.Now())},
+		Schema: map[string]string{"name": hooks.CompactionSchema, "version": hooks.CompactionVersion}}
+	var found bool
+	var err error
+	if h.follows(turn) {
+		found, err = h.mark(ctx, child, generation, e.Session, turn, false, mark)
+		if !found && e.Turn != "" && e.Turn != e.Session {
+			found, err = h.mark(ctx, child, generation, e.Turn, turn, true, mark)
 		}
 	}
-	if !cfg.GetBool(nemorelayconfig.RotateOnCompaction) {
+	switch {
+	case !found:
+		log.Debug().Str("session", e.Session).Str("mark", name).Msg("No NeMo Relay scope takes the compaction mark of the session, so it is not recorded")
+	case errors.Is(err, context.DeadlineExceeded):
+		h.once(stalled, "A compaction mark of NeMo Relay took longer than its step limit, so its runtime is sent no more of them until it starts "+
+			"again.")
+	}
+}
+
+// Whether Relay follows the turn the context runs in: outside a turn, and in a turn not kept off for running beside another turn of its
+// session
+func (h *Host) follows(turn hooks.Turn) bool {
+	if turn.ID == "" {
+		return true
+	}
+	h.mu.Lock()
+	skipped := h.skipped[turn.ID]
+	h.mu.Unlock()
+	if skipped {
+		return false
+	}
+	s := h.lookup(turn.Session)
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running[turn.ID] || len(s.running) == 0
+}
+
+// Places the mark on the scopes of the session when it has a scope in the runtime of the generation: under the turn the context runs when
+// that turn of the session runs with a scope, else under the session's own scope, which takes it only for a running turn of the session when
+// a turn alone may take it. Whether a scope was found for it, and the failure of the step that placed it there
+func (h *Host) mark(ctx context.Context, child *bridge.Child, generation int, id string, turn hooks.Turn, turnOnly bool, mark placed) (bool, error) {
+	s := h.lookup(id)
+	if s == nil {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	live := turn.ID != "" && turn.Session == id && s.running[turn.ID]
+	if generation == 0 || s.generation != generation || turnOnly && !live {
+		return false, nil
+	}
+	mark.Session, mark.Turn = id, ""
+	if live && s.turns[turn.ID] {
+		mark.Turn = turn.ID
+	}
+	return true, h.stepped(ctx, child, id, bridge.MethodMark, mark, nil)
+}
+
+// A session's context was compacted: a new segment owed, or the session it came from closed once its turn ended when the conversation went
+// on in a new one, as the settings ask. The mark of the compaction comes with its record, on compaction_mark
+func (r *Runtimes) Compacted(ctx context.Context, cfg *config.Config, e hooks.Compacted) {
+	h := r.Of(cfg)
+	if h == nil || e.Session == "" || !cfg.GetBool(nemorelayconfig.RotateOnCompaction) {
 		return
 	}
 	if e.Old != "" && e.Old != e.Session {
 		r.Closed(ctx, cfg, "compaction", e.Old)
 		return
 	}
-	s := h.sessionOf(e.Session)
-	s.mu.Lock()
+	s := h.held(e.Session)
 	s.rotate = true
 	s.mu.Unlock()
 }
@@ -461,15 +567,23 @@ func (r *Runtimes) Closed(ctx context.Context, cfg *config.Config, reason string
 	}
 }
 
-// Closes the session's scope in the runtime it was opened in, when that one still runs, and forgets the session. The caller holds its lock
+// Closes the session's scope in the runtime it was opened in, when that one still runs, and forgets the session, so a step that waited for
+// its lock sends nothing more to the closed scope. The caller holds its lock
 func (h *Host) shut(ctx context.Context, id string, s *session, reason string) {
 	if child := h.alive(); child != nil && s.generation == h.current() && s.generation > 0 {
 		h.step(ctx, child, id, bridge.MethodSessionClose, bridge.SessionClose{Session: id, Output: map[string]any{"reason": reason}, At: epoch(time.Now())},
 			nil)
 	}
+	s.closed, s.generation = true, 0
 	h.mu.Lock()
 	if h.sessions[id] == s {
 		delete(h.sessions, id)
+	}
+	// What was said once of the session goes with it, so a long run keeps no word of every session it ever had
+	for key := range h.said {
+		if _, rest, ok := strings.Cut(key, ":"); ok && (rest == id || strings.HasPrefix(rest, id+":")) {
+			delete(h.said, key)
+		}
 	}
 	h.mu.Unlock()
 }

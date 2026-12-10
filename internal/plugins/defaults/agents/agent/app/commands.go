@@ -64,7 +64,7 @@ func locals() []command {
 		{name: "fast", usage: agentslash.FastUsage, help: "Use faster replies at a higher price",
 			run: jobOf(agentScreen, jobSpeed)},
 		{name: "personality", usage: "[name|none]", help: "Choose the agent's personality", run: jobOf(agentScreen, jobPersonality)},
-		{name: "delegation", usage: "[name]", help: "Choose where subagents run", run: jobOf(subagentScreen, jobMethod)},
+		{name: "delegation", usage: agentslash.DelegationUsage, help: "Choose where subagents run", run: jobOf(subagentScreen, jobMethod)},
 		{name: "queue", aliases: []string{"q"}, usage: agentslash.QueueUsage,
 			help: "Queue a message or edit the queue", run: (*chat).queue},
 		{name: "moa", usage: agentslash.MoaUsage, help: "Send a message through a mixture of agents", run: (*chat).moa},

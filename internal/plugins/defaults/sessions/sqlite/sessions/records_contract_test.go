@@ -12,6 +12,7 @@ import (
 // title; an id start that two sessions share and a reference nobody has find nothing (upstream test_resolve_session_id_prefixes,
 // test_missing_id_read_surfaces resolve_id)
 func TestSessionsContractResolveTakesAnIDOrAUniqueStart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	for _, id := range []string{"abc-one", "abc-one-more", "abd-two"} {
@@ -35,6 +36,7 @@ func TestSessionsContractResolveTakesAnIDOrAUniqueStart(t *testing.T) {
 // continuation of a summary carries over (upstream test_compression_fork_inherits_routing_columns, the arm of a child that is no
 // compression fork; the continuation arm is TestContinueTakesTheParentsConversationFacts)
 func TestSessionsContractOnlyAContinuationTakesTheChatFacts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := storedSession(t, st, &sessionsv1.Session{Source: "telegram", Peer: &sessionsv1.Peer{SessionKey: "agent:main:s", ChatId: "c2",

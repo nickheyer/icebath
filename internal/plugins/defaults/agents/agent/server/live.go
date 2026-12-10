@@ -226,6 +226,8 @@ func (a *Agent) ShutIdle(id string) error {
 	r.mu.Unlock()
 	switch {
 	case dropped:
+		// The session goes on in another server, which keeps its prompt cache from the stored clock
+		a.cacheDrop(r)
 		a.closed(r, held, "")
 	case watched:
 		return connect.NewError(connect.CodeFailedPrecondition, "That session is open in a window. Close the window to close the session.")

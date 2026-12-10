@@ -26,6 +26,6 @@ func (tasks) Tasks() []auxiliary.Task {
 					Follows: config.FollowsCores, Empty: true, Counts: "images", Least: config.Num(1), Advanced: true},
 			}},
 		{Name: visionconfig.VideoTask, Title: "Videos", About: "The model that watches videos for the agent", Order: 40, Inherit: visionconfig.Task,
-			MinTimeout: 180, Vision: true, Critical: true},
+			Least: 3 * time.Minute, Vision: true, Critical: true},
 	}
 }

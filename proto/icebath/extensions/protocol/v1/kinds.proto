@@ -6,7 +6,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "icebath/sessions/v1/sessions.proto";
 
-// Tool the model can call. Asked ToolRun, answered Text, and ToolCheck when check is set, answered Ready
+// Tool the model can call. Asked ToolRun, answered ToolResult, and ToolCheck when check is set, answered Ready
 message Tool {
   string name = 1;
   string toolset = 2;
@@ -35,6 +35,13 @@ message ToolRun {
   string session = 3;
   // Working folder of the session
   string cwd = 4;
+}
+
+// What a call of a tool came to: the text the model reads, and the data use limits of what the tool read, such as no_training or
+// zero_retention, which every request that carries the result honours
+message ToolResult {
+  string text = 1;
+  repeated string data_use = 2;
 }
 
 message ToolCheck {}
@@ -1062,7 +1069,7 @@ message ChatMessage {
   bool joined = 9;
   ChatPress press = 10;
   bool edited = 11;
-  // When it was written, in milliseconds since 1970, 0 for now
+  // When it was written, in milliseconds since 1970, 0 for the moment icebath takes it in
   int64 time = 12;
   // The user took back the message of this id, which carries nothing else
   bool withdrawn = 13;
@@ -1439,7 +1446,8 @@ message ChatDone {}
 // Outside memory service the agent remembers with beside its notes, picked as the profile's memory service as one of icebath's own is.
 // Asked MemoryOpen as it is picked and before the first call of a process, MemorySync, MemoryEnded, MemoryCompacted, MemoryWrote and
 // MemoryClose, each answered with nothing; MemoryRecall, MemoryCheckpoint when checkpoints is set and MemoryPrompt when prompt_built is
-// set, answered Text. And MemoryToolRun of one of its tools, answered Text, with MemoryToolCheck of one whose check is set, answered Ready
+// set, answered Text. And MemoryToolRun of one of its tools, answered ToolResult, with MemoryToolCheck of one whose check is set, answered
+// Ready
 message MemoryProvider {
   // As the memory service setting names it, and what a user calls it
   string name = 1;
@@ -1494,6 +1502,16 @@ message MemoryTurn {
   string author_id = 4;
   string author_name = 5;
   bool author_bot = 6;
+  string model = 7;
+  string previous_message = 8;
+}
+
+// A fork of a session the extension started calls one of its tools: the fork by its id, the tool, and the call's arguments as JSON with
+// secrets masked
+message ForkTool {
+  string fork = 1;
+  string tool = 2;
+  string arguments = 3;
 }
 
 // A turn ended: it recalls in the background for the next turn with what memory is searched with now, its next recall handing it out
@@ -1568,7 +1586,8 @@ message MemoryClose {}
 // EngineSettled, EngineTimedOut, EngineCompressed, EngineRestore and EngineEnd, answered EngineState; EngineObserve, answered
 // EngineObserved; EngineDue, EngineDefer, EngineMaintain and EngineCompressible, answered EngineVerdict. EngineCompress and EngineFinished,
 // answered EngineResult; EnginePrune, answered EnginePruned. EngineSelect and EngineSalvage, answered EngineSelected; EngineSnapshot,
-// answered EngineSnapshotted. EngineAnnounce and EngineToolRun, answered Text. And EngineCommand of one of its commands, answered Text
+// answered EngineSnapshotted. EngineAnnounce, answered Text, and EngineToolRun, answered ToolResult. And EngineCommand of one of its
+// commands, answered Text
 message ContextEngine {
   // As the context engine setting names it, and what a user calls it
   string name = 1;
@@ -1635,6 +1654,8 @@ message EngineState {
   repeated string lines = 14;
   // What the user is told as it works, each said once
   repeated string notices = 15;
+  // A failed summary holds compressions off for a while
+  bool cooldown = 16;
 }
 
 // Opens the engine of a session
@@ -1757,6 +1778,31 @@ message EngineRecord {
   bool prepared = 14;
   string aux_model = 15;
   string aux_provider = 16;
+  string main_provider = 17;
+  string main_model = 18;
+  int32 estimated = 19;
+  string overflow = 20;
+  int32 skips = 21;
+  int32 dropped = 22;
+  int32 reasoning = 23;
+  bool focus = 24;
+  bool fallback = 25;
+  int32 aux_prompt = 26;
+  int32 aux_reserve = 27;
+  int32 aux_window = 28;
+  int32 fit_margin = 29;
+  google.protobuf.Duration aux_call = 30;
+  google.protobuf.Duration prompt_build = 31;
+  google.protobuf.Duration first_progress = 32;
+  google.protobuf.Duration generation = 33;
+  google.protobuf.Duration queue_wait = 34;
+  google.protobuf.Duration commit = 35;
+  int32 input = 36;
+  int32 sampled = 37;
+  int32 omitted = 38;
+  int32 records = 39;
+  int32 sampled_records = 40;
+  int32 elided = 41;
 }
 
 // What a compression came to. With none, nothing is to be stored
@@ -1790,6 +1836,10 @@ message EnginePrune {
   EngineEnv env = 2;
   repeated icebath.sessions.v1.Message messages = 3;
   int32 tokens = 4;
+  // The provider's cache of the prompt expired, so the prune breaks no cache
+  bool cold = 5;
+  // Index of the user message of the turn in progress, whose messages from it on are kept whole; -1 for none
+  int32 turn_start = 6;
 }
 
 message EnginePruned {
@@ -1837,13 +1887,19 @@ message EngineAnnounce {
   string text = 3;
 }
 
-// How the result of the last compression came to an end
+// How the result of the last compression or Finished came to an end, or a compression of the session another engine stored
 message EngineOutcome {
   bool stored = 1;
   bool refused = 2;
   bool unchanged = 3;
   string failure = 4;
   int32 tokens = 5;
+  // Storing it failed because the session's messages changed since they were read
+  bool stale = 6;
+  // It ends the result Finished gave, not a compression's
+  bool finished = 7;
+  // Another engine of the session made the compression, so it ends no result of this one
+  bool elsewhere = 8;
 }
 
 message EngineSettled {
@@ -2189,6 +2245,8 @@ message ProviderResponse {
   string model = 4;
   // Headers of the provider's answer, such as its rate limits
   map<string, string> headers = 5;
+  // The provider compacted the conversation it keeps on its own while it answered
+  bool compacted = 6;
 }
 
 // Tokens a request took
@@ -2916,6 +2974,8 @@ message DelegationEvents {
   DelegationUsage usage = 5;
   string model = 6;
   string failure = 7;
+  // The turn's own conversation was compacted on its own while it ran
+  bool compacted = 8;
 }
 
 // One thing the turn did: text of its answer as it is written, its thinking, a step it took, such as a command it ran with what came of

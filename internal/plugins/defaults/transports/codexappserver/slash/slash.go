@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	codexappserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/server"
@@ -77,10 +78,11 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return strings.Join(switched.Lines, "\n"), nil
 	case verb == "signin" && (len(rest) == 0 || len(rest) == 1 && strings.EqualFold(rest[0], "device")):
-		if limited {
+		// The address and the code of a sign-in sign in whoever uses them first, so they go to no chat, where others may read them
+		if limited || !access.Local(call.Platform) {
 			return "", errors.New("Signing Codex in is not available in this chat. Use Codex app settings in /providers in an icebath terminal on the computer it runs on.")
 		}
-		signing, err := c.codex.SignIn(ctx, call.Config, len(rest) == 1)
+		signing, err := c.codex.SignIn(ctx, call.Config, len(rest) == 1 || codexappserver.Elsewhere(ctx))
 		if err != nil {
 			return "", err
 		}
@@ -89,7 +91,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return "Open " + signing.URL + " in a browser on this computer to sign Codex in. Codex is signed in after that.", nil
 	case verb == "signout" && len(rest) == 0:
-		if limited {
+		if limited || !access.Local(call.Platform) {
 			return "", errors.New("Signing Codex out is not available in this chat. Use Codex app settings in /providers in an icebath terminal.")
 		}
 		if err := c.codex.SignOut(ctx, call.Config); err != nil {

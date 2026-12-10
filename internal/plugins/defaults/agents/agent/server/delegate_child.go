@@ -28,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/logs"
@@ -40,6 +41,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -150,6 +152,13 @@ type child struct {
 	reads   []string
 	// The resumable record of its run (resumable.go), nil until its start is recorded
 	durable *durable
+	// Closed once its first reply starts or answers, or once its run ends without one: the siblings of its batch that share its prompt cache
+	// wait for it (prefixGate)
+	first     chan struct{}
+	firstOnce sync.Once
+	// Closed once a stop of it was asked, whether it ran then or still waited for its turn
+	stopped  chan struct{}
+	stopOnce sync.Once
 
 	mu sync.Mutex
 	// queued or running
@@ -166,51 +175,40 @@ type child struct {
 	// How the last turn ended: completed, or max_iterations at the step limit
 	exit   string
 	cancel context.CancelCauseFunc
+	// Why a stop of it was asked, nil until one was. A subagent stopped before its task started never starts it, and one stopped between
+	// its turns starts no other
+	stopping error
+	// Why an automatic resume of it was cancelled before its run started, empty for a run that goes ahead. Its run then never starts
+	cancelled string
 	// Reasoning of the reply streaming now, and the tool names the next progress report lists
 	thought strings.Builder
 	batch   []string
+	// How long it went without progress before the heartbeat gave it up as stale, 0 while it was not
+	staleAfter time.Duration
+	// Gives the end of a turn its task gave up on that still unwinds, which what it holds waits for. nil while none does
+	unwinding <-chan error
+	// Closed once what it held is let go (letGo)
+	gone     chan struct{}
+	goneOnce sync.Once
 }
 
-// The id of the subagent and what a stored subagent session keeps of it
+// What a stored subagent session keeps of its subagent: the live transcript of the subagent's work
 type delegatedSession struct {
-	id, session, transcript, parent string
+	transcript string
 }
 
 // What a stored session says of it as a subagent, empty for a session of its own
 func delegatedOf(session *sessionsv1.Session) delegatedSession {
 	if session.GetRelation() != sessions.RelationSubagent {
-		return delegatedSession{session: session.GetId()}
+		return delegatedSession{}
 	}
-	return delegatedSession{id: session.GetSubagentId(), session: session.GetId(), transcript: session.GetTranscriptPath(),
-		parent: session.GetParentId()}
+	return delegatedSession{transcript: session.GetTranscriptPath()}
 }
 
 // Sessions of subagents, every one stored: the first session of each subagent's conversation
 func subagentFilter() *sessionsv1.Filter {
 	return &sessionsv1.Filter{Relations: []string{sessions.RelationSubagent}, IncludeChildren: true, IncludeHidden: true, IncludeArchived: true,
 		IncludeEmpty: true, IncludeOwned: true, IncludePinned: true}
-}
-
-// Subagents of the sessions each call of the function names, by the session that delegated to them, each session's in the order the store
-// lists them
-func (a *Agent) delegatedFrom(ctx context.Context, store sessions.Store) func(parents []string) (map[string][]delegatedSession, error) {
-	return func(parents []string) (map[string][]delegatedSession, error) {
-		children, err := store.SubagentsOf(ctx, subagentFilter(), parents)
-		if err != nil {
-			return nil, err
-		}
-		return byParent(children), nil
-	}
-}
-
-// Stored subagent sessions by the session that delegated to each, each session's in the order given
-func byParent(children []*sessionsv1.Session) map[string][]delegatedSession {
-	out := map[string][]delegatedSession{}
-	for _, s := range children {
-		k := delegatedOf(s)
-		out[k.parent] = append(out[k.parent], k)
-	}
-	return out
 }
 
 // Session the subagent runs in now, the one a compression of its session continued in
@@ -268,6 +266,17 @@ func (c *child) streamed(text, reasoning string) {
 	c.thought.WriteString(reasoning)
 	c.last = time.Now()
 	c.mu.Unlock()
+	c.began()
+}
+
+// began marks the subagent's first reply as started, which lets the siblings of its batch that wait for its prompt cache go (prefixGate).
+// The end of its run marks it too, for a run that ends without a reply
+func (c *child) began() {
+	c.firstOnce.Do(func() {
+		if c.first != nil {
+			close(c.first)
+		}
+	})
 }
 
 // One model call of the subagent answered: counted, its reasoning shown and logged
@@ -275,6 +284,7 @@ func (c *child) answered() {
 	if c == nil {
 		return
 	}
+	c.began()
 	c.mu.Lock()
 	c.calls++
 	c.last = time.Now()
@@ -324,7 +334,10 @@ func (c *child) toolStarted(name, args string) {
 	if c.a.hooks.Has(c.cfg, hooks.SubagentProgress) {
 		progressed := hooks.SubagentProgressed{Parent: hooks.Optional(c.parent.sessionID()), ChildSession: hooks.Optional(c.session()),
 			ChildAgent: c.id, Tool: title, Subject: event.Preview, Calls: calls}
-		c.a.aside(func() { c.a.hooks.Fire(c.a.ctx, c.cfg, progressed) })
+		c.a.aside(func() {
+			progressed.DataUse = c.a.sessionsUse(c.session())
+			c.a.hooks.Fire(c.a.ctx, c.cfg, progressed)
+		})
 	}
 	if len(batched) > 0 {
 		c.progress(batched)
@@ -372,16 +385,34 @@ func (c *child) toolFinished(name, result string, failed bool, took time.Duratio
 	c.checkpoint()
 }
 
-// Stops the subagent at its next step, its tools asked to cancel. Whether it was running
+// Stops the subagent: a turn it runs stops at its next step, its tools asked to cancel, and a subagent that still waits for its turn, for
+// a free place or for the prompt cache of its batch, never starts its task. The first reason asked is the one kept. Whether the stop
+// reaches it: it runs a turn, or it is still in the spawn tree, queued or between its turns
 func (c *child) interrupt(reason string) bool {
+	stop := errors.New(reason)
 	c.mu.Lock()
+	if c.stopping == nil {
+		c.stopping = stop
+	}
 	cancel := c.cancel
 	c.mu.Unlock()
-	if cancel == nil {
-		return false
+	c.stopOnce.Do(func() {
+		if c.stopped != nil {
+			close(c.stopped)
+		}
+	})
+	if cancel != nil {
+		cancel(stop)
+		return true
 	}
-	cancel(errors.New(reason))
-	return true
+	return c.a.tree.find(c.id) == c
+}
+
+// stopAsked returns why a stop of the subagent was asked, nil while none was
+func (c *child) stopAsked() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopping
 }
 
 // What tells the stale verdict and the idle limit that the subagent moved on: its answered calls, the tool it runs and its activity clock
@@ -399,7 +430,7 @@ func (c *child) fingerprint() fingerprint {
 
 // What the subagent's session's tools are told of it
 func (c *child) delegated() *tools.Delegated {
-	return &tools.Delegated{Parent: c.owner, ID: c.id, Depth: c.depth,
+	return &tools.Delegated{Parent: c.owner, ID: c.id, Delegation: c.delegation, Depth: c.depth, Goal: c.goal,
 		Handoffs: func() int {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -422,6 +453,22 @@ func (c *child) notice(notice tools.Notice) error {
 	log.Debug().Str("subagent", c.id).Str("title", notice.Title).
 		Msg("Suppressed subagent-owned process notification (delegation.surface_child_process_notifications=false)")
 	return nil
+}
+
+// Puts the subagent's approval prompts where its parent's go: under the session at the top of its tree, whose yolo and lasting answers hold
+// for it as they stand now, on that session's surface and as a run of one query when that session is one. A background subagent that may
+// not run risky commands by the settings asks the windows and chats of the session that delegated through its lease; any other is answered
+// by the settings. Nobody who watches the subagent's own session answers for it
+func (c *child) asks(asking *approvals.Context) {
+	top := c.root()
+	asking.Session, asking.Source, asking.Finite, asking.Launched = top.sessionID(), c.platform, top.finite.Load(), top.launched.Load()
+	asking.Started, asking.Asker = c.origin.now()
+	asking.Viewer, asking.Viewing = false, nil
+	if !c.approve && c.lease != nil {
+		asking.Session, asking.Lease = c.owner, c.lease
+		return
+	}
+	asking.Answer = c.answer
 }
 
 // Answers the approval prompts of the subagent's risky commands in place of a user: once when the settings let subagents run them,
@@ -500,7 +547,7 @@ func (a *Agent) childPrompt(ctx context.Context, settings *config.Config, brief,
 		parts = append(parts, "\nWORKSPACE PATH:\n"+workspace+"\nUse this exact path for local repository/workdir operations unless the task explicitly "+
 			"says otherwise.")
 		if files {
-			if loaded := strings.TrimSpace(agentprompt.ContextFiles(ctx, &prompt.Env{Config: settings, Cwd: workspace})); loaded != "" {
+			if loaded := strings.TrimSpace(agentprompt.ContextFiles(ctx, &prompt.Env{Config: settings, Cwd: workspace}, a.tools)); loaded != "" {
 				parts = append(parts, childContextFilesHead+loaded)
 			}
 		}
@@ -550,7 +597,8 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 		by: b.by, delegation: b.delegation, index: t.index, count: len(b.tasks), goal: t.goal, place: p, images: t.images, schema: t.schema,
 		transcript: writer, cfg: b.cfg,
 		platform: b.call.Env.Platform, peer: b.call.Env.Peer, approve: b.cfg.GetBool(delegationconfig.SubagentAutoApprove),
-		surface: b.cfg.GetBool(delegationconfig.SurfaceChildProcessNotifications), status: "queued", steering: true, release: func() {}}
+		surface: b.cfg.GetBool(delegationconfig.SurfaceChildProcessNotifications), status: "queued", steering: true, release: func() {},
+		first: make(chan struct{}), stopped: make(chan struct{})}
 	c.origin = originOf(ctx, parent)
 	if len(t.toolsets) > 0 {
 		found, _ := a.tools.Resolve(b.cfg, t.toolsets)
@@ -683,8 +731,14 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	}
 	// The subagent is held by the window that holds the session that started it
 	holder := parent.heldBy()
+	// The subagents of one agent share a provider cache scope of their own, so siblings read the prefix their tools and prompt share from
+	// one another's cache, and the tree stays out of the parent's
+	scope := transport.Sibling(a.cacheScope(ctx, parent))
 	r.mu.Lock()
 	r.child, r.client, r.provider, r.model, r.effort, r.holder = c, parent.shell(), name, model, effort, holder
+	if scope != "" {
+		r.scoped = scoping{session: made, scope: scope}
+	}
 	r.mu.Unlock()
 	c.r = r
 	// The list of the sessions this process runs shows the subagent with its task and holder from now on
@@ -701,7 +755,8 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	c.inherit()
 	c.publish(c.event("spawn_requested"))
 	a.hooks.Fire(context.WithoutCancel(ctx), b.cfg, hooks.SubagentStarted{Parent: hooks.Optional(parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,
-		ParentAgent: hooks.Optional(parentID), ChildSession: hooks.Optional(made), ChildAgent: id, Role: role, Goal: t.goal})
+		ParentAgent: hooks.Optional(parentID), ChildSession: hooks.Optional(made), ChildAgent: id, Role: role, Goal: t.goal,
+		DataUse: hooks.TurnOf(ctx).DataUse})
 	return c, nil
 }
 
@@ -960,25 +1015,32 @@ func (c *child) turn(ctx context.Context, text string, media []*sessionsv1.Media
 	defer cancel(nil)
 	c.mu.Lock()
 	c.cancel, c.exit = cancel, ""
+	stopping := c.stopping
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		c.cancel = nil
 		c.mu.Unlock()
 	}()
+	// A stop asked before the turn could be cancelled ends it at once
+	if stopping != nil {
+		cancel(stopping)
+	}
 	r.mu.Lock()
-	r.busy, r.stop = true, func() { cancel(errDelegationEnded) }
+	r.markBusy(true)
+	r.stop = func() { cancel(errDelegationEnded) }
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
-		r.busy, r.stop = false, nil
+		r.markBusy(false)
+		r.stop = nil
 		r.mu.Unlock()
 	}()
 	finish, err := a.enter(ctx, r, "")
 	if err != nil {
 		return err
 	}
-	err = a.turn(ctx, r, queued{text: text, media: media})
+	err = a.turn(ctx, r, queued{text: text, media: media, dataUse: a.floor(r)})
 	finish(outcome(ctx, err))
 	return err
 }
@@ -989,6 +1051,8 @@ type turned struct {
 	messages []*sessionsv1.Message
 	err      error
 	stopped  bool
+	// How long it went without progress when the stop of the heartbeat's stale verdict ended the turn, 0 for any other end
+	staleAfter time.Duration
 }
 
 // The subagent's messages and last answer after a turn
@@ -1002,7 +1066,7 @@ func (c *child) collect(ctx context.Context, err error, stopped bool) turned {
 	for i := len(out.messages) - 1; i >= 0; i-- {
 		m := out.messages[i]
 		if m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && len(m.GetToolCalls()) == 0 && m.GetFinishReason() != verificationRequired {
-			out.reply = strings.TrimSpace(thinkBlocks.ReplaceAllString(m.GetText(), ""))
+			out.reply = strings.TrimSpace(transport.StripReasoning(m.GetText()))
 			break
 		}
 		if m.GetRole() == sessionsv1.Role_ROLE_USER && m.GetDisplay() != "hidden" {
@@ -1018,6 +1082,7 @@ func (c *child) execute(ctx context.Context) (e *entry) {
 	a := c.a
 	c.mu.Lock()
 	c.status, c.started, c.last = "running", time.Now(), time.Now()
+	cancelled := c.cancelled
 	c.mu.Unlock()
 	c.reads = a.tools.KnownReads(c.cfg, c.owner)
 	defer c.cleanup()
@@ -1030,6 +1095,20 @@ func (c *child) execute(ctx context.Context) (e *entry) {
 			c.finishFailed(e, late, fmt.Sprint(p))
 		}
 	}()
+	if cancelled != "" {
+		// The parent's stop won over an automatic resume before the run started. The worktree stays the parent's to keep or let go, and the
+		// parent is told nothing of a run that never was
+		c.tree = nil
+		e = failedEntry(c.index, "interrupted", cancelled, 0)
+		e.role, e.Route, e.UnstartedAuto = c.role, c.routeReport(), true
+		return c.finishFailed(e, c.closeSteering(), cancelled)
+	}
+	if stop := c.stopAsked(); stop != nil {
+		// Stopped while it waited for its turn: its task never starts
+		e = failedEntry(c.index, "interrupted", stop.Error(), 0)
+		e.role, e.Route = c.role, c.routeReport()
+		return c.finishFailed(e, c.closeSteering(), stop.Error())
+	}
 	c.transcript.started(c.cfg, c.goal)
 	c.publish(c.event("start"))
 	stop, givenUp := c.heartbeat(ctx)
@@ -1216,11 +1295,8 @@ func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 				log.Warn().Msgf("Subagent %d appears stale (no progress for %d heartbeat cycles, tool=%s), abandoning its wait", c.index,
 					stale, cmp.Or(now.tool, "<none>"))
 				c.mu.Lock()
-				c.doing = "stale"
+				c.doing, c.staleAfter = "stale", time.Duration(cycles)*heartbeatEvery
 				c.mu.Unlock()
-				c.r.mu.Lock()
-				c.r.stale = time.Duration(cycles) * heartbeatEvery
-				c.r.mu.Unlock()
 				c.interrupt("subagent went stale")
 				close(givenUp)
 				return
@@ -1328,13 +1404,16 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 			}
 		}
 	}()
-	c.r.mu.Lock()
-	staleAfter := c.r.stale
-	c.r.mu.Unlock()
+	c.mu.Lock()
+	staleAfter := c.staleAfter
+	c.mu.Unlock()
 	if !timedOut && staleAfter == 0 {
 		return c.collect(ctx, err, ctx.Err() != nil || errors.Is(err, context.Canceled)), nil
 	}
+	late, closed := "", false
 	if staleAfter == 0 {
+		// Steering closes before the stop, so guidance sent meanwhile lands in the entry or is refused, never lost
+		late, closed = c.closeSteering(), true
 		c.interrupt("subagent timed out")
 	}
 	// A subagent given up as stale that settles within the grace, the stop the heartbeat gave it taken, hands in its real result
@@ -1348,9 +1427,22 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 	if finished && staleAfter != 0 {
 		log.Info().Msgf("Subagent %d settled inside the %.1fs stale-result grace window, collecting its real result", c.index,
 			staleGrace.Seconds())
-		return c.collect(ctx, err, true), nil
+		result := c.collect(ctx, err, ctx.Err() != nil || errors.Is(err, context.Canceled))
+		// It unwound on the stop of the stale verdict rather than one of its parent or a person: its entry says so
+		if result.stopped {
+			result.staleAfter = staleAfter
+		}
+		return result, nil
 	}
-	late := c.closeSteering()
+	if !finished {
+		// Its turn still unwinds: what it holds is let go once the turn returned (cleanup), so its last writes land
+		c.mu.Lock()
+		c.unwinding = done
+		c.mu.Unlock()
+	}
+	if !closed {
+		late = c.closeSteering()
+	}
 	duration := c.elapsed()
 	calls := c.fingerprint().calls
 	cause := limit
@@ -1418,10 +1510,28 @@ func (c *child) diagnose(timeout time.Duration, duration float64, worker string)
 		strs.Clip(strings.TrimSpace(c.goal), 1000), "", "## Child config",
 		"  model: " + route.Model, "  provider: " + route.Provider, "  api_mode: " + string(route.Mode), "  base_url: " + route.Shown(),
 		fmt.Sprintf("  max_iterations: %d", settings.GetInt(agentconfig.MaxTurns)), "  platform: " + subagentSource, "  _delegate_role: " + c.role,
-		fmt.Sprintf("  _delegate_depth: %d", c.depth), "", "## Prompt / schema sizes",
-		fmt.Sprintf("  system_prompt_bytes: %d", len(c.prompt)), fmt.Sprintf("  system_prompt_chars: %d", utf8.RuneCountInString(c.prompt)),
-		"", "## Activity summary", fmt.Sprintf("  api_call_count: %d", calls), "  current_tool: " + tool,
-		"  last_activity_desc: " + doing, "  last_activity_ts: " + last.Format(time.RFC3339), "", "## Worker thread stack at timeout"}
+		fmt.Sprintf("  _delegate_depth: %d", c.depth), "", "## Toolsets", fmt.Sprintf("  enabled_toolsets:  %q", c.toolsets)}
+	// The tools the subagent is offered, as its turn builds them
+	env := &tools.Env{Cwd: c.cwd(), Config: settings, Platform: c.platform, Peer: c.peer, Delegated: c.delegated()}
+	var loaded []tools.Def
+	var names []string
+	for _, def := range c.a.tools.Offered(env) {
+		if c.offers(def) {
+			loaded, names = append(loaded, def), append(names, def.Name)
+		}
+	}
+	if len(names) > 0 {
+		lines = append(lines, fmt.Sprintf("  loaded tool count: %d", len(names)), fmt.Sprintf("  loaded tools:      %q", names))
+	}
+	lines = append(lines, "", "## Prompt / schema sizes",
+		fmt.Sprintf("  system_prompt_bytes: %d", len(c.prompt)), fmt.Sprintf("  system_prompt_chars: %d", utf8.RuneCountInString(c.prompt)))
+	if schemas, err := json.Marshal(tools.Definitions(loaded, env)); err == nil {
+		lines = append(lines, fmt.Sprintf("  tool_schema_count: %d", len(loaded)), fmt.Sprintf("  tool_schema_bytes: %d", len(schemas)))
+	} else {
+		lines = append(lines, "  tool_schema: <error: "+err.Error()+">")
+	}
+	lines = append(lines, "", "## Activity summary", fmt.Sprintf("  api_call_count: %d", calls), "  current_tool: "+tool,
+		"  last_activity_desc: "+doing, "  last_activity_ts: "+last.Format(time.RFC3339), "", "## Worker thread stack at timeout")
 	if worker == "" {
 		lines = append(lines, "  <no worker thread handle>")
 	}
@@ -1503,6 +1613,11 @@ func (c *child) entry(result turned, schema schemaOutcome, late string) *entry {
 	exit, calls := c.exit, c.calls
 	c.mu.Unlock()
 	e := &entry{TaskIndex: c.index, APICalls: calls, Duration: c.elapsed(), Model: c.model, role: c.role}
+	// A provider's words in the failure are masked as the session's own failed turn tells them
+	profile := ""
+	if c.r != nil {
+		profile = c.r.profileName()
+	}
 	interruptNote := ""
 	switch {
 	case result.stopped:
@@ -1511,7 +1626,13 @@ func (c *child) entry(result turned, schema schemaOutcome, late string) *entry {
 			interruptNote, reply = cmp.Or(reply, "Operation interrupted."), partial
 		}
 		if reply == "" {
-			interruptNote = cmp.Or(errorText(result.err), "Operation interrupted.")
+			interruptNote = cmp.Or(maskedFailure(profile, errorText(result.err)), "Operation interrupted.")
+		}
+		if result.staleAfter > 0 {
+			// The stop of the heartbeat's stale verdict ended it: a timeout, as when it never unwinds
+			e.Status, e.ExitReason = "timeout", "timeout"
+			interruptNote = fmt.Sprintf("The subagent stopped making progress, with no activity for %s, so it was stopped.",
+				strs.About(result.staleAfter))
 		}
 	case result.err != nil:
 		e.Status, e.ExitReason = "failed", "error"
@@ -1535,22 +1656,12 @@ func (c *child) entry(result turned, schema schemaOutcome, late string) *entry {
 		}
 	}
 	e.ToolTrace = trace(settings, result.messages)
-	if c.place.report != nil {
-		report := *c.place.report
-		_, route, _ := a.current(c.r)
-		report.Provider, report.Model, report.ReasoningEffort = route.Provider, route.Model, a.effort(c.r)
-		if c.place.tier != "" {
-			report.ServiceTier = provider.TierWord(c.place.tier)
-		}
-		c.r.mu.Lock()
-		report.FallbackActivate = c.r.failover != nil && c.r.failover.active.Model != ""
-		c.r.mu.Unlock()
-		e.Route = &report
-	}
+	e.Route = c.routeReport()
 	if e.Status == "failed" {
-		e.Error = cmp.Or(errorText(result.err), "Subagent did not produce a response.")
-		if failure, ok := errors.AsType[*provider.APIError](result.err); ok {
-			e.FailureReason = string(failure.Kind)
+		e.Error = cmp.Or(maskedFailure(profile, errorText(result.err)), "Subagent did not produce a response.")
+		e.FailureReason = failureReason(result.err)
+		// A refusal of the session store never says when it lifts
+		if _, refused := fault.Refused(result.err); e.FailureReason != "" && !refused {
 			if delay, ok := resetDelay(result.err); ok {
 				e.FailureResetsAt = new(unixSeconds(time.Now().Add(delay)))
 			}
@@ -1582,6 +1693,50 @@ func (c *child) entry(result turned, schema schemaOutcome, late string) *entry {
 		}
 	}
 	return e
+}
+
+// routeReport returns what a subagent of a backend routed task ran on: the route its session takes now with the effort and service tier it
+// runs at, and whether a fallback stands in. nil for a subagent of a task no backend routed
+func (c *child) routeReport() *routed {
+	if c.place == nil || c.place.report == nil || c.r == nil {
+		return nil
+	}
+	a := c.a
+	report := *c.place.report
+	_, route, _ := a.current(c.r)
+	report.Provider, report.Model, report.ReasoningEffort = route.Provider, route.Model, a.effort(c.r)
+	if c.place.tier != "" {
+		report.ServiceTier = provider.TierWord(c.place.tier)
+	}
+	c.r.mu.Lock()
+	report.FallbackActivate = c.r.failover != nil && c.r.failover.active.Model != ""
+	c.r.mu.Unlock()
+	return &report
+}
+
+// failureReason returns the word for why a subagent's turn failed, which decides how it may resume: the reason the classifier read of a
+// provider's failure, the kind of one no classifier read, the reason that keeps every account of the provider from taking the request,
+// and the reason of a refusal of the session store, such as session_busy for an input the session's admission refused while another
+// turn of it ran. Empty for any other failure
+func failureReason(err error) string {
+	if failure, ok := errors.AsType[*provider.APIError](err); ok {
+		return cmp.Or(string(failure.Reason), string(failure.Kind))
+	}
+	if unready, ok := errors.AsType[*credentials.Unready](err); ok {
+		switch unready.Stop {
+		case credentials.StopWaiting:
+			return string(provider.ReasonRateLimit)
+		case credentials.StopBilling:
+			return string(provider.ReasonBilling)
+		case credentials.StopSignIn:
+			return string(provider.ReasonAuthPermanent)
+		}
+		return ""
+	}
+	if refusal, ok := fault.Refused(err); ok {
+		return refusal.Reason
+	}
+	return ""
 }
 
 func errorText(err error) string {
@@ -1652,6 +1807,9 @@ func redacted(cfg *config.Config, e *entry) *entry {
 	return e
 }
 
+// Files the reminder of a subagent's writes names, the rest counted
+const siblingPaths = 8
+
 // Tells the parent the subagent wrote files the parent had read before it started, so it reads them again before it edits them
 func (c *child) siblingWrites(e *entry) {
 	if len(c.reads) == 0 {
@@ -1667,13 +1825,20 @@ func (c *child) siblingWrites(e *entry) {
 		return
 	}
 	paths := slices.Sorted(maps.Keys(set))
-	reminder := "\n\n[NOTE: subagent modified files the parent previously read. Re-read before editing: " + strings.Join(paths, ", ") + "]"
+	named := strings.Join(paths[:min(len(paths), siblingPaths)], ", ")
+	if len(paths) > siblingPaths {
+		named += fmt.Sprintf(" (+%d more)", len(paths)-siblingPaths)
+	}
+	reminder := "\n\n[NOTE: subagent modified files the parent previously read. Re-read before editing: " + named + "]"
 	if e.summaryText() != "" {
 		e.Summary = text(e.summaryText() + reminder)
 	} else {
 		e.Stale = paths
 	}
 }
+
+// Characters of a process's command its line in the subagent's result keeps
+const processCommandChars = 200
 
 // Names the background processes the subagent handed over, left running, which its end kills, and finished without reading their results
 func (c *child) processes(e *entry) {
@@ -1686,7 +1851,7 @@ func (c *child) processes(e *entry) {
 	settings := c.a.settings(c.r)
 	jobs := c.a.terminal.Jobs
 	for _, view := range jobs.Views(c.session()) {
-		command := childText(c.cfg, view.Command, false)
+		command := strs.Head(childText(c.cfg, view.Command, false), processCommandChars)
 		if view.Status == "running" {
 			e.Orphaned = append(e.Orphaned, orphan{Process: view.ID, Command: command, Runtime: int(math.RoundToEven(time.Since(view.Started).Seconds()))})
 			continue
@@ -1952,16 +2117,78 @@ func boundTarget(settings *config.Config, key string, value any) any {
 // says what the subagent does, so a list or a window that shows it later never shows work that ended as still going. The execution ends
 // before this process lets the session go, as upstream ends a subagent's session with its execution.
 func (c *child) cleanup() {
+	// Siblings that wait for the prompt cache of a subagent whose run ended without a reply wait no longer
+	c.began()
 	c.a.tree.remove(c)
 	c.release()
 	if c.tree != nil {
 		c.a.worktrees.FinishSubagent(c.cfg, *c.tree)
 		c.tree = nil
 	}
-	c.a.subagentOf(c.marked, false)
+	c.mu.Lock()
+	unwinding := c.unwinding
+	c.mu.Unlock()
+	// A turn the task gave up on that still unwinds keeps its session, execution and run until it returned, as upstream closes a timed-out
+	// child only once its worker exited
+	if unwinding == nil || !c.a.aside(func() {
+		select {
+		case <-unwinding:
+		case <-c.a.ctx.Done():
+		}
+		c.letGo()
+	}) {
+		c.letGo()
+	}
+}
+
+// letGo lets go of the session the subagent ran in once no turn of its task runs: its mark, what it said it does, its execution and its
+// run. A continue that took its run over since keeps the run and the mark
+func (c *child) letGo() {
+	defer c.goneOnce.Do(func() { close(c.goneSignal()) })
+	own := c.r != nil
+	if own {
+		c.r.mu.Lock()
+		own = c.r.child == c
+		c.r.mu.Unlock()
+	}
+	if own {
+		c.a.subagentOf(c.marked, false)
+	}
 	if err := workers.ClearActivity(context.WithoutCancel(c.a.ctx), c.stream); err != nil {
-		log.Debug().Str("session", c.session()).Err(err).Msg("A finished subagent's activity could not be cleared")
+		log.Debug().Str("subagent", c.id).Err(err).Msg("A finished subagent's activity could not be cleared")
 	}
 	c.closeExecution()
-	c.a.close(c.r, "")
+	if own {
+		c.a.close(c.r, "")
+	}
+}
+
+// goneSignal returns the channel closed once the subagent let go of what it held
+func (c *child) goneSignal() chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gone == nil {
+		c.gone = make(chan struct{})
+	}
+	return c.gone
+}
+
+// whenGone runs then once the subagent let go of what it held: at once, or in the background once a turn its task gave up on returned
+func (c *child) whenGone(then func()) {
+	gone := c.goneSignal()
+	select {
+	case <-gone:
+		then()
+		return
+	default:
+	}
+	if !c.a.aside(func() {
+		select {
+		case <-gone:
+		case <-c.a.ctx.Done():
+		}
+		then()
+	}) {
+		then()
+	}
 }

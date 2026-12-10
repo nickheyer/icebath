@@ -162,7 +162,8 @@ type Reload struct {
 	Tools, Servers                      int
 }
 
-// Stops every server of the profile and connects those the settings now want again
+// Stops every server of the profile and connects those the settings now want again, then tells the open sessions of the profile what
+// changed
 func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	p := m.pool(cfg)
 	p.mu.Lock()
@@ -171,12 +172,27 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	p.close()
 	p.mu.Lock()
 	p.cooldown, p.strikes, p.failures = map[string]time.Time{}, map[string]int{}, map[string]string{}
+	// A pass still running stops at the close, or started since and connects the servers the fresh pass then leaves to it, so the reload
+	// waits for both
+	var passes []*discovery
+	if p.run != nil && p.run.alive() {
+		passes = append(passes, p.run)
+	}
 	p.run = nil
 	p.mu.Unlock()
-	run := p.discover("")
-	select {
-	case <-run.done:
-	case <-ctx.Done():
+	for _, pass := range append(passes, p.discover("")) {
+		select {
+		case <-pass.done:
+		case <-ctx.Done():
+		}
+	}
+	// The sessions of the profile take their tools whole at their next turn, every byte a server changed included, and every check of a
+	// tool counts as asked again
+	m.mu.Lock()
+	m.reloads[p.profile]++
+	m.mu.Unlock()
+	if m.tools != nil {
+		m.tools.Reprobe()
 	}
 	var r Reload
 	p.mu.Lock()
@@ -208,7 +224,23 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 			r.Failed = append(r.Failed, status.Name)
 		}
 	}
+	// The note tells what the reload changed with what earlier changes left untold, and is told even when nothing changed
+	changed := map[string]string{}
+	for change, names := range map[string][]string{changeAdded: r.Added, changeRestarted: r.Reconnected, changeRemoved: r.Removed} {
+		for _, name := range names {
+			changed[name] = change
+		}
+	}
+	n, _ := p.keepChanges(changed)
+	p.announce(n, r.Failed, true)
 	return r
+}
+
+// Times the servers of the profile were loaded again from scratch, after which a session of the profile takes its tools whole
+func (m *Manager) Reloads(profile string) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reloads[profile]
 }
 
 // Tool a probe found

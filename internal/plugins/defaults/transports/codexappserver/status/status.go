@@ -54,10 +54,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				signIn.Value, signIn.Mark = "Codex's own account, signed out", status.Bad
 				signIn.Notes = []string{"Type /codex signin to sign Codex in."}
 				row.Mark = status.Bad
-			case account.Email != "":
-				signIn.Value += ", " + account.Email
-				signIn.Mark = status.Good
+			case account.Kind == "":
+				signIn.Value, signIn.Mark = "Codex's own settings, which need no sign-in", status.Good
 			default:
+				signIn.Value += ", " + account.Said()
 				signIn.Mark = status.Good
 			}
 		}

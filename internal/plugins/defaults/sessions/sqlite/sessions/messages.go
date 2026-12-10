@@ -1,11 +1,14 @@
 package sessions
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -16,15 +19,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageColumns are the columns of the messages table that scanMessage reads, in its order. The refusal notice and the data use list are
-// read from the JSON the display_metadata column keeps for a client
+// messageColumns are the columns of the messages table that scanMessage reads, in its order. The refusal notice is read from the JSON the
+// display_metadata column keeps for a client, and the fields drawn keeps there are lifted from the whole object of that column
 const messageColumns = `id, role, COALESCE(content, ''), COALESCE(tool_calls, ''), COALESCE(tool_call_id, ''), COALESCE(tool_name, ''), timestamp,
 	COALESCE(token_count, 0), COALESCE(finish_reason, ''), COALESCE(reasoning, ''), failed, payload, active, compacted, summary, COALESCE(api_content, ''),
 	COALESCE(display_kind, ''), model_only, message_uid, COALESCE(absorbed_message_uids, ''), COALESCE(platform_message_id, ''),
 	COALESCE(tool_call_uids, ''), COALESCE(tool_call_uid, ''), observed, COALESCE(once_key, ''), COALESCE(admission, ''),
 	COALESCE(json_extract(CASE WHEN json_valid(display_metadata) THEN display_metadata ELSE '{}' END, '$.content_refused.notice'), ''),
-	COALESCE(effect_disposition, ''), CASE json_type(CASE WHEN json_valid(display_metadata) THEN display_metadata ELSE '{}' END, '$.data_use')
-	WHEN 'array' THEN json_extract(display_metadata, '$.data_use') ELSE '' END`
+	COALESCE(effect_disposition, ''), COALESCE(CASE WHEN json_valid(display_metadata) THEN CASE json_type(display_metadata) WHEN 'object'
+	THEN display_metadata END END, '')`
+
+// withheldText is the SQL expression of what the user typed of a message a pre_llm_call hook withheld, as the display metadata of its row
+// keeps it, and empty text for a row that keeps none
+const withheldText = `COALESCE(CASE WHEN json_valid(display_metadata) THEN CASE json_type(display_metadata, '$.withheld_prompt') WHEN 'text'
+	THEN json_extract(display_metadata, '$.withheld_prompt') END END, '')`
 
 var roles = map[sessionsv1.Role]string{
 	sessionsv1.Role_ROLE_USER:      "user",
@@ -56,17 +64,17 @@ type storedCall struct {
 // values insert encodes, so the version equals the one insert stamped and the one rowVersion computes for the message
 func scanMessage(row scanner) (*sessionsv1.Message, error) {
 	m := &sessionsv1.Message{}
-	var roleText, calls, absorbed, callUIDs, use string
+	var roleText, calls, absorbed, callUIDs, metadata string
 	var at float64
 	var payload []byte
 	var failed, compacted, summary, modelOnly, observed int
 	var active int
 	if err := row.Scan(&m.Id, &roleText, &m.Text, &calls, &m.ToolCallId, &m.ToolName, &at, &m.Tokens, &m.FinishReason, &m.Reasoning, &failed, &payload,
 		&active, &compacted, &summary, &m.Sent, &m.Display, &modelOnly, &m.Uid, &absorbed, &m.PlatformId, &callUIDs, &m.ToolCallUid, &observed, &m.Once,
-		&m.Admission, &m.Refused, &m.EffectDisposition, &use); err != nil {
+		&m.Admission, &m.Refused, &m.EffectDisposition, &metadata); err != nil {
 		return nil, err
 	}
-	m.DataUse = dataUse(use)
+	lift(m, metadata)
 	m.Removed = active == 0 && compacted == 0
 	m.Role, m.Time = role(roleText), trustedStamp(at)
 	m.Failed, m.Compacted, m.Summary, m.ModelOnly, m.Observed = failed != 0, compacted != 0, summary != 0, modelOnly != 0, observed != 0
@@ -92,19 +100,151 @@ func trustedStamp(seconds float64) *timestamppb.Timestamp {
 	return timestampOf(fromSeconds(seconds))
 }
 
-// dataUse returns the texts of the data use list a row's display metadata keeps, in order, and nil for none (upstream lift_data_use)
-func dataUse(list string) []string {
+// drawnKeys are the keys under which the display metadata of a row keeps the fields of drawn, in a fixed order
+var drawnKeys = []string{"data_use", "withheld_prompt", "reasoning_tokens", "unread_excerpt", "commentary", "category"}
+
+// drawn returns, by key, the fields of the message that the display metadata of its row keeps beside the refusal notice, since no column
+// holds them, each only where the message gives it: the data use, the text the user typed of a message a pre_llm_call hook withheld, the
+// reasoning tokens the provider reported, the mark of a result cut to an excerpt before the model read it, the commentary and the category
+// (upstream stamp_data_use, _withhold_blocked_prompt, stamp_reasoning_tokens, mark_unread_excerpt). The reasoning text shown without its
+// commentary is made on each read and is never stored
+func drawn(m *sessionsv1.Message) map[string]any {
+	out := map[string]any{}
+	if use := m.GetDataUse(); len(use) > 0 {
+		out["data_use"] = use
+	}
+	if typed := m.GetWithheld(); typed != "" {
+		out["withheld_prompt"] = typed
+	}
+	if tokens := m.GetReasoningTokens(); tokens > 0 {
+		out["reasoning_tokens"] = tokens
+	}
+	if m.GetUnreadExcerpt() {
+		out["unread_excerpt"] = true
+	}
+	if said := m.GetCommentary(); len(said) > 0 {
+		out["commentary"] = said
+	}
+	if kind := m.GetCategory(); kind != "" {
+		out["category"] = kind
+	}
+	return out
+}
+
+// storeDrawn gives the message the fields of drawn as its row keeps them: each text UTF-8, every byte that is no UTF-8 made the replacement
+// character, and a count of reasoning tokens below 1 none (upstream stamp_reasoning_tokens)
+func storeDrawn(m *sessionsv1.Message) {
+	for i, use := range m.GetDataUse() {
+		m.DataUse[i] = storedText(use)
+	}
+	for i, said := range m.GetCommentary() {
+		m.Commentary[i] = storedText(said)
+	}
+	m.Withheld, m.Category, m.ReasoningTokens = storedText(m.GetWithheld()), storedText(m.GetCategory()), max(m.GetReasoningTokens(), 0)
+}
+
+// drawnChanged returns the keys of drawn whose values the two messages store differently, in the order of drawnKeys
+func drawnChanged(a, b *sessionsv1.Message) []string {
+	from, to := drawn(a), drawn(b)
+	var out []string
+	for _, key := range drawnKeys {
+		x, errX := json.Marshal(from[key])
+		y, errY := json.Marshal(to[key])
+		if errX != nil || errY != nil || !bytes.Equal(x, y) {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// heldDisplay reads the display metadata of the row as its JSON object by key, and an empty object for metadata that is none or no JSON
+// object. raw is the column as stored
+func heldDisplay(ctx context.Context, q querier, row int64) (held map[string]json.RawMessage, raw sql.NullString, err error) {
+	if err := q.QueryRowContext(ctx, `SELECT display_metadata FROM messages WHERE id = ?`, row).Scan(&raw); err != nil {
+		return nil, raw, err
+	}
+	if !raw.Valid || raw.String == "" || json.Unmarshal([]byte(raw.String), &held) != nil || held == nil {
+		held = map[string]json.RawMessage{}
+	}
+	return held, raw, nil
+}
+
+// setDrawn sets each of the keys of drawn in the display metadata object to the value the message gives it, and takes out a key the
+// message gives none
+func setDrawn(held map[string]json.RawMessage, m *sessionsv1.Message, keys ...string) error {
+	values := drawn(m)
+	for _, key := range keys {
+		delete(held, key)
+		value, given := values[key]
+		if !given {
+			continue
+		}
+		data, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		held[key] = data
+	}
+	return nil
+}
+
+// displayValue returns what the display_metadata column stores for the object: its JSON text, and nil, which stores NULL, for an empty one
+func displayValue(held map[string]json.RawMessage) (any, error) {
+	if len(held) == 0 {
+		return nil, nil
+	}
+	data, err := json.Marshal(held)
+	if err != nil {
+		return nil, err
+	}
+	return string(data), nil
+}
+
+// lift sets on the message the fields of drawn that the display metadata of its row holds, given as the text of the JSON object, and leaves
+// a field unset where its value has another shape: a list gives the texts it holds in order, the typed text and the category are text, the
+// reasoning tokens a whole number above 0 and the excerpt mark true (upstream lift_data_use, withheld_prompt_text, stamped_reasoning_tokens,
+// is_unread_excerpt)
+func lift(m *sessionsv1.Message, metadata string) {
+	var held map[string]json.RawMessage
+	if metadata == "" || json.Unmarshal([]byte(metadata), &held) != nil {
+		return
+	}
+	m.DataUse, m.Commentary = heldTexts(held["data_use"]), heldTexts(held["commentary"])
+	m.Withheld, m.Category = heldText(held["withheld_prompt"]), heldText(held["category"])
+	m.ReasoningTokens, m.UnreadExcerpt = heldCount(held["reasoning_tokens"]), string(held["unread_excerpt"]) == "true"
+}
+
+// heldTexts returns the texts a JSON list holds, in order, and nil for any other value
+func heldTexts(raw json.RawMessage) []string {
 	var items []any
-	if list == "" || json.Unmarshal([]byte(list), &items) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &items) != nil {
 		return nil
 	}
 	var out []string
 	for _, item := range items {
-		if use, ok := item.(string); ok {
-			out = append(out, use)
+		if text, ok := item.(string); ok {
+			out = append(out, text)
 		}
 	}
 	return out
+}
+
+// heldText returns the text a JSON value holds, and empty text for any other value
+func heldText(raw json.RawMessage) string {
+	var text string
+	if len(raw) == 0 || json.Unmarshal(raw, &text) != nil {
+		return ""
+	}
+	return text
+}
+
+// heldCount returns the whole number above 0 a JSON value holds, written without a fraction or an exponent, and 0 for any other value
+func heldCount(raw json.RawMessage) int64 {
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
 }
 
 // encodeCalls returns the text the tool_calls column keeps for the calls: a JSON list in the shape providers send. It returns an empty text,
@@ -422,11 +562,13 @@ func query(ctx context.Context, q querier, text string, args ...any) ([]*session
 	return out, rows.Err()
 }
 
+// Prompts reads the text of a message a pre_llm_call hook withheld as what the user typed, never the stand-in text its row keeps, so a
+// prompt sent again goes to the hook to decide again (upstream typed_prompt_content)
 func (s *store) Prompts(ctx context.Context, id string, limit int) ([]*sessionsv1.Prompt, error) {
 	var out []*sessionsv1.Prompt
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		out = nil
-		rows, err := db.QueryContext(ctx, `SELECT m.id, m.timestamp, COALESCE(m.content, ''), length(COALESCE(m.payload, '')) > 0,
+		rows, err := db.QueryContext(ctx, `SELECT m.id, m.timestamp, COALESCE(m.content, ''), `+withheldText+`, length(COALESCE(m.payload, '')) > 0,
 			COALESCE((SELECT MAX(p.id) FROM messages p WHERE p.session_id = m.session_id AND p.active = 1 AND p.id < m.id), 0)
 			FROM messages m WHERE m.session_id = ? AND m.role = 'user' AND m.active = 1 AND m.summary = 0
 			AND (m.display_kind IS NULL OR m.display_kind = '' OR m.display_kind = 'steer') ORDER BY m.id DESC LIMIT ?`, id, limit*2+5)
@@ -437,13 +579,14 @@ func (s *store) Prompts(ctx context.Context, id string, limit int) ([]*sessionsv
 		for rows.Next() && len(out) < limit {
 			var p sessionsv1.Prompt
 			var at float64
-			var content string
-			if err := rows.Scan(&p.Id, &at, &content, &p.Media, &p.Through); err != nil {
+			var content, typed string
+			if err := rows.Scan(&p.Id, &at, &content, &typed, &p.Media, &p.Through); err != nil {
 				return err
 			}
 			if sessions.IsSummary(content) {
 				continue
 			}
+			content = cmp.Or(typed, content)
 			p.Text = content
 			if described, ok := sessions.DescribeSkill(content, " "); ok && described != "" {
 				content = described

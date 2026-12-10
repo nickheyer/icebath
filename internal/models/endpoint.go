@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"maps"
+	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -32,6 +34,9 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	normalized := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if normalized == "" {
 		return nil, false
+	}
+	if IsOffline(ctx) {
+		return m.keptEndpoint(cfg, route)
 	}
 	s := m.of(cfg)
 	if s.blackholedHost(normalized) {
@@ -120,6 +125,20 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 		noted(ctx, func(u *Unlisted) { *u = *refused })
 	}
 	return nil, false
+}
+
+// keptEndpoint returns, for a read inside the offline scope, the rows that the last read of the models path at the route's address kept
+// for the route, at any age. No server is asked, no key command runs and no failure is noted.
+func (m *Models) keptEndpoint(cfg *config.Config, route provider.Route) ([]provider.Facts, bool) {
+	kept, held := m.keptRow(cfg, route)
+	if !held || !kept.Endpoint {
+		return nil, false
+	}
+	rows := make([]provider.Facts, len(kept.Rows))
+	for i, row := range kept.Rows {
+		rows[i] = row.Clone()
+	}
+	return rows, true
 }
 
 // listingHeaders returns the headers of a request for the models at the route's address, with the key in the form the provider sends it
@@ -246,11 +265,11 @@ func walk(value any, visit func(map[string]any) bool) bool {
 	return true
 }
 
-// priceUnits maps the units a listing may price in to their divisors.
-var priceUnits = map[string]float64{"per_token": 1, "per_1k_tokens": 1_000, "per_thousand_tokens": 1_000, "per_1m_tokens": 1_000_000,
+// priceUnits maps the units a listing may price its token rates in to the tokens a rate in each is for.
+var priceUnits = map[string]int64{"per_token": 1, "per_1k_tokens": 1_000, "per_thousand_tokens": 1_000, "per_1m_tokens": 1_000_000,
 	"per_million_tokens": 1_000_000}
 
-// priceNames lists the names a listing may give each price under.
+// priceNames lists the names a listing may give each price under. Every price but the request fee is a rate for a token.
 var priceNames = []struct {
 	field   string
 	aliases []string
@@ -260,44 +279,51 @@ var priceNames = []struct {
 	{"request", []string{"request", "request_cost"}},
 	{"cache_read", []string{"cache_read", "cached_prompt", "input_cache_read", "cache_read_cost_per_token"}},
 	{"cache_write", []string{"cache_write", "cache_creation", "input_cache_write", "cache_write_cost_per_token"}},
+	{"cache_write_1h", []string{"cache_write_1h", "input_cache_write_1h"}},
 }
 
-// listedPrice returns a listed model's price in USD for a million tokens. It is nil when the item states no price.
+// listedPrice returns a listed model's price in USD for a million tokens, with its request fee as stated. It is nil when the item states no
+// price, or states a request price that is no price.
 func listedPrice(model map[string]any) *provider.Price {
-	pricing := listedPrices(model)
-	million := func(key string) string {
-		if value, ok := new(big.Rat).SetString(strings.TrimSpace(pricing[key])); ok && pricing[key] != "" {
-			return cmp.Or(strings.TrimSuffix(strings.TrimRight(value.Mul(value, big.NewRat(1_000_000, 1)).FloatString(12), "0"), "."), "0")
+	rates, scale := listedPrices(model)
+	million := func(key string, by *big.Rat) string {
+		value, ok := Rate(rates[key])
+		if !ok {
+			return ""
 		}
-		return ""
+		return cmp.Or(strings.TrimSuffix(strings.TrimRight(value.Mul(value, by).FloatString(12), "0"), "."), "0")
 	}
-	price := provider.Price{Input: million("prompt"), Output: million("completion"), CacheRead: million("cache_read"),
-		CacheWrite: million("cache_write"), Version: FromProvider}
-	if request, ok := new(big.Rat).SetString(strings.TrimSpace(pricing["request"])); ok && pricing["request"] != "" {
-		price.Request = cmp.Or(strings.TrimSuffix(strings.TrimRight(request.FloatString(12), "0"), "."), "0")
+	// A request price that is no price leaves the whole price unknown, since leaving out the fee would bill the request too little
+	if _, ok := Rate(rates["request"]); rates["request"] != "" && !ok {
+		return nil
 	}
+	price := provider.Price{Input: million("prompt", scale), Output: million("completion", scale), CacheRead: million("cache_read", scale),
+		CacheWrite: million("cache_write", scale), CacheWriteLong: million("cache_write_1h", scale), Request: million("request", big.NewRat(1, 1)),
+		Version: FromProvider}
 	if price.Input == "" && price.Output == "" && price.Request == "" {
 		return nil
 	}
 	return &price
 }
 
-// listedPrices returns a listed model's prices for a token, from the per million fields of NovitaAI and DeepInfra first, then the first
-// object anywhere in the item that gives any price.
-func listedPrices(model map[string]any) map[string]string {
-	perToken := func(source map[string]any, fields [][2]string, divisor float64) map[string]string {
+// listedPrices returns a listed model's prices as it states them, by price field, and the multiplier that takes a stated token rate to the
+// rate for a million tokens. The per million fields of NovitaAI and DeepInfra come first, then the first object anywhere in the item that
+// gives any price, in the unit the object states. The request fee is a price for a request, so no unit applies to it.
+func listedPrices(model map[string]any) (map[string]string, *big.Rat) {
+	pick := func(source map[string]any, fields [][2]string) map[string]string {
 		out := map[string]string{}
 		for _, field := range fields {
-			if n, ok := number(source[field[1]]); ok {
-				out[field[0]] = strconv.FormatFloat(n/divisor, 'g', -1, 64)
+			if text := stated(source[field[1]]); text != "" {
+				out[field[0]] = text
 			}
 		}
 		return out
 	}
+	// NovitaAI states its prices for a million tokens in ten thousandths of a dollar
 	novita := [][2]string{{"prompt", "input_token_price_per_m"}, {"completion", "output_token_price_per_m"}}
 	for _, field := range novita {
 		if model[field[1]] != nil {
-			return perToken(model, novita, 10_000*1_000_000)
+			return pick(model, novita), big.NewRat(1, 10_000)
 		}
 	}
 	if metadata, ok := model["metadata"].(map[string]any); ok {
@@ -305,7 +331,7 @@ func listedPrices(model map[string]any) map[string]string {
 			deepinfra := [][2]string{{"prompt", "input_tokens"}, {"completion", "output_tokens"}, {"cache_read", "cache_read_tokens"}}
 			for _, field := range deepinfra {
 				if _, has := listed[field[1]]; has {
-					return perToken(listed, deepinfra, 1_000_000)
+					return pick(listed, deepinfra), big.NewRat(1, 1)
 				}
 			}
 		}
@@ -314,44 +340,64 @@ func listedPrices(model map[string]any) map[string]string {
 	priced := maps.Clone(model)
 	delete(priced, "limit")
 	delete(priced, "limits")
-	var result map[string]string
+	var rates map[string]string
+	scale := big.NewRat(1_000_000, 1)
 	walk(priced, func(object map[string]any) bool {
 		lower := map[string]any{}
 		for key, value := range object {
 			lower[strings.ToLower(key)] = value
 		}
-		rates := map[string]float64{}
+		found := map[string]string{}
 		for _, name := range priceNames {
 			for _, alias := range name.aliases {
 				if v, ok := lower[alias]; ok && v != nil && v != "" {
-					if n, ok := number(v); ok {
-						rates[name.field] = n
+					if text := stated(v); text != "" {
+						found[name.field] = text
 					}
 					break
 				}
 			}
 		}
-		if len(rates) == 0 {
+		if len(found) == 0 {
 			return true
 		}
-		divisor, known := priceUnits[strings.ToLower(strings.TrimSpace(text(lower["unit"])))]
-		if !known {
-			// A quote of a tenth of a cent or more can't be a token's price, so it is for a million
-			divisor = 1
-			for _, v := range rates {
-				if v >= 0.001 {
-					divisor = 1_000_000
-					break
-				}
-			}
+		rates = found
+		if tokens, known := priceUnits[strings.ToLower(strings.TrimSpace(text(lower["unit"])))]; known {
+			scale = big.NewRat(1_000_000, tokens)
+			return false
 		}
-		result = map[string]string{}
-		for field, v := range rates {
-			result[field] = strconv.FormatFloat(v/divisor, 'g', -1, 64)
+		// A token rate of a tenth of a cent or more can't be a token's price, so the object quotes for a million tokens. The request fee
+		// and a rate that is no price say nothing of the unit
+		for field, listed := range found {
+			if value, ok := Rate(listed); ok && field != "request" && value.Cmp(big.NewRat(1, 1_000)) >= 0 {
+				scale = big.NewRat(1, 1)
+				break
+			}
 		}
 		return false
 	})
-	return result
+	return rates, scale
+}
+
+// Rate returns a listed price, given as a JSON number or as its text, as an exact number. ok is false for a value that is no number, and
+// for a number that is no price: a negative one, which a listing gives for a model whose price depends on the model it routes to, or one
+// that is not finite.
+func Rate(v any) (*big.Rat, bool) {
+	text := strings.TrimSpace(Scalar(v))
+	n, err := strconv.ParseFloat(text, 64)
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+		return nil, false
+	}
+	return new(big.Rat).SetString(text)
+}
+
+// stated returns the text of a listed price that is a number, with a JSON number written out in full, and empty for anything else.
+func stated(v any) string {
+	text := strings.TrimSpace(Scalar(v))
+	if _, err := strconv.ParseFloat(text, 64); err != nil && !errors.Is(err, strconv.ErrRange) {
+		return ""
+	}
+	return text
 }
 
 // Scalar returns the text of a decoded JSON scalar, with a number written out in full. It is empty for anything else.

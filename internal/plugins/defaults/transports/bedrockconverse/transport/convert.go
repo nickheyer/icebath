@@ -1,9 +1,11 @@
 package transport
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -83,13 +86,46 @@ func redacted(data string) map[string]any {
 	return block("reasoningContent", map[string]any{"redactedContent": data})
 }
 
-// Tool arguments decoded, an empty object when they aren't JSON
+// Tool arguments decoded, their numbers as written, an empty object when they aren't JSON
 func arguments(raw string) any {
-	var decoded any
-	if json.Unmarshal([]byte(raw), &decoded) != nil {
+	var value any
+	if !exact([]byte(raw), &value) {
 		return map[string]any{}
 	}
-	return decoded
+	return value
+}
+
+// The JSON object of an answer decoded, its numbers as written, false when it is no JSON object
+func decoded(data []byte) (map[string]any, bool) {
+	var object map[string]any
+	return object, exact(data, &object) && object != nil
+}
+
+// exact decodes one JSON value into into, each number kept as written, so a large whole number of a tool's input goes back unchanged. false
+// when the data is no JSON or holds more than one value
+func exact(data []byte, into any) bool {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if decoder.Decode(into) != nil {
+		return false
+	}
+	_, err := decoder.Token()
+	return err == io.EOF
+}
+
+// tokens returns a count of a usage field, 0 for one that holds no number
+func tokens(value any) int64 {
+	switch n := value.(type) {
+	case float64:
+		return int64(n)
+	case json.Number:
+		if whole, err := n.Int64(); err == nil {
+			return whole
+		}
+		f, _ := n.Float64()
+		return int64(f)
+	}
+	return 0
 }
 
 // Blocks of a user message: its text and its pictures as image blocks
@@ -112,11 +148,23 @@ func userBlocks(m *sessionsv1.Message) []any {
 }
 
 // Blocks a turn came in, from the order its reply kept: its own Converse blocks, or the Anthropic blocks of a turn made over the Anthropic
-// API, tool inputs taken from the turn's calls as they stand now
+// API. A tool use goes only for a call the turn still has, once, its input taken from the call as it stands now, and each call no kept
+// block names goes after them, so Converse never gets a tool use without its result or a result without its tool use. nil when neither
+// carrier gives a block
 func ordered(m *sessionsv1.Message) []any {
 	inputs := map[string]any{}
 	for _, call := range m.GetToolCalls() {
 		inputs[call.GetId()] = arguments(call.GetArguments())
+	}
+	named := map[string]bool{}
+	// use returns the tool use of a call the turn has and no block named before, nil for any other
+	use := func(id, name string) map[string]any {
+		input, ok := inputs[id]
+		if !ok || named[id] {
+			return nil
+		}
+		named[id] = true
+		return toolUse(id, name, input)
 	}
 	var out []any
 	for _, item := range transport.Carried[carried](m, carrier).Blocks {
@@ -139,35 +187,38 @@ func ordered(m *sessionsv1.Message) []any {
 			}
 		case b["toolUse"] != nil:
 			tu, _ := b["toolUse"].(map[string]any)
-			input, ok := inputs[transport.Text(tu["toolUseId"])]
-			if !ok {
-				input = tu["input"]
+			if block := use(transport.Text(tu["toolUseId"]), transport.Text(tu["name"])); block != nil {
+				out = append(out, block)
 			}
-			out = append(out, toolUse(transport.Text(tu["toolUseId"]), transport.Text(tu["name"]), input))
 		}
 	}
-	if len(out) > 0 {
-		return out
+	if len(out) == 0 {
+		for _, item := range transport.Carried[carried](m, anthropicCarrier).Blocks {
+			b, _ := item.(map[string]any)
+			switch b["type"] {
+			case "thinking":
+				out = append(out, reasoningText(transport.Text(b["thinking"]), transport.Text(b["signature"])))
+			case "redacted_thinking":
+				if r := redacted(transport.Text(b["data"])); r != nil {
+					out = append(out, r)
+				}
+			case "text":
+				if text := transport.Text(b["text"]); strings.TrimSpace(text) != "" {
+					out = append(out, textBlock(text))
+				}
+			case "tool_use":
+				if block := use(transport.Text(b["id"]), transport.Text(b["name"])); block != nil {
+					out = append(out, block)
+				}
+			}
+		}
 	}
-	for _, item := range transport.Carried[carried](m, anthropicCarrier).Blocks {
-		b, _ := item.(map[string]any)
-		switch b["type"] {
-		case "thinking":
-			out = append(out, reasoningText(transport.Text(b["thinking"]), transport.Text(b["signature"])))
-		case "redacted_thinking":
-			if r := redacted(transport.Text(b["data"])); r != nil {
-				out = append(out, r)
-			}
-		case "text":
-			if text := transport.Text(b["text"]); strings.TrimSpace(text) != "" {
-				out = append(out, textBlock(text))
-			}
-		case "tool_use":
-			input, ok := inputs[transport.Text(b["id"])]
-			if !ok {
-				input = b["input"]
-			}
-			out = append(out, toolUse(transport.Text(b["id"]), transport.Text(b["name"]), input))
+	if len(out) == 0 {
+		return nil
+	}
+	for _, call := range m.GetToolCalls() {
+		if block := use(call.GetId(), call.GetName()); block != nil {
+			out = append(out, block)
 		}
 	}
 	return out
@@ -417,7 +468,15 @@ func toolSpecs(tools []map[string]any) []any {
 	return out
 }
 
-func cachePoint() map[string]any { return block("cachePoint", map[string]any{"type": "default"}) }
+// cachePoint returns a cachePoint marker that keeps the prompt for the lifetime: the longer one asked in its ttl, the default five minutes
+// left unsaid, as a model that takes no ttl takes the marker
+func cachePoint(lifetime string) map[string]any {
+	point := map[string]any{"type": "default"}
+	if lifetime == transportconfig.CacheLong {
+		point["ttl"] = lifetime
+	}
+	return block("cachePoint", point)
+}
 
 // Sections a cachePoint marker can sit in
 var placements = []string{"tools", "system", "messages"}
@@ -535,26 +594,9 @@ func reasoning(facts provider.Facts, ask provider.Ask, maxTokens int) (map[strin
 	return map[string]any{fieldReasoningConfig: config}, nil
 }
 
-// Whether no later request can read a cache of this one: no tools, one user message and no replies
-func oneShot(messages []*sessionsv1.Message, tools []map[string]any) bool {
-	if len(tools) > 0 {
-		return false
-	}
-	users := 0
-	for _, m := range messages {
-		switch m.GetRole() {
-		case sessionsv1.Role_ROLE_USER:
-			users++
-		case sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_TOOL:
-			return false
-		}
-	}
-	return users <= 1
-}
-
 // Body of a Converse request: its turns and system blocks, inference settings, tools with the tool choice, the model's reasoning, and
-// cachePoint markers on the system prompt, the tools and the second newest turn unless a source says the model caches nothing, those
-// Bedrock refused for the model left off
+// cachePoint markers for the time the prompt is cached on the system prompt, the tools and the second newest turn unless a source says the
+// model caches nothing or no later request can read the cache, those Bedrock refused for the model left off
 func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	facts := p.call.Facts
 	// The tools go unless the model takes none or the request chooses none, which Converse has no choice for
@@ -569,7 +611,7 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	}
 	system, turns := convert(p.request.Messages, c.route.Provider, p.foundation, facts, len(sent) == 0)
 	marked := map[string]bool{}
-	if p.cache && !oneShot(p.request.Messages, sent) && facts.Caching != provider.No && facts.Sends(transport.FieldCacheMarkers) {
+	if p.cache != "" && !transport.OneShot(p.request, sent) && facts.Caching != provider.No && facts.Sends(transport.FieldCacheMarkers) {
 		for _, placement := range placements {
 			if facts.Sends(markerField(placement)) {
 				marked[placement] = true
@@ -584,7 +626,7 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	body := map[string]any{"messages": turns}
 	if len(system) > 0 {
 		if marked["system"] {
-			system = append(system, cachePoint())
+			system = append(system, cachePoint(p.cache))
 		}
 		body["system"] = system
 	}
@@ -594,7 +636,7 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	if len(sent) > 0 {
 		specs := toolSpecs(sent)
 		if marked["tools"] {
-			specs = append(specs, cachePoint())
+			specs = append(specs, cachePoint(p.cache))
 		}
 		config := map[string]any{"tools": specs}
 		if choice := converseChoice(p.chosen, p.aliases); choice != nil {
@@ -605,7 +647,7 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	if marked["messages"] && len(turns) >= 2 {
 		turn := turns[len(turns)-2].(map[string]any)
 		if content, ok := turn["content"].([]any); ok && len(content) > 0 {
-			turn["content"] = append(content, cachePoint())
+			turn["content"] = append(content, cachePoint(p.cache))
 		}
 	}
 	fields, settings := reasoning(facts, p.call.Ask, p.request.MaxTokens)

@@ -23,6 +23,7 @@ func linesOf(t *testing.T, checks map[string]any, key string) []string {
 // rows of the damaged table less those the copy left out for the new database to make again. A table the damaged database lacks is no
 // loss. Upstream: test_recovery_without_delivery_ledger_is_not_lossy
 func TestVerifyPassesARescueThatLostNothing(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at) VALUES ('s', 'work', 'cli', 1)`,
 		`INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES ('s', 'user', 'hello', 1, 'u1'),
@@ -62,6 +63,7 @@ func TestVerifyPassesARescueThatLostNothing(t *testing.T) {
 // Every copied table is held to the row count of the damaged table, less the rows finalize removed: a shortfall is an error of a full
 // rescue and a loss that a partial rescue accepts. Upstream: test_recovery_flags_delivery_obligation_count_mismatch_as_loss
 func TestVerifyHoldsEachTableToTheDamagedCount(t *testing.T) {
+	t.Parallel()
 	statements := []string{
 		`INSERT INTO system_prompts (hash, prompt) VALUES ('p', 'a prompt'), ('unused', 'a prompt no session uses')`,
 		`INSERT INTO sessions (id, profile, source, started_at, system_prompt_hash) VALUES ('s', 'work', 'cli', 1, 'p')`,
@@ -96,6 +98,7 @@ func TestVerifyHoldsEachTableToTheDamagedCount(t *testing.T) {
 // says so. Messages that could not be copied at all are an error even in a partial rescue. Upstream:
 // test_partial_recovery_keeps_messages_when_sessions_are_unsalvageable
 func TestVerifyTellsTheLossesAPartialRescueAccepts(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES ('doomed-a', 'user', 'irreplaceable', 1, 'a1'),
 			('doomed-a', 'user', 'irreplaceable too', 2, 'a2'), ('doomed-b', 'user', 'kept as well', 3, 'b1')`,
@@ -127,6 +130,7 @@ func TestVerifyTellsTheLossesAPartialRescueAccepts(t *testing.T) {
 
 // A row that names a missing row and a marker of the damaged file are errors, each with what was found
 func TestVerifyFindsBrokenLinksAndLeftMarkers(t *testing.T) {
+	t.Parallel()
 	path := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at) VALUES ('s', 'work', 'cli', 1)`,
 		`INSERT INTO messages (id, session_id, role, content, timestamp, message_uid) VALUES (1, 'gone', 'user', 'no session', 1, 'u1')`,
@@ -154,6 +158,7 @@ func TestVerifyFindsBrokenLinksAndLeftMarkers(t *testing.T) {
 // no error, and a database without rows has nothing to judge. Upstream: the four plausibility gate tests of
 // tests/hermes_cli/test_session_recovery_lost_and_found.py (:786, :812, :828, :1140)
 func TestImplausibleTimesFindCellsInTheWrongColumns(t *testing.T) {
+	t.Parallel()
 	standIn := fmt.Sprintf(standInTitle, 1)
 	for _, c := range []struct {
 		what       string
@@ -206,6 +211,7 @@ func TestImplausibleTimesFindCellsInTheWrongColumns(t *testing.T) {
 // test_lost_and_found_lane_recovers_page1_header_damaged_source, test_recovery_lane_refuses_to_verify_when_rows_matched_no_layout,
 // test_lost_and_found_lane_refuses_to_verify_a_physically_shifted_source
 func TestVerifyBestEffortNeverCallsARebuildComplete(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	good := rescuedDB(t,
 		`INSERT INTO sessions (id, profile, source, started_at) VALUES ('s', 'work', 'cli', 1750000000)`,

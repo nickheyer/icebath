@@ -73,7 +73,7 @@ func (a *Agent) place(parent *run, cfg *config.Config, tasks []*task) ([]*placem
 
 func (a *Agent) placeOne(parent *run, cfg *config.Config, backend delegation.Backend, declared []delegation.Parameter, t *task,
 	cache map[string]*placement) (*placement, error) {
-	route, err := routeTask(cfg, backend, declared, t)
+	route, err := routeTask(cfg, a.delegation.Of(cfg), backend, declared, t)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (a *Agent) placeOne(parent *run, cfg *config.Config, backend delegation.Bac
 }
 
 // Route of one task from the backend, its parameters checked against those the backend declares
-func routeTask(cfg *config.Config, backend delegation.Backend, declared []delegation.Parameter, t *task) (delegation.Route, error) {
+func routeTask(cfg *config.Config, backends []delegation.Backend, backend delegation.Backend, declared []delegation.Parameter, t *task) (delegation.Route, error) {
 	known := map[string]map[string]any{}
 	for _, p := range declared {
 		known[p.Name] = p.Schema
@@ -118,7 +118,7 @@ func routeTask(cfg *config.Config, backend delegation.Backend, declared []delega
 	}
 	slices.Sort(undeclared)
 	if len(undeclared) > 0 {
-		return delegation.Route{}, &delegation.Refusal{Message: undeclaredRefusal(backend, t.index, undeclared)}
+		return delegation.Route{}, &delegation.Refusal{Message: undeclaredRefusal(cfg, backends, backend, t.index, undeclared)}
 	}
 	params := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(known)) {
@@ -154,17 +154,35 @@ func routeTask(cfg *config.Config, backend delegation.Backend, declared []delega
 	return route, &delegation.Refusal{Message: fmt.Sprintf("Task %d: delegation backend %q failed: %s", t.index, backend.Name, err)}
 }
 
-// Why a task carrying parameters the backend does not take was not started, naming the backends that do
-func undeclaredRefusal(backend delegation.Backend, index int, names []string) string {
+// Why a task carrying parameters the session's backend does not take was not started: a model that made them up, or a session whose
+// delegate_task was built for another backend, which /delegation <name> now or a new session puts right. The other backends that declare
+// them are named
+func undeclaredRefusal(cfg *config.Config, backends []delegation.Backend, backend delegation.Backend, index int, names []string) string {
 	quotedNames := make([]string, len(names))
 	for i, n := range names {
 		quotedNames[i] = "'" + n + "'"
 	}
 	listed := strings.Join(quotedNames, ", ")
+	var owners []string
+	for _, other := range backends {
+		if strings.EqualFold(other.Name, backend.Name) {
+			continue
+		}
+		if slices.ContainsFunc(other.Declared(cfg), func(p delegation.Parameter) bool { return slices.Contains(names, p.Name) }) {
+			owners = append(owners, "'"+strings.ToLower(other.Name)+"'")
+		}
+	}
+	slices.Sort(owners)
+	owners = slices.Compact(owners)
 	head := fmt.Sprintf("Task %d: the delegation backend is '%s', which does not take %s", index, backend.Name, listed)
-	fix := fmt.Sprintf("run `/delegation %s` to make '%s' the profile's backend, and the next message rebuilds delegate_task for it", backend.Name, backend.Name)
-	return head + ", and no other declares them, so this task was not started. Resend it without " + listed + ". If this session's " +
-		"delegate_task tool offers " + listed + ", " + fix + "."
+	fix := fmt.Sprintf("run `/delegation %s now` to build this session's delegate_task for '%s' again, or start a new session",
+		strings.ToLower(backend.Name), backend.Name)
+	if len(owners) > 0 {
+		return fmt.Sprintf("%s (declared by %s), so this task was not started. This session's delegate_task was built for another backend: %s.",
+			head, strings.Join(owners, ", "), fix)
+	}
+	return head + ", and no installed delegation backend does, so this task was not started. Resend it without " + listed +
+		". If this session's delegate_task tool offers " + listed + ", " + fix + "."
 }
 
 // Placement of a route: one the backend runs its own way, a profile's own, a provider of the profile by its id, or what the parent's own

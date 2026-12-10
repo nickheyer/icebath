@@ -37,6 +37,13 @@ type trust struct {
 	plain bool
 }
 
+const (
+	// quietPing is how long a pooled HTTP/2 connection to a provider may bring nothing before it is pinged
+	quietPing = 30 * time.Second
+	// pingAnswer is how long that ping may go unanswered before the connection is dropped with every request on it
+	pingAnswer = 15 * time.Second
+)
+
 // Client returns the HTTP client for a provider. The client goes through the proxy and authorities from the profile environment, bounds its
 // dial and handshake by the connect limit and checks the server the way the provider settings say. With follow, the client follows
 // redirects with httpx.Redirect, so a credential never leaves the first request's origin. Without follow, the client returns a redirect to
@@ -64,6 +71,9 @@ func (p *Pool) client(settings config.View, connect time.Duration, follow, plain
 		transport.MaxIdleConns = 100
 		transport.IdleConnTimeout = 90 * time.Second
 		transport.ExpectContinueTimeout = time.Second
+		// An HTTP/2 connection that died without a word, such as after the computer slept or the network changed, is found by a ping and
+		// dropped, so no request waits on it until a stale limit
+		transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: quietPing, PingTimeout: pingAnswer}
 		if plain {
 			transport = httpx.Plain(transport)
 		}
@@ -77,6 +87,20 @@ func (p *Pool) client(settings config.View, connect time.Duration, follow, plain
 		client.CheckRedirect = unfollowed
 	}
 	return client
+}
+
+// Reset closes the idle connections of every pooled transport and forgets them, so the next client dials new ones. A connection in use is
+// left to finish its request. false when the pool held none
+func (p *Pool) Reset() bool {
+	held := false
+	p.transports.Range(func(key, pooled any) bool {
+		if p.transports.CompareAndDelete(key, pooled) {
+			pooled.(*http.Transport).CloseIdleConnections()
+			held = true
+		}
+		return true
+	})
+	return held
 }
 
 // unfollowed is the CheckRedirect for a client that never follows a redirect. The client returns the redirect to the caller as the answer

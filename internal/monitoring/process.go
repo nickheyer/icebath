@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -101,6 +102,16 @@ func (o own) Metrics() []Metric {
 			Labels: []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}},
 			Read: func(context.Context) []Point {
 				return []Point{{Labels: map[string]string{"kind": string(m.Purpose())}, Value: 1}}
+			}},
+		{Name: "icebath.process.previous_exit", About: "How the server before this process ended, worked out as this process started",
+			Unit: "1", Kind: Gauge, Labels: []Label{{Name: "class", Values: logs.ExitClasses}},
+			Read: func(context.Context) []Point {
+				return []Point{{Labels: map[string]string{"class": logs.PreviousExit()}, Value: 1}}
+			}},
+		{Name: "icebath.computer.memory.pressure", About: "How short of memory this computer is: ok, elevated, critical or unknown",
+			Unit: "1", Kind: Gauge, Labels: []Label{{Name: "level", Values: PressureLevels}},
+			Read: func(context.Context) []Point {
+				return []Point{{Labels: map[string]string{"level": hostPressure.read()}, Value: 1}}
 			}},
 		{Name: "icebath.monitoring.events.waiting", About: "Events waiting to be sent to the collector", Unit: "{event}", Kind: Gauge,
 			Read: func(context.Context) []Point {

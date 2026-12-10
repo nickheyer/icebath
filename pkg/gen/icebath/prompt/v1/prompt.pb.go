@@ -219,7 +219,9 @@ type SizeResponse struct {
 	Tools     int64   `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
 	ToolBytes int64   `protobuf:"varint,8,opt,name=tool_bytes,json=toolBytes,proto3" json:"tool_bytes,omitempty"`
 	// Largest first
-	Toolsets      []*Toolset `protobuf:"bytes,9,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
+	Toolsets []*Toolset `protobuf:"bytes,9,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
+	// Context files the prompt looks for, in the order it looks, each with what became of it
+	ContextFiles  []*ContextFile `protobuf:"bytes,10,rep,name=context_files,json=contextFiles,proto3" json:"context_files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -317,6 +319,101 @@ func (x *SizeResponse) GetToolsets() []*Toolset {
 	return nil
 }
 
+func (x *SizeResponse) GetContextFiles() []*ContextFile {
+	if x != nil {
+		return x.ContextFiles
+	}
+	return nil
+}
+
+// One context file the prompt looks for, such as AGENTS.md of the folder or SOUL.md of the profile
+type ContextFile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Characters and tokens of its text
+	Chars  int64 `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
+	Tokens int64 `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	// Its text went into the prompt, as it does for loaded, truncated and flagged
+	Loaded bool `protobuf:"varint,5,opt,name=loaded,proto3" json:"loaded,omitempty"`
+	// loaded, truncated, flagged, shadowed, blocked, empty, unreadable or skipped
+	Status        string `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContextFile) Reset() {
+	*x = ContextFile{}
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextFile) ProtoMessage() {}
+
+func (x *ContextFile) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_prompt_v1_prompt_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextFile.ProtoReflect.Descriptor instead.
+func (*ContextFile) Descriptor() ([]byte, []int) {
+	return file_icebath_prompt_v1_prompt_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ContextFile) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ContextFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ContextFile) GetChars() int64 {
+	if x != nil {
+		return x.Chars
+	}
+	return 0
+}
+
+func (x *ContextFile) GetTokens() int64 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
+}
+
+func (x *ContextFile) GetLoaded() bool {
+	if x != nil {
+		return x.Loaded
+	}
+	return false
+}
+
+func (x *ContextFile) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
 var File_icebath_prompt_v1_prompt_proto protoreflect.FileDescriptor
 
 const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
@@ -333,7 +430,7 @@ const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
 	"\aToolset\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05tools\x18\x02 \x01(\x03R\x05tools\x12\x14\n" +
-	"\x05bytes\x18\x03 \x01(\x03R\x05bytes\"\xbd\x02\n" +
+	"\x05bytes\x18\x03 \x01(\x03R\x05bytes\"\x82\x03\n" +
 	"\fSizeResponse\x12\x1a\n" +
 	"\bplatform\x18\x01 \x01(\tR\bplatform\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x14\n" +
@@ -344,7 +441,16 @@ const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
 	"\x05tools\x18\a \x01(\x03R\x05tools\x12\x1d\n" +
 	"\n" +
 	"tool_bytes\x18\b \x01(\x03R\ttoolBytes\x126\n" +
-	"\btoolsets\x18\t \x03(\v2\x1a.icebath.prompt.v1.ToolsetR\btoolsets2X\n" +
+	"\btoolsets\x18\t \x03(\v2\x1a.icebath.prompt.v1.ToolsetR\btoolsets\x12C\n" +
+	"\rcontext_files\x18\n" +
+	" \x03(\v2\x1e.icebath.prompt.v1.ContextFileR\fcontextFiles\"\x95\x01\n" +
+	"\vContextFile\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x14\n" +
+	"\x05chars\x18\x03 \x01(\x03R\x05chars\x12\x16\n" +
+	"\x06tokens\x18\x04 \x01(\x03R\x06tokens\x12\x16\n" +
+	"\x06loaded\x18\x05 \x01(\bR\x06loaded\x12\x16\n" +
+	"\x06status\x18\x06 \x01(\tR\x06status2X\n" +
 	"\rPromptService\x12G\n" +
 	"\x04Size\x12\x1e.icebath.prompt.v1.SizeRequest\x1a\x1f.icebath.prompt.v1.SizeResponseB\xce\x01\n" +
 	"\x15com.icebath.prompt.v1B\vPromptProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1;promptv1\xa2\x02\x03IPX\xaa\x02\x11Icebath.Prompt.V1\xca\x02\x11Icebath\\Prompt\\V1\xe2\x02\x1dIcebath\\Prompt\\V1\\GPBMetadata\xea\x02\x13Icebath::Prompt::V1b\x06proto3"
@@ -361,24 +467,26 @@ func file_icebath_prompt_v1_prompt_proto_rawDescGZIP() []byte {
 	return file_icebath_prompt_v1_prompt_proto_rawDescData
 }
 
-var file_icebath_prompt_v1_prompt_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_icebath_prompt_v1_prompt_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_icebath_prompt_v1_prompt_proto_goTypes = []any{
 	(*SizeRequest)(nil),  // 0: icebath.prompt.v1.SizeRequest
 	(*Part)(nil),         // 1: icebath.prompt.v1.Part
 	(*Toolset)(nil),      // 2: icebath.prompt.v1.Toolset
 	(*SizeResponse)(nil), // 3: icebath.prompt.v1.SizeResponse
+	(*ContextFile)(nil),  // 4: icebath.prompt.v1.ContextFile
 }
 var file_icebath_prompt_v1_prompt_proto_depIdxs = []int32{
 	1, // 0: icebath.prompt.v1.SizeResponse.sections:type_name -> icebath.prompt.v1.Part
 	1, // 1: icebath.prompt.v1.SizeResponse.tiers:type_name -> icebath.prompt.v1.Part
 	2, // 2: icebath.prompt.v1.SizeResponse.toolsets:type_name -> icebath.prompt.v1.Toolset
-	0, // 3: icebath.prompt.v1.PromptService.Size:input_type -> icebath.prompt.v1.SizeRequest
-	3, // 4: icebath.prompt.v1.PromptService.Size:output_type -> icebath.prompt.v1.SizeResponse
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 3: icebath.prompt.v1.SizeResponse.context_files:type_name -> icebath.prompt.v1.ContextFile
+	0, // 4: icebath.prompt.v1.PromptService.Size:input_type -> icebath.prompt.v1.SizeRequest
+	3, // 5: icebath.prompt.v1.PromptService.Size:output_type -> icebath.prompt.v1.SizeResponse
+	5, // [5:6] is the sub-list for method output_type
+	4, // [4:5] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_icebath_prompt_v1_prompt_proto_init() }
@@ -392,7 +500,7 @@ func file_icebath_prompt_v1_prompt_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_prompt_v1_prompt_proto_rawDesc), len(file_icebath_prompt_v1_prompt_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

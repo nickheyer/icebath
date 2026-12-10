@@ -988,11 +988,18 @@ func (d *drawer) entry(i int) {
 			d.flagged(e.message)
 		}
 	default:
-		if reasoning := safe(e.message.GetReasoning()); reasoning != "" {
+		if reasoning := safe(cmp.Or(e.message.GetShownReasoning(), e.message.GetReasoning())); reasoning != "" {
 			d.thinking(id+":thinking", func() []string { return c.markup(reasoning, d.body()) })
 		}
+		if c.said(1) {
+			for _, note := range e.message.GetCommentary() {
+				if note = safe(note); note != "" {
+					d.prose(c.markup(note, d.body()))
+				}
+			}
+		}
 		// Reply text that a turn withheld for the reply-rewriting hooks before its tool calls is never shown
-		if text := safe(e.message.GetText()); text != "" && e.message.GetDisplay() != "withheld" &&
+		if text := safe(cmp.Or(e.message.GetShown(), e.message.GetText())); text != "" && e.message.GetDisplay() != "withheld" &&
 			c.said(len(e.message.GetToolCalls())) {
 			d.prose(c.markup(text, d.body()))
 		}

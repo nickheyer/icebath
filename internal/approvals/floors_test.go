@@ -257,7 +257,7 @@ func TestDenyRefusesWhatItCouldNotReadThrough(t *testing.T) {
 		if got := userDeny(r, cfg, command); got != detect.ParserLimit {
 			t.Fatalf("%.80q, which can't be read whole, gives %q", command, got)
 		}
-		if refusal := floor(r, cfg, command, true); refusal == nil || refusal.Outcome != "user_deny" ||
+		if refusal := floor(r, cfg, command, "", true); refusal == nil || refusal.Outcome != "user_deny" ||
 			refusal.Message != userDenyRefusal(detect.ParserLimit).Message {
 			t.Fatalf("%.80q, which can't be read whole, is refused with %+v", command, refusal)
 		}
@@ -298,22 +298,22 @@ func TestDenyReadsLongBenignCommandsThrough(t *testing.T) {
 func TestFloorsRunInOrder(t *testing.T) {
 	cfg := denying(t, "ls *")
 	r := denyReader(cfg)
-	if refusal := floor(r, cfg, "rm -rf /", false); refusal == nil || refusal.Outcome != "hardline" ||
+	if refusal := floor(r, cfg, "rm -rf /", "", false); refusal == nil || refusal.Outcome != "hardline" ||
 		!strings.HasPrefix(refusal.Message, "BLOCKED (hardline): ") {
 		t.Fatalf("a hardline command is refused with %+v", refusal)
 	}
-	if refusal := floor(r, cfg, "ls -la", false); refusal == nil || refusal.Outcome != "user_deny" || !strings.Contains(refusal.Message, "'ls *'") {
+	if refusal := floor(r, cfg, "ls -la", "", false); refusal == nil || refusal.Outcome != "user_deny" || !strings.Contains(refusal.Message, "'ls *'") {
 		t.Fatalf("a blocked command is refused with %+v", refusal)
 	}
 	// A password piped to sudo is a guess unless the profile gives sudo its password
-	if refusal := floor(r, cfg, "echo hunter2 | sudo -S whoami", false); refusal == nil || refusal.Outcome != "hardline" ||
+	if refusal := floor(r, cfg, "echo hunter2 | sudo -S whoami", "", false); refusal == nil || refusal.Outcome != "hardline" ||
 		!strings.Contains(refusal.Message, "Do not pipe passwords to 'sudo -S'") {
 		t.Fatalf("a guessed sudo password is refused with %+v", refusal)
 	}
-	if refusal := floor(r, cfg, "echo hunter2 | sudo -S whoami", true); refusal != nil {
+	if refusal := floor(r, cfg, "echo hunter2 | sudo -S whoami", "", true); refusal != nil {
 		t.Fatalf("sudo given its password is refused with %+v", refusal)
 	}
-	if refusal := floor(r, cfg, "echo hello", false); refusal != nil {
+	if refusal := floor(r, cfg, "echo hello", "", false); refusal != nil {
 		t.Fatalf("a harmless command is refused with %+v", refusal)
 	}
 }
@@ -330,13 +330,13 @@ func TestDeleteOfTheRunningProgramIsBlocked(t *testing.T) {
 	dir := filepath.Dir(exe)
 	for _, command := range []string{"rm -f '" + exe + "'", "rm -rf '" + dir + "'", "PROGRAM_DIR='" + dir + "'; rm -rf \"$PROGRAM_DIR\"",
 		"export PROGRAM_DIR='" + dir + "' && rm -rf $PROGRAM_DIR", "sudo rm -rf '" + dir + "'", "find '" + dir + "' -delete"} {
-		if got := deletesRuntime(cfg, command); got != "this runtime's own icebath binary" {
+		if got := deletesRuntime(cfg, command, ""); got != "this runtime's own icebath binary" {
 			t.Fatalf("%q deletes %q", command, got)
 		}
 	}
 	other := filepath.Join(t.TempDir(), "elsewhere")
 	for _, command := range []string{"rm -rf '" + other + "'", "ls '" + dir + "'", "", "find '" + dir + "' -name x"} {
-		if got := deletesRuntime(cfg, command); got != "" {
+		if got := deletesRuntime(cfg, command, ""); got != "" {
 			t.Fatalf("%q deletes %q", command, got)
 		}
 	}

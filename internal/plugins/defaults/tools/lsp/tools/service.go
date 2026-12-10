@@ -43,6 +43,22 @@ type spawning struct {
 	client *client
 }
 
+// Whether a native checker hands a root's project back to the server it stands in for, with every path the answer looked at as it stood
+type decline struct {
+	answer bool
+	seen   []stamp
+}
+
+// Whether every path the answer looked at still stands as it did
+func (d decline) holds() bool {
+	for _, s := range d.seen {
+		if !s.holds() {
+			return false
+		}
+	}
+	return true
+}
+
 // The language server clients of one profile and the checks that use them
 type service struct {
 	m        *Manager
@@ -65,13 +81,15 @@ type service struct {
 	// Git worktrees of the folders sessions of the profile work in, which trust spans
 	working map[string]bool
 	checks  *checks
+	// Whether each native checker hands the project of a root back, by server and root, held while nothing it read changed
+	verdicts map[key]decline
 }
 
 func newService(m *Manager, cfg *config.Config, s settings) *service {
 	ctx, stop := context.WithCancel(m.ctx)
 	sv := &service{m: m, cfg: cfg, settings: s, customs: m.customs(s.entries), ctx: ctx, stop: stop, clients: map[key]*client{},
 		broken: map[key]failure{}, spawns: map[key]*spawning{}, used: map[key]time.Time{}, untrusted: map[key]bool{}, working: map[string]bool{},
-		checks: newChecks()}
+		checks: newChecks(), verdicts: map[key]decline{}}
 	if _, ok := tools.TrustedFolders(cfg); !ok {
 		m.logf(zerolog.WarnLevel, "Trusted in /tools must be a list of folders, such as ~/code/my-app. Until it is, only the workspaces "+
 			"your sessions work in are trusted.")
@@ -83,12 +101,75 @@ func newService(m *Manager, cfg *config.Config, s settings) *service {
 	return sv
 }
 
-// Server of a file: those the settings declare first, then the built in ones
-func (s *service) serverFor(path string) *server {
-	if srv := serverOf(path, s.customs); srv != nil {
-		return srv
+// Whether the settings give the server's command, which makes it the user's choice
+func (s *service) pinned(srv *server) bool { return len(s.settings.commands[srv.id]) > 0 }
+
+// Servers that may check the file, the most preferred first: those the settings declare, then the built in ones with those whose command
+// the settings give ahead, each in its order. A server that is off is left out, and so is a native checker whose server it stands in for
+// is off
+func (s *service) candidates(path string) []*server {
+	builtin := matching(path, builtins)
+	slices.SortStableFunc(builtin, func(a, b *server) int {
+		switch pa, pb := s.pinned(a), s.pinned(b); {
+		case pa && !pb:
+			return -1
+		case pb && !pa:
+			return 1
+		}
+		return 0
+	})
+	return slices.DeleteFunc(append(matching(path, s.customs), builtin...), func(srv *server) bool {
+		return s.settings.disabled[srv.id] || srv.defersTo != "" && s.settings.disabled[srv.defersTo]
+	})
+}
+
+// Whether a native checker hands the project of the file's root to the server it stands in for. One whose command the settings give
+// never does, as that is a choice, nor does one for a file outside any worktree
+func (s *service) declined(srv *server, path string) bool {
+	if srv.declines == nil || s.pinned(srv) {
+		return false
 	}
-	return serverOf(path, builtins)
+	ws, ok := s.workspace(path)
+	if !ok {
+		return false
+	}
+	root := srv.root(path, ws)
+	if root == "" {
+		root = ws
+	}
+	return s.judged(srv, root)
+}
+
+// Whether a native checker hands the project at the root back: the answer kept for it while every path it looked at stands as it did,
+// otherwise a fresh one, kept
+func (s *service) judged(srv *server, root string) bool {
+	k := key{srv.id, root}
+	s.mu.Lock()
+	kept, ok := s.verdicts[k]
+	s.mu.Unlock()
+	if ok && kept.holds() {
+		return kept.answer
+	}
+	answer, seen := srv.declines(root)
+	s.mu.Lock()
+	s.verdicts[k] = decline{answer: answer, seen: seen}
+	s.mu.Unlock()
+	return answer
+}
+
+// Server of a file: the first candidate that does not hand the project back and did not fail in the file's root lately. When every one
+// failed, the last, so the reason the file is not checked is still told
+func (s *service) serverFor(path string) *server {
+	candidates := slices.DeleteFunc(s.candidates(path), func(srv *server) bool { return s.declined(srv, path) })
+	if len(candidates) == 0 {
+		return nil
+	}
+	for _, srv := range candidates[:len(candidates)-1] {
+		if k, ok := s.brokenKey(srv, path); !ok || !s.isBroken(k) {
+			return srv
+		}
+	}
+	return candidates[len(candidates)-1]
 }
 
 // Whether a declared or a built in server takes the extension
@@ -285,9 +366,12 @@ func (s *service) budget(path string) time.Duration {
 	return s.settings.warmup
 }
 
-// Marks the file's server and root failed after an error, takes its client out and says so once. The client is shut down within a second
-func (s *service) breakFor(path string, cause error) {
-	srv := s.serverFor(path)
+// Marks the server and the file's root failed after an error, takes its client out and says so once. The server is the one the failed
+// work used, nil for the file's server now. The client is shut down within a second
+func (s *service) breakFor(path string, srv *server, cause error) {
+	if srv == nil {
+		srv = s.serverFor(path)
+	}
 	if srv == nil {
 		return
 	}
@@ -316,9 +400,26 @@ func (s *service) breakFor(path string, cause error) {
 	}
 }
 
-// Running client of a file's root, started once while other checks of the root wait on that start. nil when none can run
-func (s *service) client(ctx context.Context, path string) (*client, error) {
-	srv := s.serverFor(path)
+// Running client of the file from the server, or, when it can't start and so failed in the root, from the next candidate, within the
+// same request. With the server whose client it is, or the last one tried. nil when none can run
+func (s *service) client(ctx context.Context, path string, srv *server) (*client, *server, error) {
+	tried := map[*server]bool{}
+	for {
+		tried[srv] = true
+		c, err := s.spawnFor(ctx, path, srv)
+		if err != nil || c != nil {
+			return c, srv, err
+		}
+		next := s.serverFor(path)
+		if next == nil || tried[next] {
+			return nil, srv, nil
+		}
+		srv = next
+	}
+}
+
+// Running client of the server for a file's root, started once while other checks of the root wait on that start. nil when none can run
+func (s *service) spawnFor(ctx context.Context, path string, srv *server) (*client, error) {
 	if srv == nil {
 		return nil, nil
 	}
@@ -334,6 +435,11 @@ func (s *service) client(ctx context.Context, path string) (*client, error) {
 	root := srv.root(path, ws)
 	if root == "" {
 		s.m.logDisabled(srv.id, path, "exclude marker hit (server gated off)")
+		return nil, nil
+	}
+	// A fallback resolves a root of its own, which the exclude globs are held against too
+	if s.excluded(root) {
+		s.m.logExcluded(srv.id, root, path, s.settings.excludeInvalid)
 		return nil, nil
 	}
 	trusted := s.trusted(root)

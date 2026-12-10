@@ -4,18 +4,23 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kind of outside memory service a plugin brings, such as RetainDB. A profile uses the kind its memory.service setting names
@@ -185,6 +190,8 @@ type Memory struct {
 	open map[string]opened
 	// Closed for good: no service opens again and no work starts
 	closed bool
+	// Keeper of the cadence of the reviews of memory and skills, nil until one is handed over
+	reviewer atomic.Pointer[Reviewer]
 }
 
 type opened struct {
@@ -336,6 +343,63 @@ func (m *Memory) Mirror(_ context.Context, cfg *config.Config, session, target s
 func (m *Memory) Checkpoints(cfg *config.Config) bool {
 	kind, ok := m.Uses(cfg)
 	return ok && kind.Checkpoints
+}
+
+// What a service's last recall for a session brought: the name the user is shown it under, and how many memories it recalled, 0 for
+// recalled text that counts none
+type RecallStatus struct {
+	Label string
+	Count int
+}
+
+// Service that tells what its last recall for a session brought, false when it has nothing to tell of it
+type Reporter interface {
+	RecallStatus(session string) (RecallStatus, bool)
+}
+
+// The line that tells the user memory was recalled for the session's turn, such as "RetainDB: recalled 3 memories", read right after a
+// recall that brought text: the count the service tells, or relevant memory from a service that tells none. Empty when the profile uses
+// no service
+func (m *Memory) Recalled(cfg *config.Config, session string) string {
+	service, ok := m.Service(cfg)
+	if !ok {
+		return ""
+	}
+	kind, _ := m.Uses(cfg)
+	label, count := cmp.Or(kind.Title, kind.Name), 0
+	if reporter, reports := service.(Reporter); reports {
+		var status RecallStatus
+		var told bool
+		recovered(func() { status, told = reporter.RecallStatus(session) })
+		if told {
+			label, count = cmp.Or(strings.TrimSpace(status.Label), label), status.Count
+		}
+	}
+	if count > 0 {
+		return label + ": recalled " + strs.Count(count, "memory")
+	}
+	return label + ": recalled relevant memory"
+}
+
+// Keeper of the cadence of the self-learning reviews, such as the plugin that runs the reviews of memory and skills: the signals a turn of
+// the session ends on, decided once for the turn, for the source the session came from and the names of the tools the turn offered
+type Reviewer interface {
+	Review(cfg *config.Config, session, source string, offered []string) hooks.ReviewSignals
+}
+
+// Hands memory the keeper of the review cadence
+func (m *Memory) Reviewing(r Reviewer) {
+	m.reviewer.Store(&r)
+}
+
+// The review signals a turn of the session ends on, as the keeper of the cadence decides them for the turn. false while no keeper was
+// handed over
+func (m *Memory) Review(cfg *config.Config, session, source string, offered []string) (hooks.ReviewSignals, bool) {
+	r := m.reviewer.Load()
+	if r == nil || *r == nil {
+		return hooks.ReviewSignals{}, false
+	}
+	return (*r).Review(cfg, session, source, offered), true
 }
 
 // Closes every outside service open once the work queued for them ran, in order, for five seconds at most, then letting go of the rest; no

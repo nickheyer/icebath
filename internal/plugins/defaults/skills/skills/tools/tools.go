@@ -8,12 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -65,6 +68,7 @@ func (r *registrant) Tools() []tools.Def {
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			Search:   tools.Listed,
+			Summary:  listLine,
 		},
 		{
 			Name:    skills.ViewTool,
@@ -84,6 +88,7 @@ func (r *registrant) Tools() []tools.Def {
 			Search:   tools.Listed,
 			// The instructions and files of a skill are long text, so a cut keeps their start
 			Preview: tools.Preview{Long: true},
+			Summary: viewLine,
 		},
 		{
 			Name:    skills.ManageTool,
@@ -106,8 +111,88 @@ func (r *registrant) Tools() []tools.Def {
 			Search:  tools.Listed,
 			// The agent's own skills
 			Housekeeping: true,
+			Summary:      manageLine,
 		},
 	}
+}
+
+// Line a pruned skills_list result is kept as: the category asked for, the skills listed and whether it failed
+func listLine(args map[string]any, content string, length, _ int) string {
+	scope := ""
+	if category := tools.SummaryText(args, "category", ""); category != "" {
+		scope = " category=" + category
+	}
+	listed := ""
+	var payload map[string]any
+	if json.Unmarshal([]byte(content), &payload) == nil {
+		switch count := payload["count"].(type) {
+		case float64:
+			listed = " " + strs.Count(int(count), "skill")
+		case bool:
+			listed = fmt.Sprintf(" %v skills", count)
+		}
+	}
+	return "[" + skills.ListTool + "]" + scope + listed + tools.SummaryFailure(content) + " (" + strs.Thousands(length) + " chars)"
+}
+
+// Line a pruned skill_view result is kept as, with the note that the skill's text is gone and how to load it again for a skill it loaded.
+// A result that is already such a line keeps the note it has or lacks
+func viewLine(args map[string]any, content string, length, _ int) string {
+	skill := tools.SummaryText(args, "name", "?")
+	failed := tools.SummaryFailure(content)
+	if failed == "" && viewFailed(content) {
+		failed = " FAILED"
+	}
+	keep := failed == ""
+	if summarized(content) {
+		keep = strings.Contains(content, contexts.SkillMarkerStart)
+	}
+	marker := ""
+	if skill != "?" && keep {
+		marker = " " + contexts.SkillPrunedMarker(skill)
+	}
+	return "[" + skills.ViewTool + "] name=" + skill + failed + " (" + strs.Thousands(length) + " chars)" + marker
+}
+
+// Line a pruned skill_manage result is kept as: the first three operations of the call, or the one of an older call that names it on its
+// own, and whether it failed
+func manageLine(args map[string]any, content string, length, _ int) string {
+	var summary string
+	if ops, ok := args["operations"].([]any); ok && len(ops) > 0 {
+		var rendered []string
+		for _, raw := range ops {
+			if op, ok := raw.(map[string]any); ok {
+				rendered = append(rendered, tools.SummaryText(op, "action", "?")+" "+tools.SummaryText(op, "name", "?"))
+			}
+		}
+		summary = "[" + skills.ManageTool + "] " + strings.Join(rendered[:min(3, len(rendered))], "; ")
+		if len(ops) > 3 {
+			summary += fmt.Sprintf(" (+%d more)", len(ops)-3)
+		}
+	} else {
+		summary = "[" + skills.ManageTool + "] " + tools.SummaryText(args, "action", "?") + " " + tools.SummaryText(args, "name", "?")
+	}
+	return summary + tools.SummaryFailure(content) + " (" + strs.Thousands(length) + " chars)"
+}
+
+// Whether a skill_view result says it failed rather than loading the skill
+func viewFailed(content string) bool {
+	head, _, _ := strings.Cut(content, " (")
+	return tools.SummaryFailure(content) != "" || strings.HasPrefix(content, "["+skills.ViewTool+"] ") && strings.Contains(head, " FAILED")
+}
+
+// Start of the skill safety rule a prune attaches to the line of a pruned result
+const safetyRuleLead = "\n\n## Skill Safety Rule\n"
+
+// The line a lean tail demotes an older tool result to
+var demotedLine = regexp.MustCompile(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
+
+// Whether a result is already the line of a pruned result: a size line under 400 code points, or the line a lean tail demoted it to, each
+// read without an attached skill safety rule
+func summarized(content string) bool {
+	s, _, _ := strings.Cut(content, safetyRuleLead)
+	return strings.HasPrefix(s, "[") && (strings.Contains(s, " chars)") || strings.Contains(s, " chars result)")) && utf8.RuneCountInString(s) < 400 ||
+		utf8.RuneCountInString(s) < 1_000 && demotedLine.MatchString(s)
 }
 
 // Scope of a call: the session's profile, folder and surface, its user asked for missing variables and approval

@@ -310,7 +310,9 @@ func message(session string, m *sessionsv1.Message) map[string]any {
 }
 
 // What the message keeps for a client to draw beside its text, as the display_metadata column holds it: the notice of a refused turn, the
-// data use and the reactions. nil when it keeps none of them
+// data use, what the user typed of a message a pre_llm_call hook withheld, the reasoning tokens the provider reported, the mark of a result
+// cut to an excerpt before the model read it, the commentary, the category and the reactions. nil when it keeps none of them. The
+// reasoning shown without its commentary is made on each read from the reasoning and the commentary, so a line holds those alone
 func metadata(m *sessionsv1.Message) any {
 	out := map[string]any{}
 	if notice := m.GetRefused(); notice != "" {
@@ -318,6 +320,21 @@ func metadata(m *sessionsv1.Message) any {
 	}
 	if use := m.GetDataUse(); len(use) > 0 {
 		out["data_use"] = use
+	}
+	if typed := m.GetWithheld(); typed != "" {
+		out["withheld_prompt"] = typed
+	}
+	if tokens := m.GetReasoningTokens(); tokens > 0 {
+		out["reasoning_tokens"] = tokens
+	}
+	if m.GetUnreadExcerpt() {
+		out["unread_excerpt"] = true
+	}
+	if said := m.GetCommentary(); len(said) > 0 {
+		out["commentary"] = said
+	}
+	if kind := m.GetCategory(); kind != "" {
+		out["category"] = kind
 	}
 	if len(m.GetReactions()) > 0 {
 		reactions := make([]map[string]any, len(m.GetReactions()))

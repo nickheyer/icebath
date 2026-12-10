@@ -20,11 +20,14 @@ import (
 func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.Session {
 	return &provider.Session{
 		Folder: env.Cwd,
-		Command: func(ctx context.Context, command string) (bool, error) {
+		Command: func(ctx context.Context, command, cwd string) (bool, error) {
 			if env.Command == nil {
 				return false, errors.New("This session has no approval handler for commands, so the command did not run.")
 			}
-			verdict := env.Command(ctx, command, false)
+			if cwd != "" && !filepath.IsAbs(cwd) {
+				cwd = filepath.Join(env.Cwd, cwd)
+			}
+			verdict := env.Command(ctx, command, cmp.Or(cwd, env.Cwd), false)
 			if verdict.Refusal != nil {
 				return verdict.User, verdict.Refusal
 			}
@@ -124,8 +127,17 @@ func (a *Agent) ran(r *run, event provider.StreamEvent, folder string) {
 		}
 		paths = append(paths, filepath.Clean(path))
 	}
-	if len(paths) > 0 {
-		a.tools.Outdated(settings, session, folder, paths)
+	if len(paths) == 0 {
+		return
+	}
+	a.tools.Outdated(settings, session, folder, paths)
+	// The folders of the files the provider changed are checkouts the session worked in, as those of the file tools' edits are
+	if record := a.worked(r, folder); record != nil {
+		dirs := make([]string, 0, len(paths))
+		for _, path := range paths {
+			dirs = append(dirs, filepath.Dir(path))
+		}
+		record(dirs)
 	}
 }
 

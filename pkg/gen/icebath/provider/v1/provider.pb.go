@@ -1169,9 +1169,11 @@ type ModelsResponse struct {
 	Fallback bool `protobuf:"varint,3,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	// Why the provider gave no list of models of its own and what to do, in sentences a user reads: the address it could not reach, the
 	// error it answered with, or a list with nothing in it. Empty when it gave one
-	Unlisted      string `protobuf:"bytes,4,opt,name=unlisted,proto3" json:"unlisted,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Unlisted string `protobuf:"bytes,4,opt,name=unlisted,proto3" json:"unlisted,omitempty"`
+	// Every account the provider may take is at its limit until then; unset when one can take a request
+	AccountLimitedUntil *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=account_limited_until,json=accountLimitedUntil,proto3" json:"account_limited_until,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ModelsResponse) Reset() {
@@ -1232,6 +1234,13 @@ func (x *ModelsResponse) GetUnlisted() string {
 	return ""
 }
 
+func (x *ModelsResponse) GetAccountLimitedUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AccountLimitedUntil
+	}
+	return nil
+}
+
 // What is known of one model a provider offers
 type Model struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1253,8 +1262,10 @@ type Model struct {
 	Efforts []string `protobuf:"bytes,10,rep,name=efforts,proto3" json:"efforts,omitempty"`
 	// Its reasoning can't be turned off
 	MandatoryReasoning bool `protobuf:"varint,11,opt,name=mandatory_reasoning,json=mandatoryReasoning,proto3" json:"mandatory_reasoning,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Every account the provider may take has this model set aside until then; unset when none
+	LimitedUntil  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=limited_until,json=limitedUntil,proto3" json:"limited_until,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Model) Reset() {
@@ -1362,6 +1373,13 @@ func (x *Model) GetMandatoryReasoning() bool {
 		return x.MandatoryReasoning
 	}
 	return false
+}
+
+func (x *Model) GetLimitedUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LimitedUntil
+	}
+	return nil
 }
 
 type GuardRequest struct {
@@ -3329,8 +3347,19 @@ type Limit struct {
 	PromptCaching         *bool `protobuf:"varint,9,opt,name=prompt_caching,json=promptCaching,proto3,oneof" json:"prompt_caching,omitempty"`
 	AnswerInReasoning     *bool `protobuf:"varint,10,opt,name=answer_in_reasoning,json=answerInReasoning,proto3,oneof" json:"answer_in_reasoning,omitempty"`
 	DeveloperInstructions *bool `protobuf:"varint,11,opt,name=developer_instructions,json=developerInstructions,proto3,oneof" json:"developer_instructions,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Whether it ends a reply cut at its output limit with the finish reason stop. Unset for what icebath finds
+	ReportsCutAsStop *bool `protobuf:"varint,12,opt,name=reports_cut_as_stop,json=reportsCutAsStop,proto3,oneof" json:"reports_cut_as_stop,omitempty"`
+	// The request field of the output cap, max_tokens or max_completion_tokens, and the role of the leading system message, system or
+	// developer. Empty for what icebath finds
+	MaxTokensParam string `protobuf:"bytes,13,opt,name=max_tokens_param,json=maxTokensParam,proto3" json:"max_tokens_param,omitempty"`
+	SystemRole     string `protobuf:"bytes,14,opt,name=system_role,json=systemRole,proto3" json:"system_role,omitempty"`
+	// Whether its requests carry a prompt cache key and ask for usage at the end of the stream. Unset for what icebath finds
+	PromptCacheKey *bool `protobuf:"varint,15,opt,name=prompt_cache_key,json=promptCacheKey,proto3,oneof" json:"prompt_cache_key,omitempty"`
+	StreamUsage    *bool `protobuf:"varint,16,opt,name=stream_usage,json=streamUsage,proto3,oneof" json:"stream_usage,omitempty"`
+	// Request parameters it refuses, which its requests leave out
+	UnsupportedParams []string `protobuf:"bytes,17,rep,name=unsupported_params,json=unsupportedParams,proto3" json:"unsupported_params,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Limit) Reset() {
@@ -3431,6 +3460,48 @@ func (x *Limit) GetDeveloperInstructions() bool {
 		return *x.DeveloperInstructions
 	}
 	return false
+}
+
+func (x *Limit) GetReportsCutAsStop() bool {
+	if x != nil && x.ReportsCutAsStop != nil {
+		return *x.ReportsCutAsStop
+	}
+	return false
+}
+
+func (x *Limit) GetMaxTokensParam() string {
+	if x != nil {
+		return x.MaxTokensParam
+	}
+	return ""
+}
+
+func (x *Limit) GetSystemRole() string {
+	if x != nil {
+		return x.SystemRole
+	}
+	return ""
+}
+
+func (x *Limit) GetPromptCacheKey() bool {
+	if x != nil && x.PromptCacheKey != nil {
+		return *x.PromptCacheKey
+	}
+	return false
+}
+
+func (x *Limit) GetStreamUsage() bool {
+	if x != nil && x.StreamUsage != nil {
+		return *x.StreamUsage
+	}
+	return false
+}
+
+func (x *Limit) GetUnsupportedParams() []string {
+	if x != nil {
+		return x.UnsupportedParams
+	}
+	return nil
 }
 
 type LimitsRequest struct {
@@ -4775,12 +4846,13 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
 	"\arefresh\x18\x03 \x01(\bR\arefresh\x12\x16\n" +
-	"\x06cached\x18\x04 \x01(\bR\x06cached\"\x96\x01\n" +
+	"\x06cached\x18\x04 \x01(\bR\x06cached\"\xe6\x01\n" +
 	"\x0eModelsResponse\x12\x16\n" +
 	"\x06models\x18\x01 \x03(\tR\x06models\x124\n" +
 	"\adetails\x18\x02 \x03(\v2\x1a.icebath.provider.v1.ModelR\adetails\x12\x1a\n" +
 	"\bfallback\x18\x03 \x01(\bR\bfallback\x12\x1a\n" +
-	"\bunlisted\x18\x04 \x01(\tR\bunlisted\"\xec\x02\n" +
+	"\bunlisted\x18\x04 \x01(\tR\bunlisted\x12N\n" +
+	"\x15account_limited_until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x13accountLimitedUntil\"\xad\x03\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04note\x18\x02 \x01(\tR\x04note\x12\x18\n" +
@@ -4795,7 +4867,8 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\treasoning\x18\t \x01(\bH\x00R\treasoning\x88\x01\x01\x12\x18\n" +
 	"\aefforts\x18\n" +
 	" \x03(\tR\aefforts\x12/\n" +
-	"\x13mandatory_reasoning\x18\v \x01(\bR\x12mandatoryReasoningB\f\n" +
+	"\x13mandatory_reasoning\x18\v \x01(\bR\x12mandatoryReasoning\x12?\n" +
+	"\rlimited_until\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\flimitedUntilB\f\n" +
 	"\n" +
 	"_reasoning\"\x82\x01\n" +
 	"\fGuardRequest\x12\x1a\n" +
@@ -4931,7 +5004,7 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\x02on\x18\x02 \x01(\bR\x02on\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\"(\n" +
 	"\x12SetEnabledResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said\"\xf6\x03\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said\"\xb9\x06\n" +
 	"\x05Limit\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12%\n" +
@@ -4943,14 +5016,24 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\x0eprompt_caching\x18\t \x01(\bH\x03R\rpromptCaching\x88\x01\x01\x123\n" +
 	"\x13answer_in_reasoning\x18\n" +
 	" \x01(\bH\x04R\x11answerInReasoning\x88\x01\x01\x12:\n" +
-	"\x16developer_instructions\x18\v \x01(\bH\x05R\x15developerInstructions\x88\x01\x01B\b\n" +
+	"\x16developer_instructions\x18\v \x01(\bH\x05R\x15developerInstructions\x88\x01\x01\x122\n" +
+	"\x13reports_cut_as_stop\x18\f \x01(\bH\x06R\x10reportsCutAsStop\x88\x01\x01\x12(\n" +
+	"\x10max_tokens_param\x18\r \x01(\tR\x0emaxTokensParam\x12\x1f\n" +
+	"\vsystem_role\x18\x0e \x01(\tR\n" +
+	"systemRole\x12-\n" +
+	"\x10prompt_cache_key\x18\x0f \x01(\bH\aR\x0epromptCacheKey\x88\x01\x01\x12&\n" +
+	"\fstream_usage\x18\x10 \x01(\bH\bR\vstreamUsage\x88\x01\x01\x12-\n" +
+	"\x12unsupported_params\x18\x11 \x03(\tR\x11unsupportedParamsB\b\n" +
 	"\x06_toolsB\t\n" +
 	"\a_visionB\f\n" +
 	"\n" +
 	"_reasoningB\x11\n" +
 	"\x0f_prompt_cachingB\x16\n" +
 	"\x14_answer_in_reasoningB\x19\n" +
-	"\x17_developer_instructionsJ\x04\b\a\x10\bR\x06family\")\n" +
+	"\x17_developer_instructionsB\x16\n" +
+	"\x14_reports_cut_as_stopB\x13\n" +
+	"\x11_prompt_cache_keyB\x0f\n" +
+	"\r_stream_usageJ\x04\b\a\x10\bR\x06family\")\n" +
 	"\rLimitsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"T\n" +
 	"\x0eLimitsResponse\x122\n" +
@@ -5160,84 +5243,86 @@ var file_icebath_provider_v1_provider_proto_depIdxs = []int32{
 	2,  // 8: icebath.provider.v1.ListResponse.providers:type_name -> icebath.provider.v1.Provider
 	3,  // 9: icebath.provider.v1.SpecsResponse.specs:type_name -> icebath.provider.v1.Spec
 	10, // 10: icebath.provider.v1.ModelsResponse.details:type_name -> icebath.provider.v1.Model
-	13, // 11: icebath.provider.v1.GuardResponse.warnings:type_name -> icebath.provider.v1.ModelWarning
-	20, // 12: icebath.provider.v1.UsageResponse.usage:type_name -> icebath.provider.v1.AccountUsage
-	67, // 13: icebath.provider.v1.AccountUsage.fetched:type_name -> google.protobuf.Timestamp
-	21, // 14: icebath.provider.v1.AccountUsage.windows:type_name -> icebath.provider.v1.UsageWindow
-	67, // 15: icebath.provider.v1.UsageWindow.resets:type_name -> google.protobuf.Timestamp
-	2,  // 16: icebath.provider.v1.AddResponse.provider:type_name -> icebath.provider.v1.Provider
-	2,  // 17: icebath.provider.v1.RenameResponse.provider:type_name -> icebath.provider.v1.Provider
-	2,  // 18: icebath.provider.v1.SetAddressResponse.provider:type_name -> icebath.provider.v1.Provider
-	66, // 19: icebath.provider.v1.ConnectRequest.fields:type_name -> icebath.provider.v1.ConnectRequest.FieldsEntry
-	1,  // 20: icebath.provider.v1.ConnectResponse.account:type_name -> icebath.provider.v1.Account
-	42, // 21: icebath.provider.v1.LimitsResponse.limits:type_name -> icebath.provider.v1.Limit
-	42, // 22: icebath.provider.v1.SetLimitRequest.limit:type_name -> icebath.provider.v1.Limit
-	42, // 23: icebath.provider.v1.SetLimitResponse.limit:type_name -> icebath.provider.v1.Limit
-	1,  // 24: icebath.provider.v1.RenewResponse.account:type_name -> icebath.provider.v1.Account
-	1,  // 25: icebath.provider.v1.RenameAccountResponse.account:type_name -> icebath.provider.v1.Account
-	61, // 26: icebath.provider.v1.StatusResponse.details:type_name -> icebath.provider.v1.Detail
-	1,  // 27: icebath.provider.v1.KeepKeyResponse.account:type_name -> icebath.provider.v1.Account
-	4,  // 28: icebath.provider.v1.ProviderService.List:input_type -> icebath.provider.v1.ListRequest
-	6,  // 29: icebath.provider.v1.ProviderService.Specs:input_type -> icebath.provider.v1.SpecsRequest
-	8,  // 30: icebath.provider.v1.ProviderService.Models:input_type -> icebath.provider.v1.ModelsRequest
-	11, // 31: icebath.provider.v1.ProviderService.Guard:input_type -> icebath.provider.v1.GuardRequest
-	14, // 32: icebath.provider.v1.ProviderService.Allow:input_type -> icebath.provider.v1.AllowRequest
-	16, // 33: icebath.provider.v1.ProviderService.SetPrimary:input_type -> icebath.provider.v1.SetPrimaryRequest
-	22, // 34: icebath.provider.v1.ProviderService.Add:input_type -> icebath.provider.v1.AddRequest
-	24, // 35: icebath.provider.v1.ProviderService.Remove:input_type -> icebath.provider.v1.RemoveRequest
-	26, // 36: icebath.provider.v1.ProviderService.Rename:input_type -> icebath.provider.v1.RenameRequest
-	28, // 37: icebath.provider.v1.ProviderService.SetAddress:input_type -> icebath.provider.v1.SetAddressRequest
-	30, // 38: icebath.provider.v1.ProviderService.Connect:input_type -> icebath.provider.v1.ConnectRequest
-	32, // 39: icebath.provider.v1.ProviderService.RemoveAccount:input_type -> icebath.provider.v1.RemoveAccountRequest
-	49, // 40: icebath.provider.v1.ProviderService.UseAccount:input_type -> icebath.provider.v1.UseAccountRequest
-	34, // 41: icebath.provider.v1.ProviderService.SetTurns:input_type -> icebath.provider.v1.SetTurnsRequest
-	36, // 42: icebath.provider.v1.ProviderService.SetOutside:input_type -> icebath.provider.v1.SetOutsideRequest
-	38, // 43: icebath.provider.v1.ProviderService.SetOffered:input_type -> icebath.provider.v1.SetOfferedRequest
-	40, // 44: icebath.provider.v1.ProviderService.SetEnabled:input_type -> icebath.provider.v1.SetEnabledRequest
-	43, // 45: icebath.provider.v1.ProviderService.Limits:input_type -> icebath.provider.v1.LimitsRequest
-	45, // 46: icebath.provider.v1.ProviderService.SetLimit:input_type -> icebath.provider.v1.SetLimitRequest
-	47, // 47: icebath.provider.v1.ProviderService.RemoveLimit:input_type -> icebath.provider.v1.RemoveLimitRequest
-	18, // 48: icebath.provider.v1.ProviderService.Usage:input_type -> icebath.provider.v1.UsageRequest
-	51, // 49: icebath.provider.v1.ProviderService.Renew:input_type -> icebath.provider.v1.RenewRequest
-	53, // 50: icebath.provider.v1.ProviderService.Reset:input_type -> icebath.provider.v1.ResetRequest
-	55, // 51: icebath.provider.v1.ProviderService.MoveAccount:input_type -> icebath.provider.v1.MoveAccountRequest
-	57, // 52: icebath.provider.v1.ProviderService.RenameAccount:input_type -> icebath.provider.v1.RenameAccountRequest
-	59, // 53: icebath.provider.v1.ProviderService.Status:input_type -> icebath.provider.v1.StatusRequest
-	62, // 54: icebath.provider.v1.ProviderService.KeepKey:input_type -> icebath.provider.v1.KeepKeyRequest
-	64, // 55: icebath.provider.v1.ProviderService.SignOut:input_type -> icebath.provider.v1.SignOutRequest
-	5,  // 56: icebath.provider.v1.ProviderService.List:output_type -> icebath.provider.v1.ListResponse
-	7,  // 57: icebath.provider.v1.ProviderService.Specs:output_type -> icebath.provider.v1.SpecsResponse
-	9,  // 58: icebath.provider.v1.ProviderService.Models:output_type -> icebath.provider.v1.ModelsResponse
-	12, // 59: icebath.provider.v1.ProviderService.Guard:output_type -> icebath.provider.v1.GuardResponse
-	15, // 60: icebath.provider.v1.ProviderService.Allow:output_type -> icebath.provider.v1.AllowResponse
-	17, // 61: icebath.provider.v1.ProviderService.SetPrimary:output_type -> icebath.provider.v1.SetPrimaryResponse
-	23, // 62: icebath.provider.v1.ProviderService.Add:output_type -> icebath.provider.v1.AddResponse
-	25, // 63: icebath.provider.v1.ProviderService.Remove:output_type -> icebath.provider.v1.RemoveResponse
-	27, // 64: icebath.provider.v1.ProviderService.Rename:output_type -> icebath.provider.v1.RenameResponse
-	29, // 65: icebath.provider.v1.ProviderService.SetAddress:output_type -> icebath.provider.v1.SetAddressResponse
-	31, // 66: icebath.provider.v1.ProviderService.Connect:output_type -> icebath.provider.v1.ConnectResponse
-	33, // 67: icebath.provider.v1.ProviderService.RemoveAccount:output_type -> icebath.provider.v1.RemoveAccountResponse
-	50, // 68: icebath.provider.v1.ProviderService.UseAccount:output_type -> icebath.provider.v1.UseAccountResponse
-	35, // 69: icebath.provider.v1.ProviderService.SetTurns:output_type -> icebath.provider.v1.SetTurnsResponse
-	37, // 70: icebath.provider.v1.ProviderService.SetOutside:output_type -> icebath.provider.v1.SetOutsideResponse
-	39, // 71: icebath.provider.v1.ProviderService.SetOffered:output_type -> icebath.provider.v1.SetOfferedResponse
-	41, // 72: icebath.provider.v1.ProviderService.SetEnabled:output_type -> icebath.provider.v1.SetEnabledResponse
-	44, // 73: icebath.provider.v1.ProviderService.Limits:output_type -> icebath.provider.v1.LimitsResponse
-	46, // 74: icebath.provider.v1.ProviderService.SetLimit:output_type -> icebath.provider.v1.SetLimitResponse
-	48, // 75: icebath.provider.v1.ProviderService.RemoveLimit:output_type -> icebath.provider.v1.RemoveLimitResponse
-	19, // 76: icebath.provider.v1.ProviderService.Usage:output_type -> icebath.provider.v1.UsageResponse
-	52, // 77: icebath.provider.v1.ProviderService.Renew:output_type -> icebath.provider.v1.RenewResponse
-	54, // 78: icebath.provider.v1.ProviderService.Reset:output_type -> icebath.provider.v1.ResetResponse
-	56, // 79: icebath.provider.v1.ProviderService.MoveAccount:output_type -> icebath.provider.v1.MoveAccountResponse
-	58, // 80: icebath.provider.v1.ProviderService.RenameAccount:output_type -> icebath.provider.v1.RenameAccountResponse
-	60, // 81: icebath.provider.v1.ProviderService.Status:output_type -> icebath.provider.v1.StatusResponse
-	63, // 82: icebath.provider.v1.ProviderService.KeepKey:output_type -> icebath.provider.v1.KeepKeyResponse
-	65, // 83: icebath.provider.v1.ProviderService.SignOut:output_type -> icebath.provider.v1.SignOutResponse
-	56, // [56:84] is the sub-list for method output_type
-	28, // [28:56] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	67, // 11: icebath.provider.v1.ModelsResponse.account_limited_until:type_name -> google.protobuf.Timestamp
+	67, // 12: icebath.provider.v1.Model.limited_until:type_name -> google.protobuf.Timestamp
+	13, // 13: icebath.provider.v1.GuardResponse.warnings:type_name -> icebath.provider.v1.ModelWarning
+	20, // 14: icebath.provider.v1.UsageResponse.usage:type_name -> icebath.provider.v1.AccountUsage
+	67, // 15: icebath.provider.v1.AccountUsage.fetched:type_name -> google.protobuf.Timestamp
+	21, // 16: icebath.provider.v1.AccountUsage.windows:type_name -> icebath.provider.v1.UsageWindow
+	67, // 17: icebath.provider.v1.UsageWindow.resets:type_name -> google.protobuf.Timestamp
+	2,  // 18: icebath.provider.v1.AddResponse.provider:type_name -> icebath.provider.v1.Provider
+	2,  // 19: icebath.provider.v1.RenameResponse.provider:type_name -> icebath.provider.v1.Provider
+	2,  // 20: icebath.provider.v1.SetAddressResponse.provider:type_name -> icebath.provider.v1.Provider
+	66, // 21: icebath.provider.v1.ConnectRequest.fields:type_name -> icebath.provider.v1.ConnectRequest.FieldsEntry
+	1,  // 22: icebath.provider.v1.ConnectResponse.account:type_name -> icebath.provider.v1.Account
+	42, // 23: icebath.provider.v1.LimitsResponse.limits:type_name -> icebath.provider.v1.Limit
+	42, // 24: icebath.provider.v1.SetLimitRequest.limit:type_name -> icebath.provider.v1.Limit
+	42, // 25: icebath.provider.v1.SetLimitResponse.limit:type_name -> icebath.provider.v1.Limit
+	1,  // 26: icebath.provider.v1.RenewResponse.account:type_name -> icebath.provider.v1.Account
+	1,  // 27: icebath.provider.v1.RenameAccountResponse.account:type_name -> icebath.provider.v1.Account
+	61, // 28: icebath.provider.v1.StatusResponse.details:type_name -> icebath.provider.v1.Detail
+	1,  // 29: icebath.provider.v1.KeepKeyResponse.account:type_name -> icebath.provider.v1.Account
+	4,  // 30: icebath.provider.v1.ProviderService.List:input_type -> icebath.provider.v1.ListRequest
+	6,  // 31: icebath.provider.v1.ProviderService.Specs:input_type -> icebath.provider.v1.SpecsRequest
+	8,  // 32: icebath.provider.v1.ProviderService.Models:input_type -> icebath.provider.v1.ModelsRequest
+	11, // 33: icebath.provider.v1.ProviderService.Guard:input_type -> icebath.provider.v1.GuardRequest
+	14, // 34: icebath.provider.v1.ProviderService.Allow:input_type -> icebath.provider.v1.AllowRequest
+	16, // 35: icebath.provider.v1.ProviderService.SetPrimary:input_type -> icebath.provider.v1.SetPrimaryRequest
+	22, // 36: icebath.provider.v1.ProviderService.Add:input_type -> icebath.provider.v1.AddRequest
+	24, // 37: icebath.provider.v1.ProviderService.Remove:input_type -> icebath.provider.v1.RemoveRequest
+	26, // 38: icebath.provider.v1.ProviderService.Rename:input_type -> icebath.provider.v1.RenameRequest
+	28, // 39: icebath.provider.v1.ProviderService.SetAddress:input_type -> icebath.provider.v1.SetAddressRequest
+	30, // 40: icebath.provider.v1.ProviderService.Connect:input_type -> icebath.provider.v1.ConnectRequest
+	32, // 41: icebath.provider.v1.ProviderService.RemoveAccount:input_type -> icebath.provider.v1.RemoveAccountRequest
+	49, // 42: icebath.provider.v1.ProviderService.UseAccount:input_type -> icebath.provider.v1.UseAccountRequest
+	34, // 43: icebath.provider.v1.ProviderService.SetTurns:input_type -> icebath.provider.v1.SetTurnsRequest
+	36, // 44: icebath.provider.v1.ProviderService.SetOutside:input_type -> icebath.provider.v1.SetOutsideRequest
+	38, // 45: icebath.provider.v1.ProviderService.SetOffered:input_type -> icebath.provider.v1.SetOfferedRequest
+	40, // 46: icebath.provider.v1.ProviderService.SetEnabled:input_type -> icebath.provider.v1.SetEnabledRequest
+	43, // 47: icebath.provider.v1.ProviderService.Limits:input_type -> icebath.provider.v1.LimitsRequest
+	45, // 48: icebath.provider.v1.ProviderService.SetLimit:input_type -> icebath.provider.v1.SetLimitRequest
+	47, // 49: icebath.provider.v1.ProviderService.RemoveLimit:input_type -> icebath.provider.v1.RemoveLimitRequest
+	18, // 50: icebath.provider.v1.ProviderService.Usage:input_type -> icebath.provider.v1.UsageRequest
+	51, // 51: icebath.provider.v1.ProviderService.Renew:input_type -> icebath.provider.v1.RenewRequest
+	53, // 52: icebath.provider.v1.ProviderService.Reset:input_type -> icebath.provider.v1.ResetRequest
+	55, // 53: icebath.provider.v1.ProviderService.MoveAccount:input_type -> icebath.provider.v1.MoveAccountRequest
+	57, // 54: icebath.provider.v1.ProviderService.RenameAccount:input_type -> icebath.provider.v1.RenameAccountRequest
+	59, // 55: icebath.provider.v1.ProviderService.Status:input_type -> icebath.provider.v1.StatusRequest
+	62, // 56: icebath.provider.v1.ProviderService.KeepKey:input_type -> icebath.provider.v1.KeepKeyRequest
+	64, // 57: icebath.provider.v1.ProviderService.SignOut:input_type -> icebath.provider.v1.SignOutRequest
+	5,  // 58: icebath.provider.v1.ProviderService.List:output_type -> icebath.provider.v1.ListResponse
+	7,  // 59: icebath.provider.v1.ProviderService.Specs:output_type -> icebath.provider.v1.SpecsResponse
+	9,  // 60: icebath.provider.v1.ProviderService.Models:output_type -> icebath.provider.v1.ModelsResponse
+	12, // 61: icebath.provider.v1.ProviderService.Guard:output_type -> icebath.provider.v1.GuardResponse
+	15, // 62: icebath.provider.v1.ProviderService.Allow:output_type -> icebath.provider.v1.AllowResponse
+	17, // 63: icebath.provider.v1.ProviderService.SetPrimary:output_type -> icebath.provider.v1.SetPrimaryResponse
+	23, // 64: icebath.provider.v1.ProviderService.Add:output_type -> icebath.provider.v1.AddResponse
+	25, // 65: icebath.provider.v1.ProviderService.Remove:output_type -> icebath.provider.v1.RemoveResponse
+	27, // 66: icebath.provider.v1.ProviderService.Rename:output_type -> icebath.provider.v1.RenameResponse
+	29, // 67: icebath.provider.v1.ProviderService.SetAddress:output_type -> icebath.provider.v1.SetAddressResponse
+	31, // 68: icebath.provider.v1.ProviderService.Connect:output_type -> icebath.provider.v1.ConnectResponse
+	33, // 69: icebath.provider.v1.ProviderService.RemoveAccount:output_type -> icebath.provider.v1.RemoveAccountResponse
+	50, // 70: icebath.provider.v1.ProviderService.UseAccount:output_type -> icebath.provider.v1.UseAccountResponse
+	35, // 71: icebath.provider.v1.ProviderService.SetTurns:output_type -> icebath.provider.v1.SetTurnsResponse
+	37, // 72: icebath.provider.v1.ProviderService.SetOutside:output_type -> icebath.provider.v1.SetOutsideResponse
+	39, // 73: icebath.provider.v1.ProviderService.SetOffered:output_type -> icebath.provider.v1.SetOfferedResponse
+	41, // 74: icebath.provider.v1.ProviderService.SetEnabled:output_type -> icebath.provider.v1.SetEnabledResponse
+	44, // 75: icebath.provider.v1.ProviderService.Limits:output_type -> icebath.provider.v1.LimitsResponse
+	46, // 76: icebath.provider.v1.ProviderService.SetLimit:output_type -> icebath.provider.v1.SetLimitResponse
+	48, // 77: icebath.provider.v1.ProviderService.RemoveLimit:output_type -> icebath.provider.v1.RemoveLimitResponse
+	19, // 78: icebath.provider.v1.ProviderService.Usage:output_type -> icebath.provider.v1.UsageResponse
+	52, // 79: icebath.provider.v1.ProviderService.Renew:output_type -> icebath.provider.v1.RenewResponse
+	54, // 80: icebath.provider.v1.ProviderService.Reset:output_type -> icebath.provider.v1.ResetResponse
+	56, // 81: icebath.provider.v1.ProviderService.MoveAccount:output_type -> icebath.provider.v1.MoveAccountResponse
+	58, // 82: icebath.provider.v1.ProviderService.RenameAccount:output_type -> icebath.provider.v1.RenameAccountResponse
+	60, // 83: icebath.provider.v1.ProviderService.Status:output_type -> icebath.provider.v1.StatusResponse
+	63, // 84: icebath.provider.v1.ProviderService.KeepKey:output_type -> icebath.provider.v1.KeepKeyResponse
+	65, // 85: icebath.provider.v1.ProviderService.SignOut:output_type -> icebath.provider.v1.SignOutResponse
+	58, // [58:86] is the sub-list for method output_type
+	30, // [30:58] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_icebath_provider_v1_provider_proto_init() }

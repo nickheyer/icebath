@@ -220,11 +220,14 @@ func target(account credentials.Account, project string) (string, string) {
 		strings.TrimSpace(account.Provider.Settings.GetString(vertexconfig.Region))
 }
 
-// Address of the OpenAI compatible Vertex API of a project and region, the bare host for the global region
+// Address of the OpenAI compatible Vertex API of a project and region: the bare host for the global region, the multi-region host for us and eu
 func BaseURL(project, region string) string {
 	host := region + "-aiplatform.googleapis.com"
-	if region == "global" {
+	switch region {
+	case "global":
 		host = "aiplatform.googleapis.com"
+	case "us", "eu":
+		host = "aiplatform." + region + ".rep.googleapis.com"
 	}
 	return fmt.Sprintf("https://%s/v1beta1/projects/%s/locations/%s/endpoints/openapi", host, project, region)
 }

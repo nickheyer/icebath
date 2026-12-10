@@ -272,7 +272,8 @@ func exportDump(path string, forwarded []string) string {
 		extra = " " + strs.Quote(forwarded...)
 	}
 	return "{ ( unset ${!ICEBATH_SESSION_*} ${!ICEBATH_CRON_AUTO_DELIVER_*} AI_AGENT ICEBATH_AGENT ICEBATH_DELEGATED_CHILD_CONTEXT " +
-		"ICEBATH_CRON_SESSION ${!ICEBATH_RPC_*} ICEBATH_KERNEL_DIR ICEBATH_UI_SESSION_ID" + extra + " 2>/dev/null; export -p; ) || true; } > " + path
+		"ICEBATH_CRON_SESSION ${!ICEBATH_RPC_*} ICEBATH_KERNEL_DIR ICEBATH_UI_SESSION_ID " + LineageEnv + extra + " 2>/dev/null; export -p; ) || true; } > " +
+		path
 }
 
 // Names the backend handed commands itself so far, those it hands now added, sorted

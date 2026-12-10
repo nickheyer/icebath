@@ -49,7 +49,7 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 	case r.subagent() != nil:
 		return tools.Reply{}, Unanswerable("The session belongs to a subagent, and questions can't be answered in a subagent session.")
 	case !a.approvals.Answerable(approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(),
-		Started: started, Fork: forkContext(ctx)}):
+		Launched: r.launched.Load(), Started: started, Fork: forkContext(ctx)}):
 		return tools.Reply{}, Unanswerable("The session runs with nobody to answer it, such as a scheduled job, so nobody answers questions in it.")
 	}
 	// The chat app the session talks to follows it, so the questions reach it outside a reply too
@@ -102,14 +102,15 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	settings := a.settings(r)
 	env := &tools.Env{Cwd: cmp.Or(cwd, session.GetDirectory()), Config: settings, OneShot: r.oneshot, Client: r.shell(),
 		Platform: platformOf(session), Peer: session.GetPeer()}
+	env.Worked = a.worked(r, env.Cwd)
 	if a.terminal != nil {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
 	}
 	r.mu.Lock()
 	started, asker, viewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
-	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(), Started: started,
-		Asker: asker, Viewer: viewer, Viewing: r.viewed, Fork: forkContext(ctx)}
+	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(), Launched: r.launched.Load(),
+		Started: started, Asker: asker, Viewer: viewer, Viewing: r.viewed, Fork: forkContext(ctx)}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
 		return a.questioned(ctx, r, questions, from, 0)
 	}
@@ -118,18 +119,10 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 		env.Notify = func(notice tools.Notice) error { return a.deliver(r, notice) }
 	}
 	if c := r.subagent(); c != nil {
-		// A subagent's session answers what it would ask as the subagent's own calls are answered: a background subagent holding a lease on
-		// the session that delegated asks in that session's windows and chats, any other answers by the delegation settings, and nobody is
-		// asked in the subagent's own session. It asks as the session at the top of its tree runs: on its surface, and as a run of one query
-		// when that session is one
-		env.Platform, env.Delegated, env.Clarify = c.platform, c.delegated(), nil
-		asking.Source, asking.Finite = c.platform, c.root().finite.Load()
-		asking.Started, asking.Asker = c.origin.now()
-		if !c.approve && c.lease != nil {
-			asking.Session, asking.Lease = c.owner, c.lease
-		} else {
-			asking.Answer = c.answer
-		}
+		// A subagent's session works for the session that delegated, as the subagent's own calls do (turn.go): its surface and chat app, its
+		// background news to the parent as the settings allow, nobody asked its questions, its approvals put where its parent's go
+		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
+		c.asks(&asking)
 	}
 	if _, route, err := a.current(r); err == nil {
 		env.Aux = a.helpers(r, settings, route)
@@ -325,9 +318,12 @@ func (r *record) spawned(by, id string) (Spawned, bool) {
 	return out, true
 }
 
-// Waits until the subagent by started in the session ended or the context did, then gives it as it stands
+// Waits until the subagent by started in the session ended, the context did or icebath closes, then gives it as it stands. It looks again
+// each time the end of a background delegation is written, never on a timer
 func (a *Agent) Await(ctx context.Context, session, by, id string) (Spawned, error) {
 	for {
+		// The signal is taken before the look, so an end written between the two still wakes the wait
+		changed := a.async.changes()
 		s, err := a.Subagent(session, by, id)
 		if err != nil || s.Done {
 			return s, err
@@ -335,13 +331,12 @@ func (a *Agent) Await(ctx context.Context, session, by, id string) (Spawned, err
 		select {
 		case <-ctx.Done():
 			return s, nil
-		case <-time.After(subagentWait):
+		case <-a.ctx.Done():
+			return s, nil
+		case <-changed:
 		}
 	}
 }
-
-// How often a wait for a subagent looks whether it ended
-const subagentWait = 500 * time.Millisecond
 
 // Sends guidance to the subagent by started in the session, which it reads at its next step. Why it was not taken when it was not
 func (a *Agent) SteerSubagent(session, by, id, text string) (bool, string) {

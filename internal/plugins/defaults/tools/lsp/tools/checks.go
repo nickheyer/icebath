@@ -28,7 +28,7 @@ func inlineWait(started time.Time) time.Duration {
 	return max(0, min(inlineGrace, time.Until(started.Add(writeBudget))))
 }
 
-// A note not yet delivered, with the text before the edit its verdict was diffed against
+// An undelivered note, with the text before the edit its verdict was diffed against
 type carried struct {
 	text   string
 	before *string
@@ -64,9 +64,11 @@ func (f *inflight) finished() bool {
 	}
 }
 
-// The verdict of a file last judged, by the digest of the text
+// The verdict of a file last judged, by the server that gave it and the digest of the text. Another checker's findings never match this
+// one's, so a verdict is recalled only for the server that gave it
 type verdict struct {
 	path   string
+	server string
 	digest string
 	diags  []diagnostic
 }
@@ -91,14 +93,14 @@ func digest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Keeps the verdict on a text as the newest, the oldest let go past the cap
-func (c *checks) remember(path, text string, diags []diagnostic) {
+// Keeps the server's verdict on a text as the newest, the oldest let go past the cap
+func (c *checks) remember(path, server, text string, diags []diagnostic) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.index[path]; ok {
 		c.verdicts.Remove(e)
 	}
-	c.index[path] = c.verdicts.PushBack(&verdict{path, digest(text), append([]diagnostic{}, diags...)})
+	c.index[path] = c.verdicts.PushBack(&verdict{path, server, digest(text), append([]diagnostic{}, diags...)})
 	for c.verdicts.Len() > verdictCap {
 		front := c.verdicts.Front()
 		delete(c.index, front.Value.(*verdict).path)
@@ -106,8 +108,8 @@ func (c *checks) remember(path, text string, diags []diagnostic) {
 	}
 }
 
-// Verdict kept on exactly this text, false when the one kept judged another
-func (c *checks) recall(path, text string) ([]diagnostic, bool) {
+// Verdict the server gave on exactly this text, false when the one kept is another server's or judged another text
+func (c *checks) recall(path, server, text string) ([]diagnostic, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.index[path]
@@ -115,7 +117,7 @@ func (c *checks) recall(path, text string) ([]diagnostic, bool) {
 		return nil, false
 	}
 	v := e.Value.(*verdict)
-	if v.digest != digest(text) {
+	if v.server != server || v.digest != digest(text) {
 		return nil, false
 	}
 	return append([]diagnostic{}, v.diags...), true
@@ -266,8 +268,10 @@ func (s *service) serialized(ctx context.Context, abs string, before, after *str
 		diags []diagnostic
 		ok    bool
 	}
+	// The server serving this check, which a failure marks rather than a fallback
+	used := s.serverFor(abs)
 	v, cerr := within(ctx, 2*budget+spawnCeiling, func(ctx context.Context) (outcome, error) {
-		d, ok, err := s.run(ctx, abs, baseline, after, budget)
+		d, ok, err := s.run(ctx, abs, baseline, after, budget, &used)
 		return outcome{d, ok}, err
 	})
 	if cerr != nil {
@@ -275,7 +279,7 @@ func (s *service) serialized(ctx context.Context, abs string, before, after *str
 			return nil, cerr
 		}
 		s.m.logf(zerolog.DebugLevel, "LSP edit check failed for %s: %s", abs, cerr)
-		s.breakFor(abs, cerr)
+		s.breakFor(abs, used, cerr)
 		v = outcome{}
 	}
 	switch {
@@ -295,17 +299,15 @@ func (s *service) serialized(ctx context.Context, abs string, before, after *str
 	return res, nil
 }
 
-// Verdict on the edit's own text, then, when it has diagnostics, the verdict on the text before it to leave out what was there already
-func (s *service) run(ctx context.Context, abs string, before, after *string, budget time.Duration) ([]diagnostic, bool, error) {
-	c, err := s.client(ctx, abs)
-	if err != nil || c == nil {
+// Verdict on the edit's own text, then, when it has diagnostics, the verdict on the text before it to leave out what was there already. Used
+// is the server the check starts with, and becomes the one whose client it got, so a failure from then on is that server's
+func (s *service) run(ctx context.Context, abs string, before, after *string, budget time.Duration, used **server) ([]diagnostic, bool, error) {
+	c, srv, err := s.client(ctx, abs, *used)
+	*used = srv
+	if err != nil || c == nil || srv == nil {
 		return nil, false, err
 	}
-	srv := s.serverFor(abs)
-	id := "lsp"
-	if srv != nil {
-		id = srv.id
-	}
+	id := srv.id
 	language := srv.languageFor(abs)
 	pulls := c.syncs()
 	_, opened := c.synced(abs)
@@ -318,6 +320,8 @@ func (s *service) run(ctx context.Context, abs string, before, after *string, bu
 		if err != nil {
 			return nil, false, err
 		}
+		// The text the seed is a verdict on, as the server holds it
+		seedText, seedSynced := c.synced(abs)
 		var seed []diagnostic
 		seeded := false
 		if version == 0 {
@@ -330,10 +334,14 @@ func (s *service) run(ctx context.Context, abs string, before, after *string, bu
 				return nil, false, err
 			}
 			s.touch(c)
-			return s.report(id, abs, seed, seeded)
+			diagnosed := after
+			if seedSynced {
+				diagnosed = &seedText
+			}
+			return s.report(id, abs, dropMixinSelf(abs, diagnosed, seed), seeded)
 		}
 		if seeded {
-			s.checks.remember(abs, *before, seed)
+			s.checks.remember(abs, id, *before, seed)
 		}
 	}
 	version, err := c.openFile(ctx, abs, language, after)
@@ -357,7 +365,7 @@ func (s *service) run(ctx context.Context, abs string, before, after *string, bu
 	synced, hasSynced := c.synced(abs)
 	judged := diags
 	if len(diags) > 0 && before != nil && hasSynced {
-		baseline, cached := s.checks.recall(abs, *before)
+		baseline, cached := s.checks.recall(abs, id, *before)
 		if !cached {
 			baseline = []diagnostic{}
 			baseVersion, err := c.openFile(ctx, abs, language, before)
@@ -374,13 +382,15 @@ func (s *service) run(ctx context.Context, abs string, before, after *string, bu
 		}
 		diags = without(diags, shifted(baseline, lineShift(*before, synced)))
 	}
+	var diagnosed *string
 	if hasSynced {
-		s.checks.remember(abs, synced, judged)
+		s.checks.remember(abs, id, synced, judged)
+		diagnosed = &synced
 	}
 	if err := s.resync(ctx, c, abs, language); err != nil {
 		return nil, false, err
 	}
-	return s.report(id, abs, diags, true)
+	return s.report(id, abs, dropMixinSelf(abs, diagnosed, diags), true)
 }
 
 // Leaves the server holding the newest text written to the file, read from disk when not known

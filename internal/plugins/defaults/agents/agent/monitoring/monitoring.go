@@ -40,6 +40,7 @@ func Register(registry *monitoring.Registry, cfg *config.Config, agent *server.A
 	speeding(registry, agent)
 	switching(registry, agent)
 	blanking(registry, agent)
+	diverging(registry, agent)
 	agent.Nudging(func(n server.Nudged) {
 		if host := registry.Host(); host != nil {
 			host.Tell(monitoring.Event{Name: nudged, Labels: map[string]string{"profile": n.Profile, "kind": n.Kind}})

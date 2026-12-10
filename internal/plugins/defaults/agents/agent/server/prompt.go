@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -26,7 +27,8 @@ import (
 // System prompt a session sends, built on its first turn and kept, so a provider's prompt cache holds it whole from turn to turn, until
 // what it was built for changes or it is refreshed
 type system struct {
-	// What it was built for: the profile, the provider and model, the directory, the surface, the posture and the tools
+	// What it was built for: the profile, the provider and model, the directory, the posture, the tools, the skills and the settings that
+	// gate its guidance
 	key  string
 	text string
 	// Start of the text that stays the same from session to session, which a provider caching in blocks caches on its own
@@ -37,6 +39,11 @@ type system struct {
 	prefill []*sessionsv1.Message
 	// Count of prompt refreshes of the session it was built under. A higher one builds it again
 	epoch int64
+	// Surface it was built on, whose hints and Platform line it carries. A session taken up on another surface keeps it and is told of the
+	// switch with its next message (surface.go)
+	surface string
+	// The store holds it with its record. One the store did not take is stored again on the next turn
+	saved bool
 }
 
 // What the prompt of a turn is shaped by besides the model and the tools: the surface the session is shown on and the coding focus, and
@@ -50,14 +57,24 @@ type shaping struct {
 // Messages every request of the session starts with: the system prompt and what the chosen personality or the user's own instructions add
 // to it, its Model and Provider lines naming the route a fallback runs on, then the prefill messages
 func (s *system) messages(route, primary provider.Route) []*sessionsv1.Message {
-	text := s.text
+	if text := strings.TrimSpace(s.named(route, primary) + "\n\n" + s.overlay); text != "" {
+		return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_SYSTEM, Text: text}}, s.prefill...)
+	}
+	return s.prefill
+}
+
+// The system prompt as a request on the route sends it before the overlay, its Model and Provider lines naming the route a fallback runs on
+func (s *system) named(route, primary provider.Route) string {
 	if routeKey(route) != routeKey(primary) {
-		text = renamed(text, route)
+		return renamed(s.text, route)
 	}
-	if text = strings.TrimSpace(text + "\n\n" + s.overlay); text == "" {
-		return s.prefill
-	}
-	return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_SYSTEM, Text: text}}, s.prefill...)
+	return s.text
+}
+
+// Start of the system message of a request on the route that the session's own prompt makes up, before what the personality or the
+// user's own instructions add, where a prompt cache splits the prompt (provider.Request.SessionSystem). Empty when the prompt is empty
+func (s *system) session(route, primary provider.Route) string {
+	return strings.TrimSpace(s.named(route, primary))
 }
 
 // System prompt of the session for the turn, built on its first turn, kept and stored, built again once what it was built for changes or
@@ -78,30 +95,93 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	}
 	r.mu.Unlock()
 	store, storeErr := a.store()
+	// The prompt is built again when what it was built for changes, the edit format the model's facts state among it. The surface it is
+	// shown on is not: a session taken up on another surface keeps its prompt and is told of the switch with its next message
+	// (surface.go). The guidance the session's record gates is decided by that record as the prompt is built, so its count of replies
+	// moves no byte of a prompt in hand, and the settings that gate it count here. The session's id counts while the prompt names it
+	passed := ""
+	if settings.GetBool(agentconfig.PassSessionID) {
+		passed = env.SessionID
+	}
+	// The key of a prompt built on the surface. The coding focus turns with the surface as well, so a prompt in hand is keyed with the focus
+	// of the surface it was built on, which a switch alone leaves as it was
+	keys := map[string]string{}
+	keyOn := func(surface string) string {
+		if key, ok := keys[surface]; ok {
+			return key
+		}
+		focus := env.Focus
+		if surface != env.Platform {
+			focus, _ = agentprompt.Focusing(settings, surface, env.Cwd)
+		}
+		keys[surface] = strings.Join([]string{settings.Profile(), env.Provider, env.Kind, env.Model, env.Cwd, passed, fmt.Sprint(focus,
+			env.OneShot, env.IgnoreRules), strings.Join(env.Tools, ","), strings.Join(env.Skills, ","),
+			fmt.Sprint(settings.Get(agentconfig.ToolUseEnforcement), settings.Get(agentconfig.ExecutionGuidance)),
+			fmt.Sprint(env.Facts.Extra[agentprompt.EditFormat])}, "\x00")
+		return keys[surface]
+	}
+	r.mu.Lock()
+	previous := r.system
+	r.mu.Unlock()
+	record := promptRecordOf(session)
+	// The refresh count is read before the prompt is built, so a refresh asked for while it is built is taken on the next turn. One that
+	// can't be read is taken as the count of the prompt in hand, which so stays
+	var epoch int64
+	switch {
+	case previous != nil:
+		epoch = previous.epoch
+	case record != nil:
+		epoch = record.Epoch
+	}
 	if storeErr == nil {
-		if history, err := store.Messages(ctx, session.GetId(), sessions.Model); err == nil {
-			env.Conduct = conduct(history)
+		if asked, err := store.PromptEpoch(ctx, r.sessionID()); err != nil {
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not read whether a refresh of the session's prompt was asked for, so the prompt it holds is used again")
+		} else {
+			epoch = asked
 		}
 	}
-	// The prompt is built again when the sections the session's record turns on change, and when the edit format the model's facts state
-	// changes
-	key := strings.Join([]string{settings.Profile(), env.Provider, env.Kind, env.Model, env.Cwd, env.Platform, fmt.Sprint(env.Focus, env.OneShot,
-		env.IgnoreRules, settings.GetBool(agentconfig.PassSessionID)), strings.Join(env.Tools, ","), strings.Join(env.Skills, ","),
-		agentprompt.Guided(env), fmt.Sprint(env.Facts.Extra[agentprompt.EditFormat])}, "\x00")
-	r.mu.Lock()
-	built := r.system
-	r.mu.Unlock()
-	var epoch int64
-	if storeErr == nil {
-		epoch, _ = store.PromptEpoch(ctx, r.sessionID())
-	}
+	built := previous
 	if built != nil && built.epoch != epoch {
+		log.Info().Str("session", r.sessionID()).Int64("refresh", epoch).Msg("A refresh of the session's prompt was asked for, so it is built again from the current sources")
 		built = nil
 	}
-	if built == nil && storeErr == nil {
-		built = a.storedPrompt(ctx, store, settings, session, key, epoch, r.shell())
+	// A refresh builds the prompt again from the current sources: the memory and the skills the session keeps for its prompt are read again
+	if previous != nil && previous.epoch != epoch || previous == nil && record != nil && record.Epoch != epoch {
+		a.unkeep(r)
 	}
-	if built == nil || built.key != key {
+	// Whether the session stored a prompt before, so one built now goes on with it rather than starting it. A prompt in hand that a refresh
+	// put aside is the newest the store can hold too
+	stored := record != nil
+	if previous == nil && storeErr == nil {
+		surface := env.Platform
+		if record != nil {
+			surface = record.Surface
+		}
+		if built, stored = a.storedPrompt(ctx, store, settings, r.sessionID(), record, keyOn(surface), epoch, r.shell()); built != nil {
+			r.mu.Lock()
+			r.system = built
+			r.mu.Unlock()
+		}
+	}
+	switch {
+	case built != nil && built.key == keyOn(built.surface):
+		// A prompt in hand that the store did not take is stored again, its bytes as they were sent
+		if !built.saved && storeErr == nil && a.keepPrompt(ctx, store, r.sessionID(), built, env.Tools) {
+			saved := *built
+			saved.saved = true
+			r.mu.Lock()
+			if r.system == built {
+				r.system = &saved
+			}
+			r.mu.Unlock()
+			built = &saved
+		}
+	default:
+		if storeErr == nil {
+			if history, err := store.Messages(ctx, session.GetId(), sessions.Model); err == nil {
+				env.Conduct = conduct(history)
+			}
+		}
 		var notes []string
 		var flagged []prompt.Found
 		env.Note = func(text string) { notes = append(notes, text) }
@@ -115,9 +195,10 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		if err != nil {
 			notes = append(notes, err.Error())
 		}
-		built = &system{key: key, text: prompt.Join(sections), static: prompt.Prefix(sections), prefill: prefill, epoch: epoch}
+		built = &system{key: keyOn(env.Platform), text: prompt.Join(sections), static: prompt.Prefix(sections), prefill: prefill, epoch: epoch,
+			surface: env.Platform}
 		if storeErr == nil {
-			a.keepPrompt(ctx, store, r.sessionID(), built, env.Tools)
+			built.saved = a.keepPrompt(ctx, store, r.sessionID(), built, env.Tools)
 		}
 		r.mu.Lock()
 		r.system = built
@@ -129,8 +210,11 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		for _, found := range flagged {
 			a.prompts.Report(ctx, found)
 		}
-		// A prompt built rather than restored starts the session as its hooks know it
-		a.hooks.Fire(ctx, settings, hooks.SessionStarted{Session: session.GetId(), Model: env.Model, Platform: env.Platform})
+		// The session's first prompt starts it as its hooks know it. One built again, for a refresh, a compaction, another model, folder
+		// or set of tools, goes on with the session
+		if previous == nil && !stored {
+			a.hooks.Fire(ctx, settings, hooks.SessionStarted{Session: session.GetId(), Model: env.Model, Platform: env.Platform})
+		}
 	}
 	turn := *built
 	turn.overlay = agentprompt.Overlay(settings, r.shell())
@@ -140,6 +224,18 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	}
 	env.Note, env.Keep = nil, nil
 	return &turn, env, nil
+}
+
+// Drops the text the session keeps for its prompt that a refresh reads again from the current sources, its memory and its skills, and has
+// the skills index read from the skill folders whatever their versions say. The workspace snapshot of the session's start stays, and so
+// does what tool search keeps for the pinned tool_search, as the pin stays
+func (a *Agent) unkeep(r *run) {
+	r.mu.Lock()
+	maps.DeleteFunc(r.kept, func(name, _ string) bool { return name != tools.KeptSearch && !agentprompt.SessionStart(name) })
+	r.mu.Unlock()
+	if a.skills != nil {
+		a.skills.Forget()
+	}
 }
 
 // What the prompt of a session is built for
@@ -236,9 +332,9 @@ func (a *Agent) Preview(ctx context.Context, settings *config.Config, directory,
 	return env, toolsets, nil
 }
 
-// Lists the personalities outside this app, or sets the one every session of the profile speaks with from its next message on, saying what
-// its row under Agent says
-func (a *Agent) Personality(id, name string) (string, error) {
+// Lists the personalities outside this app, or sets the one this session and new sessions of the profile speak with from the next message
+// on, saying what its row under Agent says
+func (a *Agent) Personality(ctx context.Context, id, name string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
@@ -273,6 +369,10 @@ func (a *Agent) Personality(id, name string) (string, error) {
 	}
 	// The personality of new sessions, as its row under Agent sets it, which every session of the profile takes from its next message
 	if err := a.config.In(r.profileName()).Change(agentconfig.Personality, stored); err != nil {
+		return "", err
+	}
+	// The session holds a personality of its own, so it keeps the one picked as well
+	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.Personality: personality.Name}); err != nil {
 		return "", err
 	}
 	if personality.Name == "" {

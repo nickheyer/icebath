@@ -523,6 +523,7 @@ func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client
 		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: httpx.Roots(cfg.Getenv)},
 		IdleConnTimeout:     90 * time.Second,
+		HTTP2:               httpx.Lively(),
 	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		mu.Lock()

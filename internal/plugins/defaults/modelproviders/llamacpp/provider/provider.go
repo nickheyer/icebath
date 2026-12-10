@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -37,7 +39,23 @@ func (s *specs) Specs() []provider.Spec {
 		Shape:              shape,
 		Prepare:            s.engine.Prepare,
 		RejectionHint:      hint,
+		ProgressStream:     true,
+		TemplateCount:      true,
+		ImageTypes:         []string{"image/png", "image/jpeg"},
+		Evicts:             s.evicts,
 	}}
+}
+
+// evicts returns the model idle timeout of the server icebath runs plus two sweeps of its supervisor, zero for a server a user runs
+func (s *specs) evicts(_ *config.Config, route provider.Route) time.Duration {
+	if !s.engine.Managed(route.BaseURL) {
+		return 0
+	}
+	unload := s.engine.IdleUnload()
+	if unload <= 0 {
+		return 0
+	}
+	return unload + 2*engine.SweepEvery
 }
 
 // effortField is the field where llama.cpp gives a chat template the requested effort, and where a refusal to take that effort is kept.

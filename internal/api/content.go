@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,11 +12,13 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/mediacache"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools/document"
@@ -170,6 +173,24 @@ func dataURL(address string) ([]byte, string, bool) {
 	return data, strings.ToLower(strings.TrimSpace(kind)), true
 }
 
+// The image as a model is handed it: as it is, sent as the type its bytes say, when every vision API reads that type, otherwise its
+// first frame converted to PNG. An error for bytes that are no image icebath reads, an SVG drawing included
+func handed(data []byte, kind string) (*sessionsv1.Media, error) {
+	sniffed := images.Sniff(data)
+	if slices.Contains(images.Universal, sniffed) {
+		return &sessionsv1.Media{MimeType: sniffed, Data: data}, nil
+	}
+	converted, err := images.PNG(data, cmp.Or(sniffed, kind))
+	if _, bomb := errors.AsType[*images.Bomb](err); bomb {
+		return nil, unreadable("image_too_large", "An image of the message has more pixels than icebath reads. Send a smaller image.")
+	}
+	if err != nil {
+		return nil, unreadable("unsupported_content_type", "An image of the message is no image a model can be handed. Send a PNG, "+
+			"JPEG, GIF, WebP, BMP, TIFF, HEIC, AVIF or ICO image.")
+	}
+	return &sessionsv1.Media{MimeType: "image/png", Data: converted}, nil
+}
+
 // Reads what an address serves, where it leads to no private network: its bytes and the media type it was served as
 func (a *API) remote(ctx context.Context, cfg *config.Config, address string) ([]byte, string, error) {
 	if !web.SafeURL(cfg, address) {
@@ -221,23 +242,27 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 	switch {
 	case strings.HasPrefix(lowered, "data:"):
 		data, kind, ok := dataURL(address)
+		if ok && !strings.HasPrefix(kind, "image/") {
+			kind = images.Sniff(data)
+		}
 		if !ok || !strings.HasPrefix(kind, "image/") || len(data) == 0 {
 			return nil, unreadable("unsupported_content_type",
 				"An image part's data URL has no base64 image. Send one as data:image/...;base64,...")
 		}
-		return &sessionsv1.Media{MimeType: kind, Data: data}, nil
+		return handed(data, kind)
 	case strings.HasPrefix(lowered, "http://"), strings.HasPrefix(lowered, "https://"):
 		data, kind, err := a.remote(ctx, cfg, address)
 		if err != nil {
 			return nil, err
 		}
 		if !strings.HasPrefix(kind, "image/") {
-			kind, _, _ = mime.ParseMediaType(http.DetectContentType(data))
+			detected, _, _ := mime.ParseMediaType(http.DetectContentType(data))
+			kind = cmp.Or(images.Sniff(data), detected)
 		}
 		if !strings.HasPrefix(kind, "image/") || len(data) == 0 {
 			return nil, unreadable("invalid_image_url", "The image URL did not return an image.")
 		}
-		return &sessionsv1.Media{MimeType: kind, Data: data}, nil
+		return handed(data, kind)
 	}
 	return nil, unreadable("invalid_image_url",
 		"An image part needs an http or https URL, or a data URL.")
@@ -282,10 +307,16 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 		return "", nil, unreadable("invalid_file_data", "The file is empty.")
 	}
 	if kind == "" || kind == "application/octet-stream" {
-		kind, _, _ = mime.ParseMediaType(http.DetectContentType(data))
+		detected, _, _ := mime.ParseMediaType(http.DetectContentType(data))
+		kind = cmp.Or(images.Sniff(data), detected)
 	}
-	if strings.HasPrefix(kind, "image/") {
-		return "", &sessionsv1.Media{MimeType: kind, Data: data}, nil
+	// An SVG file goes on as a document the tools read
+	if strings.HasPrefix(kind, "image/") && kind != "image/svg+xml" {
+		image, err := handed(data, kind)
+		if err != nil {
+			return "", nil, err
+		}
+		return "", image, nil
 	}
 	name := mediacache.Clean(sent.Filename)
 	if name == "" {

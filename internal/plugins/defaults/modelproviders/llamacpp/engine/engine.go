@@ -134,7 +134,7 @@ func (e *Engine) battery() string {
 }
 
 // How long a model stays loaded with nothing asking it: a minute on battery when saving power, otherwise the settings'
-func (e *Engine) idleUnload() time.Duration {
+func (e *Engine) IdleUnload() time.Duration {
 	if e.battery() == llamacppconfig.BatterySaving {
 		return time.Minute
 	}
@@ -193,7 +193,8 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	if request != nil {
 		counted := route
 		counted.Model = model
-		tokens = e.tokenizers.Local(ctx, cfg, counted, tokenizers.Request{Messages: request.Messages, Tools: request.Tools}).Tokens
+		tokens = e.tokenizers.Local(ctx, cfg, counted, tokenizers.Request{Messages: request.Messages, Tools: request.Tools},
+			e.tokenizers.ImagePrice(cfg, counted)).Tokens
 	}
 	if err := e.grow(ctx, record, found, tokens, wait); err != nil {
 		return route, refused(model, err.Error(), provider.ErrServer)

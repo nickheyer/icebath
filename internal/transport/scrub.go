@@ -8,7 +8,7 @@ import (
 )
 
 // Tag names models wrap their reasoning in inside the reply's text
-var ThinkTags = []string{"think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD", "思考", "反思", "推理", "推敲"}
+var ThinkTags = []string{"think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD", "思考", "反思", "推理", "推敲", "mm:think"}
 
 var (
 	openTags, closeTags, allTags [][]rune

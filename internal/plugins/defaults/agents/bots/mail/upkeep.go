@@ -17,7 +17,7 @@ const (
 )
 
 // Removes the deliveries that ended more than the time kept ago, and those of a profile past the newest it keeps, the pauses that are
-// over and the ids of icebaths no longer told. How many deliveries went
+// over, the exchanges of bots no message moved for that long and the ids of icebaths no longer told. How many deliveries went
 func (s *Store) Prune(ctx context.Context) (int, error) {
 	var removed int
 	err := s.write(ctx, func(t *tx) error {
@@ -40,14 +40,17 @@ func (s *Store) Prune(ctx context.Context) (int, error) {
 		if _, err := t.ExecContext(ctx, `DELETE FROM pauses WHERE until <= ?`, t.stamp()); err != nil {
 			return err
 		}
+		if err := t.pruneChains(ctx); err != nil {
+			return err
+		}
 		_, err = t.ExecContext(ctx, `DELETE FROM icebaths WHERE at < ?`, t.now.Add(-Kept).UnixMilli())
 		return err
 	})
 	return removed, err
 }
 
-// Gives the new name of a renamed profile to its deliveries, to it and from it, to the pause of its loop guard and to the ids its peers
-// told. How many deliveries it had
+// Gives the new name of a renamed profile to its deliveries, to it and from it, to the pause of its loop guard, to the exchange its bot is
+// in and to the ids its peers told. How many deliveries it had
 func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 	var moved int
 	err := s.write(ctx, func(t *tx) error {
@@ -65,14 +68,17 @@ func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 		if _, err := t.ExecContext(ctx, `UPDATE OR REPLACE pauses SET target = ? WHERE target = ?`, renamed, old); err != nil {
 			return err
 		}
+		if err := t.rekeyChains(ctx, old, renamed); err != nil {
+			return err
+		}
 		_, err = t.ExecContext(ctx, `UPDATE OR REPLACE icebaths SET profile = ? WHERE profile = ?`, renamed, old)
 		return err
 	})
 	return moved, err
 }
 
-// Removes what is kept of a deleted profile: the deliveries to it and those it sent to the bots of its peers, the pause of its loop guard
-// and the ids its peers told. What it sent to the bots of this icebath stays with them, with nothing to go back to. How many went
+// Removes what is kept of a deleted profile: the deliveries to it and those it sent to the bots of its peers, the pause of its loop guard,
+// the exchange its bot was in and the ids its peers told. What it sent to the bots of this icebath stays with them, with nothing to go back to. How many went
 func (s *Store) Drop(ctx context.Context, profile string) (int, error) {
 	var removed int
 	err := s.write(ctx, func(t *tx) error {
@@ -87,6 +93,9 @@ func (s *Store) Drop(ctx context.Context, profile string) (int, error) {
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM pauses WHERE target = ?`, profile); err != nil {
+			return err
+		}
+		if err := t.dropChains(ctx, profile); err != nil {
 			return err
 		}
 		_, err = t.ExecContext(ctx, `DELETE FROM icebaths WHERE profile = ?`, profile)

@@ -21,7 +21,9 @@ import (
 //
 // Several middlewares run in the order of their Order, each on what the one before left. One that fails or runs out of its time is passed
 // over unless it is Closed, when the request fails in words. A middleware never sees a credential header, never sets one and never changes
-// where a request goes. A whole extension that keeps a header on every request and masks a word in every result of a tool:
+// where a request goes. A request keeps the routing and headers its data use limits ask for, such as no training on its content, whatever
+// body or headers a middleware puts in place. A whole extension that keeps a header on every request and masks a word in every result of a
+// tool:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {

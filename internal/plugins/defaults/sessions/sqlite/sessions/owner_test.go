@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"bytes"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -12,21 +11,17 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"modernc.org/sqlite"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// logLines captures the warnings the store logs while the test runs
-func logLines(t *testing.T) *bytes.Buffer {
+// logLines captures the warnings the store logs while the test runs about a database file in the test's own folders, or about one of the
+// sessions
+func logLines(t *testing.T, sessions ...string) *logCapture {
 	t.Helper()
-	var out bytes.Buffer
-	was := log.Logger
-	log.Logger = zerolog.New(&out).Level(zerolog.WarnLevel)
-	t.Cleanup(func() { log.Logger = was })
-	return &out
+	return captureLog(t, zerolog.WarnLevel, sessions...)
 }
 
 // slowTranscriptWrite asks for a write whose transaction runs a closure of its own
@@ -52,6 +47,7 @@ func namedCallbackWrite() site { return writeSite(keepRow) }
 // A site names the function that asked for the write, and after an arrow the function run inside the transaction unless it is a closure
 // of the first. A site with nothing in it is a question mark
 func TestSiteNamesTheAskingFunction(t *testing.T) {
+	t.Parallel()
 	if got := slowTranscriptWrite().String(); got != "sessions.slowTranscriptWrite" {
 		t.Errorf("a write asked for by slowTranscriptWrite names %q", got)
 	}
@@ -68,6 +64,7 @@ func TestSiteNamesTheAskingFunction(t *testing.T) {
 
 // The functions a site passes over are the store's own write path, so a site names the store verb that asked for the write
 func TestLadderNamesTheStoreWritePath(t *testing.T) {
+	t.Parallel()
 	for _, method := range []any{(*store).write, (*store).writeWithin, (*store).once, (*store).read} {
 		name := runtime.FuncForPC(reflect.ValueOf(method).Pointer()).Name()
 		if !ladder[name] {
@@ -80,6 +77,7 @@ func TestLadderNamesTheStoreWritePath(t *testing.T) {
 // locked and says the holder is in this icebath. The log names the holder and the waiter by function and the time held, with no
 // statement or value, once each window for the file. A release removes only its own record
 func TestContentionInThisProcessNamesItsHolder(t *testing.T) {
+	t.Parallel()
 	out := logLines(t)
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	t.Cleanup(func() {
@@ -147,6 +145,7 @@ func TestContentionInThisProcessNamesItsHolder(t *testing.T) {
 // A write that gives up while no write of this process holds the lock logs the processes that hold the file, as many times as it gives
 // up, and says another icebath holds it
 func TestContentionFromAnotherProcessDescribesItsHolders(t *testing.T) {
+	t.Parallel()
 	out := logLines(t)
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	_, busy := sqliteBusy(t)
@@ -173,6 +172,7 @@ func TestContentionFromAnotherProcessDescribesItsHolders(t *testing.T) {
 // test_refusal_names_the_in_process_holder_without_sql_or_values and test_holder_record_is_cleared_after_release, with the holder
 // recorded from the writer mutex's acquisition as upstream writer_mutex_until records it)
 func TestWriterConnectionNamesItsHolderBeforeItBegins(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g5f-open', '1')`)

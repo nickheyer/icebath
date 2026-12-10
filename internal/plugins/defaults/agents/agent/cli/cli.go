@@ -23,10 +23,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -49,8 +51,8 @@ const (
 	querySource   = "cli"
 )
 
-// A run's exit codes, in order: stopped by a signal. Refused, or a one-shot run with a failed turn. A failed turn, or a one-shot run with
-// no reply. Left waiting for input
+// A run's exit codes, in order: stopped by a signal. Refused, or a one-shot run whose turn failed or stopped at its step limit. A turn that
+// failed or stopped at its step limit, or a one-shot run with no reply. Left waiting for input
 const (
 	exitInterrupted = 130
 	exitFailed      = 2
@@ -466,6 +468,12 @@ type runner struct {
 	stopped bool
 	tools   map[string]time.Time
 	model   string
+	// The exit the turn told it ended on, and the card a client draws of the failure it ended on, nil when it did not fail. A failure told
+	// and a card that came belong to the turn whose exit comes after them, and to the run when no exit came after them
+	exit    string
+	card    *agentv1.Failure
+	telling string
+	carded  *agentv1.Failure
 	// The run's requests to its session, sent with the query
 	launch *agentv1.Launch
 	// The session's profile, and the session that the conversation is in after a compression continues it. The stop signal's watch reads
@@ -536,10 +544,13 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 		r.cut.Store(true)
 		return parent.Err()
 	}
+	// A run that an icebath turn started, such as a command of the terminal tool, says so from the marks in its own environment, so its
+	// prompts are not taken as a person's
+	launched := terminal.Launched(os.LookupEnv)
 	if _, err := sessions.Resend(ctx, nil, sessions.Reread(r.sessions, r.id, r.on()),
 		func(ctx context.Context, _ *sessionsv1.Session) (*agentv1.SendResponse, error) {
 			return r.agents.Send(ctx, &agentv1.SendRequest{SessionId: r.id, Text: query, ClientEnv: env, ClientHost: host,
-				Yolo: r.o.yolo || r.o.oneshot != "", Launch: r.launch, Finite: true, Profile: r.on(), Surface: r.o.surface()})
+				Yolo: r.o.yolo || r.o.oneshot != "", Launch: r.launch, Finite: true, Launched: launched, Profile: r.on(), Surface: r.o.surface()})
 		}); err != nil {
 		return sessions.Tell(lang.Of(ctx), err, nil)
 	}
@@ -639,6 +650,16 @@ func (r *runner) follow(stream agentv1connect.AgentServiceWatchClientStream) err
 			if started {
 				r.subagent(e.Subagent)
 			}
+		case *agentv1.WatchResponse_Failure:
+			if started {
+				r.carded = e.Failure
+			}
+		case *agentv1.WatchResponse_Turn:
+			// The turn ended on its exit with what it told of its failure since the turn before ended
+			if started {
+				r.exit, r.failure, r.card = e.Turn.GetExit(), r.telling, r.carded
+				r.telling, r.carded = "", nil
+			}
 		case *agentv1.WatchResponse_Continued:
 			// The conversation continued in a new session after its context was compressed, and the run follows it there
 			if e.Continued != "" && e.Continued != r.id {
@@ -685,7 +706,7 @@ func (r *runner) notice(text string) {
 	case text == agentlaunch.Stopped:
 		r.stopped = true
 	case strings.HasPrefix(text, agentlaunch.Failed):
-		r.failure = strings.TrimPrefix(text, agentlaunch.Failed)
+		r.telling = strings.TrimPrefix(text, agentlaunch.Failed)
 	case r.o.verbose:
 		fmt.Fprintln(r.errs, drawable(text))
 	}
@@ -751,22 +772,9 @@ func (r *runner) subagent(event *agentv1.Subagent) {
 	}
 }
 
-// Why a subagent failed, by the kind of failure, said to follow "because"
-var failureGloss = map[string]string{
-	"timeout": "the provider did not answer in time", "network": "the provider did not answer in time",
-	"rate_limit": "the provider is limiting how many requests you can send", "upstream_rate_limit": "the provider is limiting how many requests you can send",
-	"overloaded": "the provider is overloaded right now", "server": "the provider had an internal error",
-	"server_error": "the provider had an internal error", "billing": "the account has reached its usage or credit limit",
-	"quota": "the account has reached its usage or credit limit", "auth": "the provider did not accept the account",
-	"auth_permanent": "the provider did not accept the account", "upstream_blocked": "a firewall in front of the provider blocked the request",
-	"model_not_found": "the provider does not have the model the subagent uses", "content_filter": "the provider's safety filter refused the request",
-	"content_policy_blocked":  "the provider's safety filter refused the request",
-	"provider_policy_blocked": "the provider refused the request because of a policy on the account",
-	"context_overflow":        "the subagent's request grew too large for the model", "payload_too_large": "the subagent's request grew too large for the model",
-}
-
-// failureLine returns a line about a subagent that failed or ran out of time, and tells the user what to do next. The goal, the summary
-// and the text come from the model, so each shows as one line that is safe to print
+// failureLine returns a line about a subagent that failed or ran out of time, and tells the user what to do next: why it failed in the
+// clause of its failure's reason, the subagent named, otherwise in its own words. The goal, the summary and the text come from the model,
+// so each shows as one line that is safe to print
 func failureLine(event *agentv1.Subagent) string {
 	goal := strs.Fit(plain(event.GetGoal()), 60, "...")
 	who := "A subagent"
@@ -782,7 +790,7 @@ func failureLine(event *agentv1.Subagent) string {
 			"Idle under Subagents in /settings if such tasks take longer.", who, after)
 	}
 	line := "⚠ " + who + " failed" + after
-	if reason := failureGloss[event.GetFailureReason()]; reason != "" {
+	if reason := agentfailure.Gloss(event.GetFailureReason(), "the subagent", "the subagent's"); reason != "" {
 		line += " because " + reason + "."
 	} else if reason = strs.Clip(cmp.Or(plain(event.GetSummary()), plain(event.GetText())), 200); reason != "" {
 		line += ": " + strs.Sentence(reason)
@@ -854,14 +862,21 @@ func (r *runner) finish(ctx context.Context) error {
 		}
 		return exit{code: exitDetached}
 	}
-	// A one-shot run fails apart from answering with nothing. A query run fails alike for both, a turn that ended with no reply ending well
+	// What a turn told of its failure after the last exit came is of the turn the run ended in
+	if r.telling != "" || r.carded != nil {
+		// Such a turn never began, so it ended on no exit
+		r.failure, r.card, r.exit = r.telling, r.carded, ""
+		r.telling, r.carded = "", nil
+	}
+	// A one-shot run fails apart from answering with nothing. A query run fails alike for both, a turn that ended with no reply ending well.
+	// A turn that stopped at its step limit did not finish, whatever it answered there
 	code := 0
 	switch oneshot := r.o.oneshot != ""; {
 	case r.interrupted():
 		code = exitInterrupted
-	case r.failure != "" && oneshot:
+	case oneshot && (r.failed() || r.unfinished()):
 		code = exitFailed
-	case r.failure != "" || r.reply == "" && oneshot:
+	case r.failed() || r.unfinished() || r.reply == "" && oneshot:
 		code = exitEmpty
 	}
 	// Only the session is asked for, because reading it in full reads every message in it
@@ -877,12 +892,15 @@ func (r *runner) finish(ctx context.Context) error {
 			"tokens": map[string]any{"input": usage.GetInput() + usage.GetCacheRead() + usage.GetCacheWrite(), "output": usage.GetOutput(),
 				"total": usage.GetInput() + usage.GetCacheRead() + usage.GetCacheWrite() + usage.GetOutput(), "cache_read": usage.GetCacheRead(),
 				"cache_write": usage.GetCacheWrite()}}
-		if r.failure != "" {
-			result["error"] = r.failure
+		if r.failed() {
+			result["error"] = r.why()
+		}
+		if reason, retryable, ok := r.verdict(); ok {
+			result["failure_reason"], result["failure_retryable"] = reason, retryable
 		}
 		r.emit(result)
-	case r.failure != "" && r.reply == "":
-		fmt.Fprintln(r.errs, drawable(agentlaunch.Failed+r.failure))
+	case r.failed() && r.reply == "":
+		fmt.Fprintln(r.errs, drawable(agentlaunch.Failed+r.why()))
 	case r.o.quiet || r.o.oneshot != "":
 		if r.reply != "" {
 			r.print.final(r.onScreen(r.reply))
@@ -914,7 +932,7 @@ func (r *runner) finish(ctx context.Context) error {
 		}
 		fmt.Fprintf(r.out, "\nResume this session with:\n  icebath --resume %s%s\n", plain(r.id), flag)
 	}
-	r.report(ctx, session, code)
+	r.report(ctx, session)
 	if code != 0 {
 		return exit{code: code}
 	}
@@ -932,6 +950,49 @@ func (r *runner) on() string {
 // Whether the run was stopped: its turn reported a stop, or a stop signal ended the run before its turn ended
 func (r *runner) interrupted() bool {
 	return r.stopped || r.cut.Load()
+}
+
+// Whether the run's turn failed: it told why, or the card of its failure came, which is all a turn that its own exit failed tells
+func (r *runner) failed() bool {
+	return r.failure != "" || r.card != nil
+}
+
+// Whether the turn did not finish: it stopped at its step limit, or it ended on a reply cut at its output limit that could not be
+// continued, which a reply it wrote there does not finish
+func (r *runner) unfinished() bool {
+	return r.exit == agentfailure.ExitBudget || strings.HasPrefix(r.exit, agentfailure.ExitSteps) || r.partial()
+}
+
+// Whether the turn ended unfinished with what came of a reply cut at its output limit (upstream partial_result)
+func (r *runner) partial() bool {
+	return strings.HasPrefix(r.exit, agentfailure.ExitTruncated) || strings.HasPrefix(r.exit, agentfailure.ExitCallDropped)
+}
+
+// Whether the turn completed: it answered, did not fail, was not stopped and did not stop at its step limit
+func (r *runner) completed() bool {
+	return r.reply != "" && !r.failed() && !r.interrupted() && !r.unfinished()
+}
+
+// why returns the words the turn failed with: the words it told, otherwise for a turn that its own exit failed the words of its card, or
+// the words every reader of a turn's end hears for that exit. Empty for a turn that did not fail
+func (r *runner) why() string {
+	if r.failure != "" || r.card == nil {
+		return r.failure
+	}
+	return cmp.Or(strings.TrimSpace(r.card.GetMessage()), agentfailure.Told(r.exit, r.card.GetCode(), r.card.GetProviderTitle(), r.model))
+}
+
+// verdict returns why the turn failed or ended short, in the words of the failure reasons and codes, and whether sending its message again
+// may work, as every reader of a turn's end hears it: the verdict its exit carries where it stands over the card of the failure, otherwise
+// from that card. false for a turn that has neither
+func (r *runner) verdict() (string, bool, bool) {
+	if exit, ok := agentfailure.Verdict(r.exit); ok {
+		return exit.Code, exit.Retryable, true
+	}
+	if r.card != nil {
+		return r.card.GetCode(), r.card.GetRetryable(), true
+	}
+	return "", false, false
 }
 
 // segments returns the sessions the run went through, newest first: the session given and, while a session continues another after
@@ -995,7 +1056,7 @@ func counters(used *sessionsv1.Usage) map[string]any {
 }
 
 // report writes the usage file when the run was asked for one, failure included. A report that can't be written does not change the outcome
-func (r *runner) report(ctx context.Context, session *sessionsv1.Session, code int) {
+func (r *runner) report(ctx context.Context, session *sessionsv1.Session) {
 	if r.o.usageFile == "" {
 		return
 	}
@@ -1009,18 +1070,24 @@ func (r *runner) report(ctx context.Context, session *sessionsv1.Session, code i
 	report := map[string]any{"estimated_cost_usd": nil, "cost_status": cmp.Or(usage.GetCostStatus(), "unknown"), "cost_source": cmp.Or(usage.GetCostSource(), "none"),
 		"input_tokens": prompt, "output_tokens": usage.GetOutput(), "cache_read_tokens": usage.GetCacheRead(), "cache_write_tokens": usage.GetCacheWrite(),
 		"reasoning_tokens": usage.GetReasoning(), "total_tokens": prompt + usage.GetOutput(), "api_calls": usage.GetApiCalls(), "model": session.GetModel(),
-		"provider": session.GetProvider(), "session_id": r.id, "completed": code == 0, "partial": false, "interrupted": r.interrupted(),
-		"turn_exit_reason": "completed", "failed": r.failure != "", "service_tier": tier}
+		"provider": session.GetProvider(), "session_id": r.id, "completed": r.completed(), "partial": r.partial(), "interrupted": r.interrupted(),
+		"turn_exit_reason": "completed", "failed": r.failed(), "service_tier": tier}
+	// Why the turn ended as the turn told it, otherwise as the run saw it end
 	switch {
+	case r.exit != "":
+		report["turn_exit_reason"] = r.exit
 	case r.interrupted():
 		report["turn_exit_reason"] = "interrupted"
-	case r.failure != "":
+	case r.failed():
 		report["turn_exit_reason"] = "error"
 	case r.reply == "":
 		report["turn_exit_reason"] = "empty_response"
 	}
-	if r.failure != "" {
-		report["failure"] = r.failure
+	if r.failed() {
+		report["failure"] = r.why()
+	}
+	if reason, retryable, ok := r.verdict(); ok {
+		report["failure_reason"], report["failure_retryable"] = reason, retryable
 	}
 	// The helper models' calls, apart from the main loop's calls
 	if len(byTask) > 0 {

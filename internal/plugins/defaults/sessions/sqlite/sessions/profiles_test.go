@@ -13,6 +13,7 @@ import (
 // profile whose name only starts with the same letters as they were (upstream test_rekey_moves_delivery_obligations_to_the_new_name,
 // test_rekey_topic_binding_collision_writes_nothing, test_purge_abandons_unfinished_replies_and_leaves_delivered_history)
 func TestRekeyAndClearCarryTheChatRecords(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	made, err := st.Create(ctx, &sessionsv1.Session{Profile: "work", Source: "telegram"})

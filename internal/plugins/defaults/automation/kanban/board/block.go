@@ -106,7 +106,8 @@ func (s *Store) Block(ctx context.Context, id string, block Blocking) (Landed, e
 		if err := t.event(id, closed, event, payload); err != nil {
 			return err
 		}
-		t.fire(task.Assignee, id, hooks.BoardTaskBlocked{Board: t.about(task), Assignee: task.Assignee, Run: closed, Reason: reason})
+		t.fire(task.Assignee, id, hooks.BoardTaskBlocked{Board: t.about(task), Assignee: task.Assignee, Run: closed, Reason: reason,
+			DataUse: hooks.TurnOf(ctx).DataUse})
 		landed = Landed{Task: id, Run: closed, Status: status, Kind: kind, Asked: asked, Note: note}
 		return nil
 	})

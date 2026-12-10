@@ -1,10 +1,16 @@
 package provider
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}
@@ -29,9 +35,12 @@ func (specs) Specs() []provider.Spec {
 		ModelsDevID:        "amazon-bedrock",
 		PriceSource:        priceSource,
 		TierShares:         tierShares,
+		AutoTier:           transportconfig.CacheShort,
 		Route:              route,
 		RequestHeaders:     guardrailHeaders,
 		Shape:              guardrail,
+		Claims:             runtimeHost,
+		MessagesPlatform:   provider.PlatformBedrock,
 		Settings: []config.Setting{
 			{Key: bedrockconfig.Region, Title: "AWS region", About: "AWS region for signing and sending requests.",
 				Help: "Pick the region where your account has the models turned on. Leave empty to follow AWS_REGION, AWS_DEFAULT_REGION, " +
@@ -67,4 +76,12 @@ func (specs) Specs() []provider.Spec {
 			bedrockconfig.KeyFile,
 			{Key: bedrockconfig.Source, Title: "AWS source", About: "How this AWS account was connected.", Default: "", Internal: true}},
 	}}
+}
+
+// runtimeHost reports whether the address is a host of Bedrock's runtime under an AWS domain: ordinary, FIPS or dual-stack in any
+// partition and region, or a VPC endpoint of the runtime
+func runtimeHost(address string) bool {
+	host := httpx.BaseHost(address)
+	labeled := slices.ContainsFunc(strings.Split(host, "."), func(label string) bool { return strings.HasPrefix(label, "bedrock-runtime") })
+	return labeled && aws.Domain(host)
 }

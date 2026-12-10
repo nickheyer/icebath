@@ -101,6 +101,7 @@ func reconcileRecord(t *testing.T, path string) string {
 // The drift read names each table and column a lagging file lacks and reads a current file as current, on a connection that never
 // changes the file (upstream schema_drift_reason)
 func TestSchemaDriftNamesWhatTheFileLacksWithoutChangingIt(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	a := admin{st}
 	if reason, err := a.SchemaDrift(t.Context()); err != nil || reason != "" {
@@ -130,6 +131,7 @@ func TestSchemaDriftNamesWhatTheFileLacksWithoutChangingIt(t *testing.T) {
 // the file as an open leaves it and changes nothing (upstream test_explicit_repair_restores_readonly_history and
 // test_repair_restores_missing_indexed_column)
 func TestRepairDeclaredCatchesUpALaggingFile(t *testing.T) {
+	t.Parallel()
 	for _, backup := range []bool{true, false} {
 		t.Run(strconv.FormatBool(backup), func(t *testing.T) {
 			st, path, _ := repairFixture(t)
@@ -181,6 +183,7 @@ func TestRepairDeclaredCatchesUpALaggingFile(t *testing.T) {
 // A file of the declared layout, with history or without, is answered as already healthy and left byte for byte as it was, with no copy
 // made (upstream test_canonical_store_is_unchanged)
 func TestRepairDeclaredLeavesACurrentFileAsItIs(t *testing.T) {
+	t.Parallel()
 	for _, history := range []bool{true, false} {
 		t.Run(strconv.FormatBool(history), func(t *testing.T) {
 			st, path, _ := repairFixture(t)
@@ -202,6 +205,7 @@ func TestRepairDeclaredLeavesACurrentFileAsItIs(t *testing.T) {
 // A file that lacks a table that holds its history is a loss, not drift: the repair adds nothing, the file stays byte for byte as it was
 // and no working copy is left (upstream test_missing_history_table_is_not_recreated_as_empty)
 func TestRepairDeclaredNeverMakesTheHistoryAgainEmpty(t *testing.T) {
+	t.Parallel()
 	for _, table := range historyTables {
 		t.Run(table, func(t *testing.T) {
 			st, path, _ := repairFixture(t)
@@ -223,6 +227,7 @@ func TestRepairDeclaredNeverMakesTheHistoryAgainEmpty(t *testing.T) {
 // file, a forensic copy that is refused, and a table of another layout, which adding tables and columns can't mend (upstream
 // test_refused_reconciliation_preserves_original, its owner and backup cases)
 func TestRepairDeclaredRefusalsPreserveTheFile(t *testing.T) {
+	t.Parallel()
 	unchanged := func(t *testing.T, path string, sum [32]byte) {
 		t.Helper()
 		if fileSum(t, path) != sum || fsx.Lexists(path+reconcileScratch) {
@@ -275,6 +280,7 @@ func TestRepairDeclaredRefusalsPreserveTheFile(t *testing.T) {
 // the layout, and a copy whose layout can't be reached by adding tables and columns is refused with what stopped it, the copy rolled
 // back (upstream test_snapshot_history_loss_is_not_promoted and the ddl case of test_refused_reconciliation_preserves_original)
 func TestReshapeRefusesACopyItCantMend(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	lost := reconcileCopy(t, path, "lost.db")
 	rawRun(t, lost, `DROP TABLE messages`)
@@ -303,6 +309,7 @@ func TestReshapeRefusesACopyItCantMend(t *testing.T) {
 // The repair task path of the declarative repair says what it did, keeps the backup it names, and words a failure with the file named
 // unchanged
 func TestRedeclareTellsWhatTheRepairDid(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	reconcileLag(t, path)
 	var said []string
@@ -479,6 +486,7 @@ func TestReconcileForBrowseRemembersAScanThatRanPastItsBudget(t *testing.T) {
 // A spent budget stops the integrity scan and the catch-up before they change anything, a budget that lasts lets the catch-up add what
 // the file lacks in one transaction, and the scan reports damage as the problem it finds
 func TestBrowseBudgetBoundsTheScanAndTheCatchUp(t *testing.T) {
+	t.Parallel()
 	st, path, _ := repairFixture(t)
 	ctx := t.Context()
 	if problem, err := integrityProblem(ctx, path, newBrowseBudget(time.Minute)); err != nil || problem != "" {
@@ -569,6 +577,7 @@ func TestReconcileForBrowseWaitsForTheMaintenanceLock(t *testing.T) {
 // The browse holds the very lock every open of the file takes, so no open takes it meanwhile, and the lock file records this process and
 // the purpose while it is held and nothing once it is let go
 func TestBrowseReservationIsTheFirstOpenLock(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	release, held, err := takeFirstOpen(path)
 	if err != nil || !held {
@@ -597,6 +606,7 @@ func TestBrowseReservationIsTheFirstOpenLock(t *testing.T) {
 // A holder of the file owns it for a browse when it runs icebath: a live process of the settings folder, or a command line that runs an
 // icebath program. A reader that runs another program owns nothing
 func TestBrowseOwnerIsARunningIcebath(t *testing.T) {
+	t.Parallel()
 	scope := holdScope{live: map[int]bool{4242: true}}
 	for _, c := range []struct {
 		pid  int
@@ -619,6 +629,7 @@ func TestBrowseOwnerIsARunningIcebath(t *testing.T) {
 // A file loses its history only when it has tables of the store without one that holds it: a new file has none of the tables, and every
 // table missing is a new file
 func TestLostHistoryNeedsTheOtherTables(t *testing.T) {
+	t.Parallel()
 	want, err := declare(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -647,6 +658,7 @@ func TestLostHistoryNeedsTheOtherTables(t *testing.T) {
 // another connection holds the file it refuses with the file untouched, and then it moves the whole file aside, kept for a rescue, and
 // starts a new database at the path
 func TestOpenMovesAsideAFileThatLostItsHistory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
 	path, err := st.file()

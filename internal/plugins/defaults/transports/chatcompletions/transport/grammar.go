@@ -1,22 +1,14 @@
 package transport
 
 import (
-	"net/http"
-	"strings"
-
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
-// Whether a llama.cpp server refused the request for a schema of its tools it could not turn into a grammar
+// Whether the server refused the request for a pattern or format in its tools' schemas, which it could not turn into a grammar or does not
+// take, as the classifier reads the refusal
 func refusesGrammar(failure *provider.APIError) bool {
-	if failure.StatusCode != http.StatusBadRequest {
-		return false
-	}
-	text := strings.ToLower(failure.Message + " " + errorText(failure.Err))
-	return strings.Contains(text, "error parsing grammar") || strings.Contains(text, "json-schema-to-grammar") ||
-		strings.Contains(text, "unable to generate parser") && strings.Contains(text, "template") ||
-		strings.Contains(text, "invalid json schema") && strings.Contains(text, "regex")
+	return failure.Reason == provider.ReasonGrammar
 }
 
 // The body with the regular expressions and formats of its tools' schemas left out, as the tools host's schema.Plain leaves them out, the

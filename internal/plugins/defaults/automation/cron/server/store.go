@@ -303,16 +303,6 @@ func (s *Store) Runs(id string) ([]Output, error) {
 	return out, nil
 }
 
-// Text of the last run of the job, empty when it has none
-func (s *Store) Last(id string) string {
-	runs, _ := s.Runs(id)
-	if len(runs) == 0 {
-		return ""
-	}
-	data, _ := os.ReadFile(runs[0].Path)
-	return string(data)
-}
-
 // Removes what is kept of a job beside it: its outputs, notepad, what its monitor saw and the lock of its runs
 func (s *Store) forget(id string) {
 	os.RemoveAll(s.outputs(id))

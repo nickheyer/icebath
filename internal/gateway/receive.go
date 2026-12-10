@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/mediacache"
@@ -351,12 +352,18 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	named = named || word != ""
 	// In a chat of several people the session is shown what else was said there, above anything but a command, which is sent as it is
 	if word == "" {
+		// The words typed alone and the message as its writer wrote it stay apart from what the chat puts above them for the agent
+		said.Typed = strings.TrimSpace(message.Text)
+		written := said.Text
 		if context := g.recall(ctx, link, r, message, worth(message, files, problems, heard, g.shown(link.Config))); context != "" {
 			said.Text = context + "\n\n" + said.Text
 		}
 		// The session is told of the room the bot talks in for the chat whenever that changed
 		if room := g.roomed(ctx, link, r); room != "" {
 			said.Text = room + "\n\n" + said.Text
+		}
+		if said.Text != written {
+			said.Written = written
 		}
 	}
 	// The answer to a command that came the way of the app that answers the one who wrote alone goes back that way
@@ -495,14 +502,14 @@ func wording(message Message, files []File, problems []string, heard map[string]
 	var lines []string
 	if reply := message.Reply; reply != nil && strings.TrimSpace(reply.Text) != "" && !reply.Own {
 		from := strs.Filled(reply.From.Name, reply.From.ID)
-		quote := strs.Line(reply.Text)
+		quote := strs.Line(contexts.Unmarked(reply.Text))
 		if from != "" {
 			lines = append(lines, fmt.Sprintf("[Replying to %s: %q]", from, quote))
 		} else {
 			lines = append(lines, fmt.Sprintf("[Replying to: %q]", quote))
 		}
 	} else if reply != nil && reply.Own && strings.TrimSpace(reply.Text) != "" {
-		lines = append(lines, fmt.Sprintf("[Replying to your message: %q]", strs.Line(reply.Text)))
+		lines = append(lines, fmt.Sprintf("[Replying to your message: %q]", strs.Line(contexts.Unmarked(reply.Text))))
 	}
 	text := strings.TrimSpace(message.Text)
 	if message.Chat.Kind != Direct && message.Chat.Kind != "" {

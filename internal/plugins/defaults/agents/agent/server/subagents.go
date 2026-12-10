@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -277,28 +278,54 @@ func (a *Agent) Subagents(ctx context.Context, session string) (*agentv1.Subagen
 	return a.subagentsOf(ctx, r, session), nil
 }
 
-// Live subagents in the spawn tree for the run's session, with the pause, the limits and the session's failed background delegations.
-// The compression chain is read once for all of them, and only when one of them needs it
+// Live subagents in the spawn tree for the run's session, with the pause, the limits, the session's failed background delegations and
+// the subagents that wait for an automatic resume. The compression chain is read once for all of them, and only when one of them needs it
 func (a *Agent) subagentsOf(ctx context.Context, r *run, session string) *agentv1.SubagentsResponse {
 	settings := a.settings(r)
 	limit := a.limitOf(r)
 	out := &agentv1.SubagentsResponse{Paused: a.tree.isPaused(r), MaxSpawnDepth: int32(limit.depth),
 		MaxConcurrentChildren: int32(limit.children)}
 	lineage := a.ancestry(ctx, session)
+	live := map[string]bool{}
 	for _, c := range a.ownedBy(session, lineage) {
 		out.Subagents = append(out.Subagents, c.listed())
+		live[c.id] = true
 	}
 	out.Failed = a.async.failed(ctx, settings, session, lineage)
+	for _, w := range a.waitingChildren(ctx, settings.Profile(), session, lineage) {
+		if !live[w.id] {
+			out.Waiting = append(out.Waiting, w.waiting())
+		}
+	}
 	return out
 }
 
-// Stops one subagent in the session's spawn tree. Reports whether it was still running
-func (a *Agent) Interrupt(ctx context.Context, session, id string) bool {
+// Outcomes of a stop of a subagent from a window
+const (
+	interruptRequested = "interrupt_requested"
+	interruptDismissed = "dismissed"
+	interruptRecorded  = "stop_recorded"
+)
+
+// Stops one subagent in the session's spawn tree, or cancels the automatic resume of one that waits for it. Reports whether it was still
+// running, and what the stop did: interrupt_requested for a running one, dismissed for one that waited to resume and no longer will,
+// stop_recorded for one whose continue of the session is starting, which then ends stopped, and empty for none of the session's
+func (a *Agent) Interrupt(ctx context.Context, session, id string) (bool, string) {
+	lineage := a.ancestry(ctx, session)
 	c := a.tree.find(id)
-	if c == nil || !a.owns(c, session, a.ancestry(ctx, session)) {
-		return false
+	if c == nil {
+		switch a.dismiss(ctx, a.profileFor(ctx, session), session, lineage, id) {
+		case authority.Dismissed:
+			return false, interruptDismissed
+		case authority.DismissRecorded:
+			return false, interruptRecorded
+		}
+		return false, ""
 	}
-	return c.interrupt("You stopped subagent “" + c.named() + "” in the app.")
+	if !a.owns(c, session, lineage) || !c.interrupt("You stopped subagent “"+c.named()+"” in the app.") {
+		return false, ""
+	}
+	return true, interruptRequested
 }
 
 // Sends the user's guidance to the running reply. The session's agent and every subagent under it read the guidance at their next step,
@@ -313,7 +340,7 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 		return false, rpcerr.Reason(ctx, err)
 	}
 	if id == "" {
-		if !a.steerAll(ctx, r, text, false, "", "") {
+		if !a.steerAll(ctx, r, text, false, "", "", byline{author: authorOf(ctx)}) {
 			return false, "No reply is running, so there is nothing to steer. Send the text as a message instead."
 		}
 		return true, ""
@@ -325,59 +352,49 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 	return a.steerOne(r, c, text)
 }
 
-// Tail returns the full live transcript of a subagent the session's spawn tree runs or ran, and false when the subagent did not leave one.
-func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, error) {
-	path := ""
+// Tail returns the full live transcript of a subagent the session's spawn tree runs or ran, and false when the subagent did not leave one,
+// with the stored session the subagent runs or ran in last, empty when none is found, and whether it still runs. A client reads the
+// subagent's whole conversation through that session.
+func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, string, bool, error) {
+	path, child, running := "", "", false
 	lineage := a.ancestry(ctx, session)
 	if c := a.tree.find(id); c != nil && a.owns(c, session, lineage) {
-		path = c.transcript.path
-	}
-	if path == "" {
+		path, child, running = c.transcript.path, c.session(), true
+	} else {
 		var err error
-		if path, err = a.transcriptOf(ctx, session, id, lineage); err != nil {
-			return "", false, err
+		if child, path, err = a.transcriptOf(ctx, session, id, lineage); err != nil {
+			return "", false, "", false, err
 		}
 	}
 	if path == "" {
-		return "", false, nil
+		return "", false, child, running, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", false, nil
+		return "", false, child, running, nil
 	}
-	return strings.ToValidUTF8(string(data), "�"), true, nil
+	return strings.ToValidUTF8(string(data), "�"), true, child, running, nil
 }
 
-// Finds the transcript a finished subagent kept, searching the sessions the session delegated to. The search walks down from the session
-// and its compression chain one hop at a time, and each hop reads, through delegatedFrom, the stored subagents under the sessions it
-// starts from
-func (a *Agent) transcriptOf(ctx context.Context, session, id string, lineage func() []string) (string, error) {
+// transcriptOf returns the stored session a finished subagent of the session's spawn tree ran in last (childSession), and the live
+// transcript the subagent kept, which every segment of its conversation names. Both are empty when no such session is stored
+func (a *Agent) transcriptOf(ctx context.Context, session, id string, lineage func() []string) (string, string, error) {
+	child, err := a.childSession(ctx, session, id, lineage)
+	if err != nil || child == "" {
+		return "", "", err
+	}
 	store, err := a.store()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	children := a.delegatedFrom(ctx, store)
-	owners := append([]string{session}, lineage()...)
-	for range treeHops {
-		delegated, err := children(owners)
-		if err != nil {
-			return "", err
-		}
-		var next []string
-		for _, owner := range owners {
-			for _, k := range delegated[owner] {
-				if k.id == id {
-					return k.transcript, nil
-				}
-				next = append(next, k.session)
-			}
-		}
-		if len(next) == 0 {
-			break
-		}
-		owners = next
+	record, err := store.Get(ctx, child)
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		return "", "", nil
+	case err != nil:
+		return "", "", err
 	}
-	return "", nil
+	return child, record.GetTranscriptPath(), nil
 }
 
 // treeFolder is the name rule for the folder in the spawn-trees folder where each session keeps its spawn trees: the session id itself
@@ -742,7 +759,8 @@ func (s *service) Subagents(ctx context.Context, request *agentv1.SubagentsReque
 	return s.agent.subagentsOf(ctx, r, request.GetSessionId()), nil
 }
 
-// Stops one subagent in the session. Only the process running the session runs its subagents
+// Stops one subagent in the session, or cancels the automatic resume of one that waits for it. Only the process running the session runs
+// its subagents; where no process runs it, only a waiting one is left to cancel, which the store does
 func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptRequest) (*agentv1.InterruptResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
@@ -751,12 +769,11 @@ func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptReque
 		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
 			return nil, err
 		}
-		return &agentv1.InterruptResponse{}, nil
-	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	} else if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	return &agentv1.InterruptResponse{Found: s.agent.Interrupt(ctx, request.GetSessionId(), request.GetSubagentId())}, nil
+	found, outcome := s.agent.Interrupt(ctx, request.GetSessionId(), request.GetSubagentId())
+	return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
 }
 
 // Sends guidance to the reply running in the session: refused where another process runs it, as only that process runs its reply
@@ -782,18 +799,23 @@ func (s *service) Pause(ctx context.Context, request *agentv1.PauseRequest) (*ag
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.PauseResponse{Paused: s.agent.tree.setPaused(r, request.GetPaused())}, nil
+	paused := s.agent.tree.setPaused(r, request.GetPaused())
+	// A resume the pause held back may start now
+	if !paused {
+		s.agent.async.auto.freed()
+	}
+	return &agentv1.PauseResponse{Paused: paused}, nil
 }
 
 func (s *service) Tail(ctx context.Context, request *agentv1.TailRequest) (*agentv1.TailResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	text, ok, err := s.agent.Tail(ctx, request.GetSessionId(), request.GetSubagentId())
+	text, ok, child, running, err := s.agent.Tail(ctx, request.GetSessionId(), request.GetSubagentId())
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.TailResponse{Available: ok, Text: text}, nil
+	return &agentv1.TailResponse{Available: ok, Text: text, ChildSessionId: child, Running: running}, nil
 }
 
 func (s *service) SaveTree(ctx context.Context, request *agentv1.SaveTreeRequest) (*agentv1.SaveTreeResponse, error) {

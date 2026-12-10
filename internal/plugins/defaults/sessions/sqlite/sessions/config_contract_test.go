@@ -13,6 +13,7 @@ import (
 // A pin is the definitions byte for byte: a list of names keeps its order, its repeats and its case, an empty list is a pin of its own and
 // a versioned document stays whole, while nil drops the pin (upstream test_tool_pin_is_stored_and_returned_whole)
 func TestSessionsContractToolPinsKeepTheirBytes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "", nil)
@@ -36,6 +37,7 @@ func TestSessionsContractToolPinsKeepTheirBytes(t *testing.T) {
 // A change merges model settings key by key and a nil value drops its key, and a change of an id the store does not have is not found,
 // creates nothing and reads no setting (upstream test_model_config_patch_merge_and_delete)
 func TestSessionsContractSettingsMergeKeyByKey(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "", `{"a":1}`)
@@ -66,6 +68,7 @@ func TestSessionsContractSettingsMergeKeyByKey(t *testing.T) {
 // provider leaves that route as it is (upstream test_update_session_model_null_model_config_with_provider,
 // test_update_session_model_without_provider_preserves_existing)
 func TestSessionsContractASwitchOnBareSettingsKeepsTheRoute(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "model-a", nil)
@@ -101,6 +104,7 @@ func TestSessionsContractASwitchOnBareSettingsKeepsTheRoute(t *testing.T) {
 // no subagent of that session, while a branch stays a branch with no settings (upstream
 // test_replace_session_config_lineage_follows_the_written_markers, read through the relation that replaces upstream's markers)
 func TestSessionsContractReplacingSettingsKeepsTheRelation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	parent := storedSession(t, st, &sessionsv1.Session{})

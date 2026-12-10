@@ -52,6 +52,7 @@ func recoveredCount(t *testing.T, folder, name, query string) int {
 // (upstream test_writer_halts_after_own_wal_unlinked, test_halt_captures_the_exact_retired_generation and
 // test_second_sessiondb_open_refuses_and_does_not_mint_wal)
 func TestARemovedLogStopsWritesAndRefusesTheNextOpen(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-seed', '1')`)
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-in-log', '1')`)
@@ -87,6 +88,7 @@ func TestARemovedLogStopsWritesAndRefusesTheNextOpen(t *testing.T) {
 // A log removed while no write ran is found by the close, which keeps it in a capture folder named for the close before the handle lets
 // go (upstream test_close_captures_when_the_loss_is_first_seen_at_close)
 func TestCloseKeepsALogRemovedBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('k14-in-log', '1')`)
 	path := st.path

@@ -235,6 +235,7 @@ func TestRescueFromRawPagesClearsARefusedHeaderAndTriesAgain(t *testing.T) {
 // the damaged files, the output disk the new database. /dev is a file system of its own on every unix, apart from the test folder.
 // Upstream: _disk_space_preflight, the branch of separate filesystems
 func TestRescueSpaceOnTwoDisksCountsEachDiskApart(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 3)
 	info, err := os.Stat(source)
 	if err != nil {

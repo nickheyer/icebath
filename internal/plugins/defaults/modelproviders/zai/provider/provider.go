@@ -16,6 +16,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               zaiconfig.Name,
 		Shape:              shape,
 		Backoff:            backoff,
+		Classify:           classify,
 		DisplayName:        zaiconfig.Title,
 		Description:        "Models from Zhipu AI",
 		SignupURL:          "https://z.ai/",

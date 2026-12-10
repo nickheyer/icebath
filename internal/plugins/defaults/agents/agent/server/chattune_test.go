@@ -2,7 +2,10 @@ package server_test
 
 import (
 	"context"
+	"image"
+	"image/png"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -344,6 +347,44 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 			}
 		}
 	}
+	// What the chat hears until the event waited for, failing on one it must not hear before it
+	heard := func(what string, wanted, banned func(gateway.Event) bool) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case event, ok := <-events:
+				if !ok {
+					t.Fatal("the chat stopped hearing of its session")
+				}
+				if banned != nil && banned(event) {
+					t.Fatalf("%s: the chat heard %+v first", what, event)
+				}
+				if wanted(event) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("%s: the chat never heard it", what)
+			}
+		}
+	}
+	// What the model read last of the user in each request, waited for until one matches
+	reads := func(what string, ok func(text string) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			w.mu.Lock()
+			found, texts := slices.ContainsFunc(w.texts, ok), slices.Clone(w.texts)
+			w.mu.Unlock()
+			if found {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %q", what, texts)
+			}
+		}
+	}
+	cut := func(event gateway.Event) bool { return event.Cut }
+	const corrected, spoken = "[This response was interrupted by a user correction.]", "interrupted your previous spoken reply"
 	if err := chats.Send(ctx, id, gateway.Said{Text: "first", Grace: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
@@ -352,43 +393,52 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 	if err := chats.Send(ctx, id, gateway.Said{Text: "second", Grace: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	heard("the message sent in a row was not queued", func(event gateway.Event) bool { return event.Taken == gateway.TakenQueued }, cut)
 	if asked, dropped := counts(); asked != 1 || dropped != 0 {
 		t.Fatalf("a message sent in a row stopped the reply: %d asked, %d dropped", asked, dropped)
 	}
-	// One that comes later, or with no wait asked for, stops the reply as the settings say
+	// One that comes later, or with no wait asked for, corrects the reply: the request in flight is dropped alone, the reply goes on
 	if err := chats.Send(ctx, id, gateway.Said{Text: "third"}); err != nil {
 		t.Fatal(err)
 	}
-	until("the reply was not stopped", func(_, dropped int) bool { return dropped == 1 })
-	// The chat hears that the reply was stopped, so what it still reads aloud of it stops too
-	for stopped := false; !stopped; {
-		select {
-		case event, ok := <-events:
-			if !ok {
-				t.Fatal("the chat stopped hearing of its session")
-			}
-			stopped = event.Cut && event.Notice != ""
-		case <-time.After(10 * time.Second):
-			t.Fatal("the chat never heard that the reply was stopped")
-		}
-	}
-	// What a user said over a reply read aloud tells the model that it was cut off
+	until("the request in flight was not dropped", func(_, dropped int) bool { return dropped == 1 })
+	// The chat hears of the correction and never of a stop, and what it still reads aloud of the dropped response stops on it
+	heard("the chat never heard of the correction", func(event gateway.Event) bool { return event.Taken == gateway.TakenRedirected }, cut)
+	until("the model was not asked again", func(asked, _ int) bool { return asked == 2 })
+	reads("the model never read the correction", func(text string) bool {
+		return strings.Contains(text, corrected) && strings.Contains(text, "third") && !strings.Contains(text, spoken)
+	})
+	// What a user said over a reply read aloud corrects it as well, and tells the model that its spoken reply was cut off
 	if err := chats.Send(ctx, id, gateway.Said{Text: "fourth", Spoken: true, Cut: true}); err != nil {
 		t.Fatal(err)
 	}
-	release()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		w.mu.Lock()
-		told := slices.ContainsFunc(w.texts, func(text string) bool {
-			return strings.Contains(text, "interrupted your previous spoken reply") && strings.HasSuffix(text, "fourth")
-		})
-		w.mu.Unlock()
-		if told {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the model was never told its spoken reply was cut off: %q", w.texts)
-		}
+	until("the request in flight was not dropped for the spoken correction", func(_, dropped int) bool { return dropped == 2 })
+	heard("the chat never heard of the spoken correction", func(event gateway.Event) bool { return event.Taken == gateway.TakenRedirected }, cut)
+	until("the model was not asked again after the spoken correction", func(asked, _ int) bool { return asked == 3 })
+	reads("the model was never told its spoken reply was cut off", func(text string) bool {
+		note := strings.Index(text, spoken)
+		return note >= 0 && strings.Contains(text, corrected) && strings.LastIndex(text, "fourth") > note
+	})
+	// A message with an image is no correction the reply can take, so it stops the reply as the settings say
+	picture := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	file, err := os.Create(filepath.Join(t.TempDir(), "dot.png"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := png.Encode(file, picture); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.Send(ctx, id, gateway.Said{Text: "fifth", Files: []gateway.File{{Kind: gateway.Image, MIME: "image/png",
+		Path: file.Name()}}}); err != nil {
+		t.Fatal(err)
+	}
+	until("the reply was not stopped", func(_, dropped int) bool { return dropped == 3 })
+	// The chat hears that the reply was stopped, so what it still reads aloud of it stops too
+	heard("the chat never heard that the reply was stopped", func(event gateway.Event) bool { return event.Cut && event.Notice != "" }, nil)
+	// The message that waited for the reply is sent once the reply stopped
+	release()
+	reads("the message that waited was never sent", func(text string) bool { return strings.HasSuffix(text, "second") })
 }

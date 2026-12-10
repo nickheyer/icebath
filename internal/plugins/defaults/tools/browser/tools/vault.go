@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/spf13/cast"
+	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -33,34 +33,134 @@ func vaultFail(pairs ...any) map[string]any {
 // Result of the vault tool with its keys in the order they mean most
 func vaultJSON(result map[string]any) string {
 	return orderedJSON(result, "success", "error_type", "error", "handle", "backend", "display_name", "already_unlocked", "kind", "items", "locked",
-		"errors", "hint", "filled_fields", "origin", "identifier", "identifier_type", "fill", "source", "fields", "next")
+		"errors", "hint", "filled_fields", "origin", "identifier", "identifier_type", "identifier_filled", "fill", "source", "fields", "next")
 }
 
-// One vault call: the page it works on, through the page holder of the task or the supervisor of its session
+// The channel an operation checked its page origin on: a page holder by name, or the supervisor's page session, both empty when neither
+// was there
+type pin struct {
+	holder, session string
+}
+
+// A page origin and the channel it was read on
+type checked struct {
+	origin string
+	pin    pin
+}
+
+// One vault call: the page it works on, through the page holder of the task or the supervisor of its session. Inside a fill or a code
+// entry every script goes to the channel the origin check ran on
 type vaultCall struct {
 	r    *registrant
 	ctx  context.Context
 	call *tools.Call
 	cfg  *config.Config
 	task string
+	pin  *pin
 }
 
 func (v *vaultCall) holder() *pageHolder {
 	if p := v.r.browser.Holder(v.cfg, v.task); p != nil {
-		return &pageHolder{name: p.Title, evaluate: p.Evaluate}
+		return &pageHolder{id: p.Name, name: p.Title, evaluate: p.Evaluate}
 	}
 	return nil
 }
 
 type pageHolder struct {
-	name     string
+	id, name string
 	evaluate func(ctx context.Context, cfg *config.Config, task, script string, secret bool) (any, error)
+}
+
+// What a moved channel is refused with
+const movedText = "The browser moved to another tab or is reconnecting since the page origin was checked. Nothing was written. Retry in a moment."
+
+// The same move refused at a keystroke, when the script write and any earlier keys already went to the page the check passed
+const movedWhileTyping = "The browser moved to another tab or is reconnecting since the page origin was checked. Nothing further was typed. " +
+	"Retry in a moment."
+
+func movedRefusal() map[string]any {
+	return vaultFail("error_type", "supervisor_required", "error", movedText)
+}
+
+// The page holder or supervisor session the next script goes to, and the refusal when an operation's checked channel changed since:
+// no script is moved between a page holder and the supervisor, or to a page session the operation never inspected
+func (v *vaultCall) channel() (*pageHolder, string, map[string]any) {
+	p := v.holder()
+	if v.pin == nil {
+		return p, "", nil
+	}
+	if p != nil && p.id != v.pin.holder || p == nil && v.pin.holder != "" {
+		return nil, "", movedRefusal()
+	}
+	if p == nil && v.pin.session == "" && v.supervisor() != nil {
+		return nil, "", movedRefusal()
+	}
+	return p, v.pin.session, nil
+}
+
+// Whether the supervisor still holds the checked session, or there is neither a supervisor nor a checked session
+func (v *vaultCall) holds(session string) bool {
+	s := v.supervisor()
+	if s == nil {
+		return session == ""
+	}
+	return session != "" && s.current() == session
+}
+
+// Holds every later script of the operation to the channel its page was checked on, answering the refusal when the channel moved since.
+// release drops the pin
+func (v *vaultCall) pinTo(page *checked) (release func(), refusal map[string]any) {
+	current := v.holder()
+	left := false
+	switch {
+	case current != nil:
+		left = current.id != page.pin.holder
+	case page.pin.holder != "":
+		left = true
+	default:
+		left = !v.holds(page.pin.session)
+	}
+	saved := v.pin
+	v.pin = &page.pin
+	release = func() { v.pin = saved }
+	if left {
+		return release, movedRefusal()
+	}
+	return release, nil
+}
+
+// The refusal of a write while a human holds the Bot Desktop screen, nil otherwise. Asked at every write, since a prompt or a run of
+// focus checks can last while a human takes over
+func (v *vaultCall) leaseRefusal() map[string]any {
+	if !v.r.sharesScreen(v.ctx, v.cfg, v.r.sessionFor(v.task)) {
+		return nil
+	}
+	if _, err := v.r.desktop.Admit(v.cfg); err != nil {
+		return vaultFail("error_type", "human_has_control", "error", err.Error())
+	}
+	return nil
+}
+
+// The refusal to report when a failed script names a moved channel or a human takeover, nil otherwise. A move is told in fixed words,
+// so the browser's own error text stays out of the result
+func channelRefusal(failure map[string]any) map[string]any {
+	if failure == nil || failure["success"] == true {
+		return nil
+	}
+	switch failure["error_type"] {
+	case "supervisor_required":
+		return vaultFail("error_type", "supervisor_required", "filled_fields", 0, "error", movedText)
+	case "human_has_control":
+		return vaultFail("error_type", "human_has_control", "filled_fields", 0, "error", text(failure["error"]))
+	}
+	return nil
 }
 
 // Evaluates on a page holder, a failure of a secret script answered with fixed text only
 func (v *vaultCall) holderEval(p *pageHolder, expression string, secret bool) map[string]any {
 	if secret {
-		expression = "(() => { try { return (" + expression + "); } catch (_) { return " + jsonText(map[string]any{evalFailed: true}) + "; } })()"
+		expression = `(() => { "use strict"; try { return (` + expression + `); } catch (_) { return { __proto__: null, ` + evalFailed +
+			`: true }; } })()`
 	}
 	result, err := func() (result any, err error) {
 		defer func() {
@@ -101,25 +201,34 @@ func (v *vaultCall) supervisor() *supervisor {
 	return sup
 }
 
-// Evaluates an inspection script on the page holder of the task, otherwise over its supervisor
+// Evaluates a script that carries no value (an inspection, an origin read, an unstamp) on the page holder of the task, otherwise over its
+// supervisor, never awaiting the answer: an awaited answer goes through the page's own then
 func (v *vaultCall) eval(expression string) map[string]any {
-	if p := v.holder(); p != nil {
+	p, session, refusal := v.channel()
+	if refusal != nil {
+		return refusal
+	}
+	if p != nil {
 		return v.holderEval(p, expression, false)
 	}
 	s := v.supervisor()
 	if s == nil {
 		return vaultFail("error", "no supervised browser session for this task. Open the page with browser_exec first")
 	}
-	got := s.evaluate(expression, true, true, 10*time.Second)
+	got := s.evaluate(expression, true, false, 10*time.Second, session)
 	if got["ok"] == true {
-		return map[string]any{"success": true, "result": got["result"]}
+		return map[string]any{"success": true, "result": got["result"], "session": got["session"], "document": got["document"]}
 	}
 	return vaultFail("error", cmp.Or(text(got["error"]), "evaluate failed"))
 }
 
-// Evaluates a script that carries a secret over the supervisor's connection or the page holder, never on a command line
+// Evaluates a script that carries a secret over the supervisor's connection or the page holder, never on a command line. The answer of
+// the supervisor names the document the script was sent to
 func (v *vaultCall) evalSecret(expression string) map[string]any {
-	p := v.holder()
+	p, session, refusal := v.channel()
+	if refusal != nil {
+		return refusal
+	}
 	var s *supervisor
 	if p == nil {
 		s = v.supervisor()
@@ -128,23 +237,57 @@ func (v *vaultCall) evalSecret(expression string) map[string]any {
 		return vaultFail("error_type", "supervisor_required", "error", "Vault fill requires the supervised browser session (direct CDP WebSocket), "+
 			"and this task does not have that session. Open the page with browser_exec and retry.")
 	}
-	if v.r.sharesScreen(v.ctx, v.cfg, v.r.sessionFor(v.task)) {
-		if _, err := v.r.desktop.Admit(v.cfg); err != nil {
-			return vaultFail("error_type", "human_has_control", "error", err.Error())
-		}
+	if taken := v.leaseRefusal(); taken != nil {
+		return taken
 	}
 	if p != nil {
 		return v.holderEval(p, expression, true)
 	}
-	got := s.evaluate(expression, true, true, 10*time.Second)
+	got := s.evaluate(expression, true, false, 10*time.Second, session)
 	if got["ok"] == true {
-		return map[string]any{"success": true, "result": got["result"]}
+		return map[string]any{"success": true, "result": got["result"], "document": got["document"]}
 	}
 	kind := "eval_failed"
-	if strings.Contains(strings.ToLower(text(got["error"])), "supervisor") {
+	if strings.Contains(strings.ToLower(text(got["error"])), "supervisor") || got["code"] == "session_changed" {
 		kind = "supervisor_required"
 	}
 	return vaultFail("error_type", kind, "error", cmp.Or(text(got["error"]), "eval failed"))
+}
+
+// The decoded verdict of a script that answered, nil for a failure or an answer that is no object
+func verdict(res map[string]any) map[string]any {
+	if res["success"] != true {
+		return nil
+	}
+	out, _ := decodeTwice(res["result"]).(map[string]any)
+	return out
+}
+
+// A whole number of a verdict, false for anything else
+func integer(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		if n == float64(int(n)) {
+			return int(n), true
+		}
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i), true
+		}
+	}
+	return 0, false
+}
+
+// The document count a supervisor answer names, -1 for none
+func documentOf(res map[string]any) int {
+	if n, ok := integer(res["document"]); ok {
+		return n
+	}
+	return -1
 }
 
 // JSON text decoded, anything else as it is
@@ -185,34 +328,84 @@ func (v *vaultCall) pageOrigin() string {
 	return origin
 }
 
-// Script true when the selector matches in the document or any open shadow root
-func deepProbe(selector string) string {
-	return "((s) => { const w = (r) => r.querySelector(s) || Array.from(r.querySelectorAll('*')).some((e) => e.shadowRoot && w(e.shadowRoot)); " +
-		"return !!w(document); })(" + jsonText(selector) + ")"
+// Script true when the selector matches in the document or any open shadow root. With rendered only a control a fill could use counts, by
+// the inspection's own visibility test: a password box in a hidden step of the flow does not make a login tab
+func deepProbe(selector string, rendered bool) string {
+	shown := "() => true"
+	if rendered {
+		shown = "(e) => { const st = getComputedStyle(e); return st.display !== 'none' && st.visibility !== 'hidden' && e.getClientRects().length !== 0; }"
+	}
+	return "((s, shown) => { const w = (r) => Array.from(r.querySelectorAll(s)).some(shown) || " +
+		"Array.from(r.querySelectorAll('*')).some((e) => e.shadowRoot && w(e.shadowRoot)); return w(document); })(" + jsonText(selector) + ", " +
+		shown + ")"
 }
 
+// The payment probe's \70 is a CSS escape of p, naming the hint text attribute of an input
 var tabProbes = map[string]string{
-	"login":   deepProbe("input[type=password]"),
-	"payment": deepProbe("input[autocomplete^=cc-], [name*=card i], [placeholder*=card i], [name*=cvc i], [name*=cvv i]"),
-	"address": deepProbe("input[autocomplete^=address-], [autocomplete=postal-code], [name*=address i], [name*=zip i], [name*=postal i]"),
-	"otp": deepProbe("input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i], input[id*=otp i], input[id*=code i], " +
-		"input[name*=totp i], input[aria-label*=code i]"),
+	"login":   deepProbe("input[type=password]", true),
+	"payment": deepProbe(`input[autocomplete^=cc-], [name*=card i], [\70 laceholder*=card i], [name*=cvc i], [name*=cvv i]`, true),
+	"address": deepProbe("input[autocomplete^=address-], [autocomplete=postal-code], [name*=address i], [name*=zip i], [name*=postal i]", true),
+	"otp": deepProbe("input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i], input[id*=otp i], input[id*=code i], "+
+		"input[name*=totp i], input[aria-label*=code i]", true),
 }
 
-// Points the supervisor at the open tab of the origin that holds a form of the kind, empty when none was found
-func (v *vaultCall) focus(origin, kind string) string {
+// True on a page with a frame anywhere, hidden ones too: a frame can take focus between the focus check and a trusted keystroke, so such
+// a page gets the script write, which addresses the stamped control itself
+var frameProbe = deepProbe("iframe, frame, object, embed", false)
+
+// Points the supervisor at the open tab of the origin that holds a form of the kind, and answers that tab's origin and session. nil when
+// none was found or a page holder owns the page
+func (v *vaultCall) focus(origin, kind string) *checked {
 	if v.holder() != nil {
-		return ""
+		return nil
 	}
 	s := v.supervisor()
 	if s == nil {
-		return ""
+		return nil
 	}
 	focused := s.focus(origin, tabProbes[kind], 10*time.Second)
 	if focused["ok"] != true {
-		return ""
+		return nil
 	}
-	return cmp.Or(origin, text(focused["url"]))
+	return &checked{origin: cmp.Or(origin, text(focused["url"])), pin: pin{session: text(focused["session"])}}
+}
+
+// The current page's origin read on the channel current now, and that channel: a reconnect or a page holder coming or going during the
+// read cannot answer for another tab. nil when no origin could be read
+func (v *vaultCall) pageCheck() *checked {
+	at := pin{}
+	if p := v.holder(); p != nil {
+		at.holder = p.id
+	} else if s := v.supervisor(); s != nil {
+		at.session = s.current()
+	}
+	saved := v.pin
+	v.pin = &at
+	origin := v.pageOrigin()
+	v.pin = saved
+	if origin == "" {
+		return nil
+	}
+	return &checked{origin: origin, pin: at}
+}
+
+// The refusal when no page origin could be read, naming the browser when it is the cause: Lightpanda, whose page the supervisor never
+// binds, or a session whose browser offers no DevTools address. fallback when the browser is fine or none is open yet
+func (v *vaultCall) unreadable(fallback string) map[string]any {
+	if v.holder() == nil {
+		if s := v.r.sessionFor(v.task); s != nil {
+			if s.features["lightpanda"] {
+				return vaultFail("error_type", "engine_unsupported", "error", "browser_vault cannot read or fill pages on the Lightpanda engine. Set "+
+					"the browser engine to Chromium in /browser to use saved logins.")
+			}
+			if v.supervisor() == nil {
+				return vaultFail("error_type", "supervisor_required", "error", "browser_vault needs a browser it reaches over CDP, and this "+
+					"session's browser offers none, as a cloud browser without a DevTools address does. Use the local browser, /browser "+
+					"connect, or a browser service with a CDP endpoint.")
+			}
+		}
+	}
+	return vaultFail("error", fallback)
 }
 
 // The exact origins an item may be filled on
@@ -226,31 +419,33 @@ func origins(item *vault.Item) []string {
 	return nil
 }
 
-// Origin of the page when it is one the item was saved for, otherwise the refusal
-func (v *vaultCall) bound(item *vault.Item, kind string) (string, map[string]any) {
+// The checked page when its origin is one the item was saved for, otherwise the refusal. Checked before any value is resolved, and again
+// inside every script that carries one
+func (v *vaultCall) bound(item *vault.Item, kind string) (*checked, map[string]any) {
 	allowed := origins(item)
 	if len(allowed) == 0 {
-		return "", vaultFail("error_type", "no_origin", "error", fmt.Sprintf("Vault item %s has no bound origin, and %s items are filled only on "+
+		return nil, vaultFail("error_type", "no_origin", "error", fmt.Sprintf("Vault item %s has no bound origin, and %s items are filled only on "+
 			"their saved site.", pyQuote(item.ID), item.Kind))
 	}
-	page := ""
+	var page *checked
 	for _, candidate := range allowed {
-		if o := v.focus(candidate, kind); o != "" {
-			page = o
+		if page = v.focus(candidate, kind); page != nil {
 			break
 		}
 	}
-	page = cmp.Or(page, v.pageOrigin())
-	if page == "" {
-		return "", vaultFail("error", "Could not determine the current page origin. Navigate to the login page first.")
+	if page == nil {
+		page = v.pageCheck()
 	}
-	if !slices.Contains(allowed, page) {
+	if page == nil {
+		return nil, v.unreadable("Could not determine the current page origin. Navigate to the login page first.")
+	}
+	if !slices.Contains(allowed, page.origin) {
 		noun := "origin"
 		if len(allowed) > 1 {
 			noun = strs.Plural(noun)
 		}
-		return "", vaultFail("error_type", "origin_mismatch", "error", "Refused: current page origin ("+page+") does not match the vault item's bound "+
-			noun+" ("+strings.Join(allowed, ", ")+"). Vault fills only run on the credential's exact saved "+noun+".")
+		return nil, vaultFail("error_type", "origin_mismatch", "error", "Refused: current page origin ("+page.origin+") does not match the vault "+
+			"item's bound "+noun+" ("+strings.Join(allowed, ", ")+"). Vault fills only run on the credential's exact saved "+noun+".")
 	}
 	return page, nil
 }
@@ -366,7 +561,7 @@ func (v *vaultCall) saveLogin(label string) string {
 	v.focus("", "login")
 	origin := v.pageOrigin()
 	if origin == "" {
-		return vaultJSON(vaultFail("error", "Open the site's login page first, because the login is saved for that page's origin."))
+		return vaultJSON(v.unreadable("Open the site's login page first, because the login is saved for that page's origin."))
 	}
 	if !v.canAsk() {
 		return vaultJSON(vaultFail("error_type", "prompt_unavailable", "error", "This session cannot ask the user for a login (headless/cron/API). "+
@@ -386,7 +581,7 @@ func (v *vaultCall) saveLogin(label string) string {
 	kind := "username"
 	if strings.Contains(identifier, "@") {
 		kind = "email"
-	} else if digits := strings.TrimLeft(identifier, "+"); digits != "" && strings.Trim(digits, "0123456789") == "" {
+	} else if looksLikePhone(identifier) {
 		kind = "phone"
 	}
 	item, err := v.r.vault.Store(v.cfg).Add("login", site, origin, map[string]string{"identifier_type": kind, "identifier": identifier,
@@ -395,11 +590,28 @@ func (v *vaultCall) saveLogin(label string) string {
 	if err != nil {
 		return vaultJSON(vaultFail("error_type", "save_failed", "error", err.Error()))
 	}
-	var filled any
+	var filled map[string]any
 	json.Unmarshal([]byte(v.fill(item.ID)), &filled)
+	next := text(filled["next"])
+	if next == "" {
+		next = "The login is saved but the fill did not land (see fill). Call browser_vault action=fill with this handle once the form is ready."
+	}
 	return orderedJSON(map[string]any{"success": true, "handle": item.ID, "origin": origin, "identifier": identifier, "identifier_type": kind,
-		"fill": filled, "next": "Type the identifier into the username field if the form has that field, then submit."}, "success", "handle", "origin",
-		"identifier", "identifier_type", "fill", "next")
+		"fill": filled, "next": next}, "success", "handle", "origin", "identifier", "identifier_type", "fill", "next")
+}
+
+// Digits with the separators people type a phone number with, a + leading or following one (
+var phoneShape = regexp.MustCompile(`^(?:\(\s*)?\+?[\p{Nd}\s().-]+$`)
+
+// A typed phone number however it is grouped, seven digits at least so a short numeric handle stays a username
+func looksLikePhone(identifier string) bool {
+	digits := 0
+	for _, r := range identifier {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	return digits >= 7 && phoneShape.MatchString(identifier)
 }
 
 // Controls of the inspection that are objects
@@ -454,7 +666,7 @@ func (v *vaultCall) enterCode(handle string) string {
 	if err != nil {
 		return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", err.Error()))
 	}
-	origin := ""
+	var page *checked
 	if item != nil {
 		bound, refusal := v.bound(item, "otp")
 		if refusal != nil {
@@ -463,16 +675,28 @@ func (v *vaultCall) enterCode(handle string) string {
 			}
 			return vaultJSON(refusal)
 		}
-		origin = bound
+		page = bound
 	} else {
 		v.focus("", "otp")
-		if origin = v.pageOrigin(); origin == "" {
-			return vaultJSON(vaultFail("error", "No page with a code field is open."))
+		if page = v.pageCheck(); page == nil {
+			return vaultJSON(v.unreadable("No page with a code field is open."))
 		}
 	}
+	release, refusal := v.pinTo(page)
+	defer release()
+	if refusal != nil {
+		return vaultJSON(refusal)
+	}
+	nonce := strs.Random(8)
+	defer v.eval(unstampJS(nonce))
+	return v.codeOnPage(login, handle, item, page.origin, nonce)
+}
+
+// Inspects the page for its code field, stamping under the nonce, and writes the code: made from the saved login's authenticator key,
+// otherwise asked of the user
+func (v *vaultCall) codeOnPage(login vault.Login, handle string, item *vault.Item, origin, nonce string) string {
 	site := host(origin)
-	n := strs.Random(8)
-	inspect := v.eval(inspectionJS(n))
+	inspect := v.eval(inspectionJS(nonce))
 	var raw any
 	if inspect["success"] == true {
 		raw = decodeTwice(inspect["result"])
@@ -488,16 +712,25 @@ func (v *vaultCall) enterCode(handle string) string {
 	}
 	write := func(code, source string) string {
 		redact.Fill(v.cfg.Profile(), code)
-		result := v.evalSecret(fillJS(codeFills(codes, code), origin, n))
-		if result["success"] != true {
-			return vaultJSON(vaultFail("error", cmp.Or(text(result["error"]), "fill failed")))
+		secret := map[string]string{"code": code}
+		defer clear(secret)
+		fills := codeFills(codes, code)
+		written := v.jsWrite(fills, origin, nonce, secret)
+		if written["success"] != true {
+			if written["error_type"] == "origin_changed" {
+				written["error"] = "The page navigated before the code could be entered. Nothing was written."
+			}
+			return vaultJSON(written)
 		}
-		parsed, _ := decodeTwice(result["result"]).(map[string]any)
-		if parsed["refused"] == "origin_changed" {
-			return vaultJSON(vaultFail("error_type", "origin_changed", "error", "The page navigated before the code could be entered. Nothing was written."))
+		checked, onward := v.settle(fills, nonce, origin, documentOf(written), true)
+		if onward {
+			return vaultJSON(map[string]any{"success": true, "filled_fields": written["filled"], "origin": origin, "source": source,
+				"next": "The page moved on once the code was in, as a site that submits on the last digit does. Check where it went before going on."})
 		}
-		count := cast.ToInt(parsed["filled"])
-		return vaultJSON(map[string]any{"success": count != 0, "filled_fields": count, "origin": origin, "source": source,
+		if checked["success"] != true {
+			return vaultJSON(checked)
+		}
+		return vaultJSON(map[string]any{"success": true, "filled_fields": checked["landed"], "origin": origin, "source": source,
 			"next": "Submit the form (many sites auto-submit when the last digit lands)."})
 	}
 	if item != nil {
@@ -552,17 +785,24 @@ func (v *vaultCall) fill(handle string) string {
 	if refusal != nil {
 		return vaultJSON(refusal)
 	}
-	if item.Kind == "payment" && !v.confirmPayment(item.Label, page) {
+	if item.Kind == "payment" && !v.confirmPayment(item.Label, page.origin) {
 		return vaultJSON(vaultFail("error_type", "payment_declined", "error", "The user did not confirm filling this payment card. Do not retry. Ask "+
 			"them instead."))
 	}
-	return v.fillBound(login, handle, item, page)
+	release, refusal := v.pinTo(page)
+	defer release()
+	if refusal != nil {
+		return vaultJSON(refusal)
+	}
+	nonce := strs.Random(8)
+	defer v.eval(unstampJS(nonce))
+	return v.fillBound(login, handle, item, page.origin, nonce)
 }
 
-// Inspects the page, reads the item's secret and writes it, once the origin passed
-func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item, page string) string {
-	n := strs.Random(8)
-	inspect := v.eval(inspectionJS(n))
+// Inspects the page, stamping under the nonce, reads the item's secret, writes it and reads it back, once the origin passed. A login's
+// identifier is typed as trusted input where the supervisor can, every other value goes by the script write on its stamped control
+func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item, page, nonce string) string {
+	inspect := v.eval(inspectionJS(nonce))
 	if inspect["success"] != true {
 		return vaultJSON(vaultFail("error", "Could not inspect page inputs: "+cmp.Or(text(inspect["error"]), "eval failed")))
 	}
@@ -575,6 +815,8 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 		classify = classifyLogin
 	}
 	var matched []classified
+	// Every inspected control's type, classified or not: the identifier fallback picks an unclassified box and types it like any other
+	types := map[int]string{}
 	for _, entry := range raw {
 		obj, ok := entry.(map[string]any)
 		if !ok {
@@ -584,6 +826,7 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 		if err != nil {
 			return tools.ErrorResult(err)
 		}
+		types[c.Index] = c.Type
 		if result := classify(c); result != nil {
 			matched = append(matched, *result)
 		}
@@ -592,13 +835,15 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 		return vaultJSON(vaultFail("error", "No "+item.Kind+" form fields were found on the current page."))
 	}
 	var secret map[string]string
-	var fills []fill
+	var fills, identifier []fill
 	var err error
 	if item.Kind == "login" {
 		var password string
 		if password, err = login.Password(v.ctx, handle); err == nil {
 			secret = map[string]string{"password": password}
 			fills = passwordFill(matched, password)
+			identifier = identifierFill(matched, raw, fills, item.Identifier, item.IdentifierType)
+			fills = append(fills, identifier...)
 		}
 	} else if secret, err = login.Secret(v.ctx, handle); err == nil {
 		fields := vault.AddressFields
@@ -625,40 +870,39 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 	} else {
 		redact.Fill(v.cfg.Profile(), secret["password"])
 	}
-	result, evalErr := func() (result map[string]any, err error) {
-		defer func() {
-			if r := recover(); r != nil {
-				err = fmt.Errorf("%v", r)
-			}
-		}()
-		return v.evalSecret(fillJS(fills, page, n)), nil
-	}()
-	if evalErr != nil {
-		return vaultJSON(vaultFail("error", vault.Scrub(evalErr.Error(), secret)))
-	}
-	if result["success"] != true {
-		out := vaultFail("error", vault.Scrub(cmp.Or(text(result["error"]), "fill failed"), secret))
-		if kind := result["error_type"]; config.Truthy(kind) {
-			out["error_type"] = kind
-		}
-		return vaultJSON(out)
-	}
-	parsed, _ := decodeTwice(result["result"]).(map[string]any)
-	if parsed["refused"] == "origin_changed" {
-		return vaultJSON(vaultFail("error_type", "origin_changed", "error", "Refused: the page navigated away from the bound origin ("+page+") before the "+
-			"fill could run (now on "+cmp.Or(text(parsed["found"]), "unknown")+"). Nothing was written."))
-	}
-	count := cast.ToInt(parsed["filled"])
-	out := map[string]any{"success": count != 0, "filled_fields": count, "backend": login.Name, "display_name": login.Title, "kind": item.Kind,
-		"origin": page}
-	if item.Kind == "login" {
-		next := "Submit. If the site then asks for a verification code, call browser_vault action=enter_code with this handle"
-		if item.OTP {
-			next += " (a code will be generated automatically)."
+	// Only a login's identifier is typed: a keystroke lands wherever focus is when the browser takes it, so the password, card and address
+	// values go by the guarded script write, which addresses the stamped control itself
+	var typed, scripted []fill
+	for _, f := range fills {
+		kind, inspected := types[f.Index]
+		if inspected && kind != "select" && kind != "checkbox" && kind != "radio" && item.Kind == "login" && f.Token != "current-password" {
+			typed = append(typed, f)
 		} else {
-			next += "."
+			scripted = append(scripted, f)
 		}
-		out["next"] = next
+	}
+	var s *supervisor
+	if len(typed) > 0 {
+		s = v.typist()
+	}
+	if s != nil {
+		if result := v.trustedTyping(s, typed, scripted, page, nonce, secret); result["ok"] != true {
+			delete(result, "ok")
+			return vaultJSON(result)
+		}
+	} else if written := v.jsWrite(fills, page, nonce, secret); written["success"] != true {
+		return vaultJSON(written)
+	}
+	checked := v.readBack(fills, nonce, page)
+	if checked["success"] != true {
+		return vaultJSON(checked)
+	}
+	out := map[string]any{"success": true, "filled_fields": checked["landed"], "backend": login.Name, "display_name": login.Title,
+		"kind": item.Kind, "origin": page}
+	if item.Kind == "login" {
+		// The read-back passed, so every targeted field holds its value: the identifier was filled exactly when one was targeted
+		out["identifier_filled"] = len(identifier) > 0
+		out["next"] = loginNext(item, len(identifier) > 0)
 	} else {
 		tokens := make([]string, len(fills))
 		for i, f := range fills {
@@ -668,6 +912,126 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 		out["fields"] = tokens
 	}
 	return vaultJSON(out)
+}
+
+// The step after a login fill landed: submit, after typing the identifier where the fill found no single box for it
+func loginNext(item *vault.Item, identifierFilled bool) string {
+	next := "Submit."
+	if item.Identifier != "" && !identifierFilled {
+		next = "Type the identifier into the username field if the form has one, then submit."
+	}
+	next += " If the site then asks for a verification code, call browser_vault action=enter_code with this handle"
+	if item.OTP {
+		return next + " (a code will be generated automatically)."
+	}
+	return next + "."
+}
+
+// Writes the fills with the fill script: how many fields took a value and the document it ran on, otherwise the refusal ready to return,
+// also when no field took one. Every error is scrubbed of the secret
+func (v *vaultCall) jsWrite(fills []fill, origin, nonce string, secret map[string]string) map[string]any {
+	result, err := func() (result map[string]any, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("%v", r)
+			}
+		}()
+		return v.evalSecret(fillJS(fills, origin, nonce)), nil
+	}()
+	if err != nil {
+		return vaultFail("error", vault.Scrub(err.Error(), secret))
+	}
+	if result["success"] != true {
+		out := vaultFail("error", vault.Scrub(cmp.Or(text(result["error"]), "fill failed"), secret))
+		if kind := result["error_type"]; config.Truthy(kind) {
+			out["error_type"] = kind
+		}
+		return out
+	}
+	parsed := verdict(result)
+	if parsed["refused"] == "origin_changed" {
+		return vaultFail("error_type", "origin_changed", "error", "Refused: the page navigated away from the bound origin ("+origin+") before the "+
+			"fill could run (now on "+cmp.Or(text(parsed["found"]), "unknown")+"). Nothing was written.")
+	}
+	if wrote, _ := integer(parsed["filled"]); wrote > 0 {
+		return map[string]any{"success": true, "filled": wrote, "document": result["document"]}
+	}
+	return vaultFail("error_type", "fill_not_written", "filled_fields", 0, "error", "No field accepted the write, so nothing was filled on this page.")
+}
+
+// Read-back pacing. A framework commits on its own schedule, so one read is a guess: a sample every readEvery, a value counted as kept
+// once every field read back right for readStable, a miss given up on at readCeiling
+const (
+	readEvery   = 10 * time.Millisecond
+	readStable  = 200 * time.Millisecond
+	readCeiling = 500 * time.Millisecond
+)
+
+// Polls the filled controls until the page kept every value for readStable, a miss resetting the window and readCeiling ending it as
+// reverted: the claim about the page, where the fill's own count is only one about the write. Counts only, no value leaves the page, and
+// every poll checks the origin again, since a login that submits on input can land on the next page mid-poll
+func (v *vaultCall) readBack(fills []fill, nonce, origin string) map[string]any {
+	out, _ := v.settle(fills, nonce, origin, -1, false)
+	return out
+}
+
+// The read-back, and whether the page moved on after the write: it left the origin, committed another document than the write's
+// (document, -1 when unknown) or dropped every filled control. With onward a page that moved on ends the read-back at once
+func (v *vaultCall) settle(fills []fill, nonce, origin string, document int, onward bool) (map[string]any, bool) {
+	expected := len(fills)
+	started := time.Now()
+	var since time.Time
+	landed, reverted := 0, 0
+	timer := time.NewTimer(readEvery)
+	defer timer.Stop()
+	for {
+		select {
+		case <-v.ctx.Done():
+			return vaultFail("error_type", "fill_unverified", "filled_fields", 0, "error", "The call ended before the page could be read back, so "+
+				"the fill is treated as failed."), false
+		case <-timer.C:
+		}
+		got := v.evalSecret(fillVerifyJS(fills, nonce, origin, false))
+		if refusal := channelRefusal(got); refusal != nil {
+			return refusal, false
+		}
+		checked := verdict(got)
+		if checked["refused"] == "origin_changed" {
+			return vaultFail("error_type", "origin_changed", "filled_fields", 0, "error", "The page left the bound origin ("+origin+") before the fill "+
+				"could be read back (now on "+cmp.Or(text(checked["found"]), "unknown")+"), so it is treated as failed."), true
+		}
+		if checked == nil {
+			return vaultFail("error_type", "fill_unverified", "filled_fields", 0, "error", "The page could not be read back, so the fill is treated "+
+				"as failed rather than claimed."), false
+		}
+		landed, _ = integer(checked["landed"])
+		reverted, _ = integer(checked["reverted"])
+		missing, _ := checked["missing"].([]any)
+		at := documentOf(got)
+		if onward && (document >= 0 && at >= 0 && at != document || expected > 0 && len(missing) == expected) {
+			return nil, true
+		}
+		now := time.Now()
+		if landed < expected {
+			since = time.Time{}
+			if now.Sub(started) >= readCeiling {
+				break
+			}
+		} else {
+			if since.IsZero() {
+				since = now
+			}
+			if now.Sub(since) >= readStable {
+				break
+			}
+		}
+		timer.Reset(readEvery)
+	}
+	if landed < expected {
+		return vaultFail("error_type", "fill_reverted", "filled_fields", 0, "error", fmt.Sprintf("The page did not keep the value: %d of %s "+
+			"reverted or were re-rendered. Nothing is filled.", reverted, strs.Count(expected, "field"))), false
+	}
+	return map[string]any{"success": true, "landed": landed}, false
 }
 
 // The user's yes, asked every time, before a card is written into a page
@@ -707,10 +1071,10 @@ func (o orderedMap) MarshalJSON() ([]byte, error) {
 
 const vaultAbout = "Fill saved logins, 2FA codes, cards and addresses on the CURRENT browser page. Secrets never enter the conversation. " +
 	"Actions:\n" +
-	"- list: call it first. It gives the saved logins, cards and addresses as handles. A login carries the identifier you type yourself with " +
-	"the browser's input tool, and locked password managers appear under `locked`.\n" +
-	"- fill (handle): fills a login's password, a card's fields once the user confirms, or an address's fields. It is refused " +
-	"unless the page origin matches the item.\n" +
+	"- list: call it first. It gives the saved logins, cards and addresses as handles. A login carries its identifier, and locked password " +
+	"managers appear under `locked`.\n" +
+	"- fill (handle): fills a login's identifier and password, a card's fields once the user confirms, or an address's fields. It is " +
+	"refused unless the page origin matches the item. When its next step says to type the identifier, type it with the browser's input tool.\n" +
 	"- save_login: for a site with nothing saved. The user enters the login in a masked prompt, and Icebath saves and fills it.\n" +
 	"- enter_code: a one-time or 2FA code after the password, generated from a saved authenticator key or requested from the user. no_code_field " +
 	"means the user approves on their device.\n" +

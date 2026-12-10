@@ -1,12 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
@@ -37,6 +39,9 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	if w := wantsOf(ctx); w != nil && message.wants == nil {
 		message.wants, message.auto = w, true
 	}
+	// A message a command queues for its sender is written by them
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	message.author = cmp.Or(message.author, by.author)
 	// A run nobody watches bounds how long the message's turn waits for a failing provider
 	if u := unwatchedOf(ctx); u != nil {
 		message.scope = u.scoped(message.scope)
@@ -55,14 +60,14 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 		r.release()
 	}
 	if message.wants == nil {
-		message = message.admitted(a.admitAs(r, message.text, message.principal, message.request, message.hosted))
+		message = message.admitted(a.admitAs(r, message.text, message.principal, message.request, message.hosted, message.byline))
 	}
 	r.push(message)
 	r.publishQueue()
 	if r.busy {
 		r.yield.Store(true)
 		if !message.auto {
-			a.notify(r, queuedNote)
+			a.notify(r, agentlaunch.Queued)
 		}
 		return nil
 	}

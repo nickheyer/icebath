@@ -2,27 +2,27 @@ package contexts
 
 import (
 	"bytes"
-	"encoding/base64"
+	"cmp"
 	"image"
 	"image/color"
-	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/rs/zerolog/log"
 	"golang.org/x/image/draw"
-	"golang.org/x/image/webp"
 
+	"github.com/nickheyer/icebath/v2/internal/images"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 const (
-	// Size a picture is shrunk under for a provider that refused one as too large, and the longest side it keeps by default
-	shrinkBytes     = 4 * 1024 * 1024
+	// Longest side a picture keeps by default when a provider refused one as too large
 	shrinkDimension = 8000
 	// Shortest side a shrink goes down to
 	shrinkFloor = 64
@@ -32,6 +32,46 @@ var (
 	patchLimit = regexp.MustCompile(`exceeding the limit of\s*([0-9]{2,7})`)
 	sideLimit  = regexp.MustCompile(`max allowed size(?:\s+for [^:]+)?:\s*([0-9]{3,5})\s*pixels?`)
 )
+
+// Text a tool result or a reply that calls tools is left with once its pictures are taken out and nothing else is left of it
+const imagesRemoved = "[image content removed: the server does not support images]"
+
+// Copies of the messages without their pictures, for a picture the server could not decode: the videos stay, which the model reads. A tool
+// result or a reply that calls tools left with nothing reads imagesRemoved, which keeps its call paired, and any other message left with
+// nothing is dropped. The input itself when none carries a picture
+func WithoutImages(messages []*sessionsv1.Message) []*sessionsv1.Message {
+	return without(messages, func(media *sessionsv1.Media) bool { return strings.HasPrefix(media.GetMimeType(), "image/") })
+}
+
+// Copies of the messages as WithoutImages makes them, the videos taken out as well, for a model that takes text only
+func WithoutMedia(messages []*sessionsv1.Message) []*sessionsv1.Message {
+	return without(messages, func(*sessionsv1.Media) bool { return true })
+}
+
+// without takes the media out that gone says, as WithoutImages does
+func without(messages []*sessionsv1.Message, gone func(*sessionsv1.Media) bool) []*sessionsv1.Message {
+	held := func(m *sessionsv1.Message) bool { return slices.ContainsFunc(m.GetMedia(), gone) }
+	if !slices.ContainsFunc(messages, held) {
+		return messages
+	}
+	out := make([]*sessionsv1.Message, 0, len(messages))
+	for _, m := range messages {
+		if !held(m) {
+			out = append(out, m)
+			continue
+		}
+		stripped := Copy(m)
+		stripped.Media = slices.DeleteFunc(slices.Clone(stripped.GetMedia()), gone)
+		if len(stripped.GetMedia()) == 0 && strings.TrimSpace(cmp.Or(stripped.GetSent(), stripped.GetText())) == "" {
+			if stripped.GetRole() != sessionsv1.Role_ROLE_TOOL && len(stripped.GetToolCalls()) == 0 {
+				continue
+			}
+			stripped.Text, stripped.Sent = imagesRemoved, ""
+		}
+		out = append(out, stripped)
+	}
+	return out
+}
 
 // Longest side in pixels a provider's refusal of a picture allows, the default when it says none
 func ImageLimit(message string) int {
@@ -89,7 +129,7 @@ func ShrinkImages(messages []*sessionsv1.Message, longest int) ([]*sessionsv1.Me
 			out[i] = copied
 		}
 	}
-	limit := float64(shrinkBytes) / (1024 * 1024)
+	limit := float64(provider.MaxImageBytes) / (1024 * 1024)
 	if changed > 0 {
 		log.Info().Int("parts", changed).Float64("megabytes", limit).
 			Msg("image-shrink recovery: re-encoded image part(s) to fit under the limit")
@@ -108,13 +148,14 @@ func shrink(media *sessionsv1.Media, longest int) (*sessionsv1.Media, bool, bool
 		return media, false, false
 	}
 	data := media.GetData()
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	width, height, err := images.Size(data, media.GetMimeType())
 	known := err == nil
-	over := base64.StdEncoding.EncodedLen(len(data)) > shrinkBytes || known && max(config.Width, config.Height) > longest
+	over := dataURLChars(media) > provider.MaxImageBytes || known && max(width, height) > longest
 	if !over {
 		return media, false, false
 	}
-	img, err := decodeImage(data, media.GetMimeType())
+	// Decoded under the bound on pixels, so an image that would decode to more than memory holds is refused, not decoded
+	img, err := images.Decode(data, media.GetMimeType())
 	if err != nil {
 		log.Warn().Err(err).Msg("image-shrink recovery: re-encode failed")
 		return media, false, true
@@ -145,8 +186,9 @@ func shrink(media *sessionsv1.Media, longest int) (*sessionsv1.Media, bool, bool
 			log.Warn().Err(err).Msg("image-shrink recovery: re-encode failed")
 			return media, false, true
 		}
-		if base64.StdEncoding.EncodedLen(encoded.Len()) <= shrinkBytes && max(size.X, size.Y) <= longest {
-			return &sessionsv1.Media{MimeType: mime, Data: encoded.Bytes()}, true, false
+		shrunk := &sessionsv1.Media{MimeType: mime, Data: encoded.Bytes()}
+		if dataURLChars(shrunk) <= provider.MaxImageBytes && max(size.X, size.Y) <= longest {
+			return shrunk, true, false
 		}
 		if size.X == shrinkFloor || size.Y == shrinkFloor {
 			break
@@ -155,22 +197,6 @@ func shrink(media *sessionsv1.Media, longest int) (*sessionsv1.Media, bool, bool
 		keepPNG = false
 	}
 	return media, false, true
-}
-
-func decodeImage(data []byte, mime string) (image.Image, error) {
-	reader := bytes.NewReader(data)
-	switch mime {
-	case "image/png":
-		return png.Decode(reader)
-	case "image/jpeg", "image/jpg":
-		return jpeg.Decode(reader)
-	case "image/gif":
-		return gif.Decode(reader)
-	case "image/webp":
-		return webp.Decode(reader)
-	}
-	img, _, err := image.Decode(reader)
-	return img, err
 }
 
 // Picture on white, as JPEG keeps no transparency

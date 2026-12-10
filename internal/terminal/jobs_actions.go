@@ -478,8 +478,7 @@ func (j *Job) stdinError() string {
 }
 
 // Runs an operation on the job's stdin: its pseudo terminal, or the pipe a command taken into the background was given its input on
-func (r *Jobs) stdin(cfg *config.Config, session, id string, onPty func(*ptyProc) error, onPipe func(*HostProc) error, ok *Report) *Report {
-	j := r.Get(cfg, session, id)
+func (r *Jobs) stdin(j *Job, id string, onPty func(*ptyProc) error, onPipe func(*HostProc) error, ok *Report) *Report {
 	if j == nil {
 		return notFound(id)
 	}
@@ -501,28 +500,162 @@ func (r *Jobs) stdin(cfg *config.Config, session, id string, onPty func(*ptyProc
 	return ok
 }
 
-// Sends the text to the job's stdin as it is, with no newline
-func (r *Jobs) Write(cfg *config.Config, session, id, data string) *Report {
-	return r.stdin(cfg, session, id, func(p *ptyProc) error { return p.Write([]byte(data)) }, func(*HostProc) error { return errClosed },
-		&Report{Status: "ok", BytesWritten: ptr(utf8.RuneCountInString(data))})
+// Asked before text goes to a job's stdin, with the text sent to it before, newest last, the text and the folder the job started in:
+// whether the text may be sent. The text sent before starts at the start of a line; once older text was let go it is the lines let go
+// and then the text kept, which Earlier reads apart
+type Allow func(sent, data, cwd string) bool
+
+// Most of the text sent to a job's stdin that it keeps whole for an Allow to read, and the longest line an Allow is handed, always from its
+// start
+const typedKept = 64 * 1024
+
+// Most bytes of the lines let go of that a job keeps, each once, the newest last, past which the oldest are forgotten
+const forgetKept = 256 * 1024
+
+// What the text sent before starts with once older text was let go of, and what ends the lines let go of before the text kept. The rune
+// after the first says whether some of them were forgotten, 1, or not, 0, or that nothing was let go and the text kept starts with a NUL
+// itself, 2
+const Dropped = "\x00"
+
+// A write would make a line an Allow can't be handed from its start
+var errLong = fmt.Errorf("The text was not sent: it makes a line longer than %d bytes, more than icebath reads of one line before it "+
+	"sends text to a process. Send Enter before a line grows that long.", typedKept)
+
+// The text sent to a job before as an Allow is handed it, read apart: the text kept whole, the lines let go of, oldest first, each once
+// in the place it was last sent, whether any text was let go, and whether some of the lines let go were forgotten too
+func Earlier(sent string) (kept string, earlier []string, dropped, forgot bool) {
+	rest, ok := strings.CutPrefix(sent, Dropped)
+	if !ok || rest == "" {
+		return sent, nil, false, false
+	}
+	lines, kept, ok := strings.Cut(rest[1:], Dropped)
+	if !ok {
+		return sent, nil, false, false
+	}
+	if lines != "" {
+		earlier = strings.Split(strings.TrimSuffix(lines, "\n"), "\n")
+	}
+	return kept, earlier, rest[0] != '2', rest[0] == '1'
 }
 
-// Sends the text and Enter: a carriage return on a pseudo terminal, a newline elsewhere
-func (r *Jobs) Submit(cfg *config.Config, session, id, data string) *Report {
+// Sends the text to the job's stdin as it is, with no newline, once allow lets it, unasked when nil. Writes to one job go one at a time,
+// so none lands between the check of the text and its write
+func (r *Jobs) Write(cfg *config.Config, session, id, data string, allow Allow) *Report {
+	return r.write(r.Get(cfg, session, id), id, data, allow)
+}
+
+// Sends the text and Enter, a carriage return on a pseudo terminal and a newline elsewhere, once allow lets it, unasked when nil
+func (r *Jobs) Submit(cfg *config.Config, session, id, data string, allow Allow) *Report {
+	j := r.Get(cfg, session, id)
 	enter := "\n"
-	if j := r.Get(cfg, session, id); j != nil && j.pty != nil {
+	if j != nil && j.pty != nil {
 		enter = ptyEnter
 	}
-	return r.Write(cfg, session, id, data+enter)
+	return r.write(j, id, data+enter, allow)
+}
+
+func (r *Jobs) write(j *Job, id, data string, allow Allow) *Report {
+	if j == nil {
+		return notFound(id)
+	}
+	j.typing.Lock()
+	defer j.typing.Unlock()
+	return r.stdin(j, id, func(p *ptyProc) error {
+		if len(lineInProgress(j.typed, data)) > typedKept {
+			return errLong
+		}
+		if allow != nil && !allow(j.typed, data, j.Cwd) {
+			return errRefused
+		}
+		if err := p.Write([]byte(data)); err != nil {
+			return err
+		}
+		j.typed = lastTyped(j.typed, data)
+		return nil
+	}, func(*HostProc) error { return errClosed }, &Report{Status: "ok", BytesWritten: ptr(utf8.RuneCountInString(data))})
+}
+
+// The line the text leaves in progress after what was sent before, from its start
+func lineInProgress(typed, data string) string {
+	if at := strings.LastIndexAny(data, "\r\n"); at >= 0 {
+		return data[at+1:]
+	}
+	kept, _, _, _ := Earlier(typed)
+	return kept[strings.LastIndexAny(kept, "\r\n")+1:] + data
+}
+
+// What a job keeps of the text sent to it once the text is sent after it: the newest typedKept bytes of it from the start of a line, and
+// once older text is let go, the lines let go of before them, each once in the place it was last sent, within forgetKept. A write never
+// leaves a line in progress longer than typedKept, so a line starts in the bytes kept
+func lastTyped(typed, data string) string {
+	kept, earlier, dropped, forgot := Earlier(typed)
+	text := kept + data
+	if len(text) > typedKept {
+		cut := len(text) - typedKept
+		let := text
+		if at := strings.IndexAny(text[cut-1:], "\r\n"); at >= 0 {
+			let, text = text[:cut+at], text[cut+at:]
+		} else {
+			text = ""
+		}
+		earlier, forgot = forget(earlier, let, forgot)
+		dropped = true
+	}
+	flag := "0"
+	switch {
+	case !dropped && strings.HasPrefix(text, Dropped):
+		flag = "2"
+	case !dropped:
+		return text
+	case forgot:
+		flag = "1"
+	}
+	lines := ""
+	if len(earlier) > 0 {
+		lines = strings.Join(earlier, "\n") + "\n"
+	}
+	return Dropped + flag + lines + Dropped + text
+}
+
+// The lines let go of with the lines of the text added, each once in the place it was last sent and without the NUL that ends them, the
+// oldest forgotten past forgetKept, and whether any were forgotten
+func forget(earlier []string, text string, forgot bool) ([]string, bool) {
+	last := map[string]int{}
+	var order []string
+	for _, line := range slices.Concat(earlier, strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' })) {
+		line = strings.ReplaceAll(line, Dropped, "")
+		if line == "" {
+			continue
+		}
+		last[line] = len(order)
+		order = append(order, line)
+	}
+	var out []string
+	size := 0
+	for i := len(order) - 1; i >= 0; i-- {
+		line := order[i]
+		if last[line] != i {
+			continue
+		}
+		if size+len(line)+1 > forgetKept {
+			forgot = true
+			break
+		}
+		size += len(line) + 1
+		out = append(out, line)
+	}
+	slices.Reverse(out)
+	return out, forgot
 }
 
 // Sends end of file to the job's stdin without killing it
 func (r *Jobs) EOF(cfg *config.Config, session, id string) *Report {
+	j := r.Get(cfg, session, id)
 	message := "stdin closed"
-	if j := r.Get(cfg, session, id); j != nil && j.pty != nil {
+	if j != nil && j.pty != nil {
 		message = "EOF sent"
 	}
-	return r.stdin(cfg, session, id, func(p *ptyProc) error { return p.SendEOF() }, func(*HostProc) error { return nil }, &Report{Status: "ok", Message: message})
+	return r.stdin(j, id, func(p *ptyProc) error { return p.SendEOF() }, func(*HostProc) error { return nil }, &Report{Status: "ok", Message: message})
 }
 
 // List returns the session's running and recently finished jobs, with their saved receipts when receipts is set. An empty session lists
@@ -649,6 +782,9 @@ func (r *Jobs) Close() {
 
 // A command's stdin pipe carries only the text it was started with, closed once that was written
 var errClosed = errors.New("stdin pipe is closed")
+
+// The Allow of a write refused its text
+var errRefused = errors.New("the text was refused and not sent")
 
 // What the processes screen shows of a job
 type View struct {

@@ -16,6 +16,9 @@ const (
 	LoopMessages = Key + ".loop_messages"
 	LoopWindow   = Key + ".loop_window"
 	LoopPause    = Key + ".loop_pause"
+	// Most messages of one exchange between bots, which a person or a job starts anew, and whether a reply to a bot expects an answer
+	LoopHops    = Key + ".loop_hops"
+	LoopReplies = Key + ".loop_replies"
 	// The session is a Bot Session: set among the session's own settings as it is made, never in a profile's
 	Chat = Key + ".chat"
 )

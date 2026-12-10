@@ -7,6 +7,8 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// The limits of exchanges between bots hold only while the loop guard is on
+	guarded := &config.When{Key: LoopGuard, Is: []string{"true"}}
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Bots",
@@ -26,11 +28,17 @@ func Register(cfg *config.Config) {
 				Help:    "Reject bot messages for the cooldown period when the message limit is exceeded.",
 				Default: true, Advanced: true},
 			{Key: LoopMessages, Title: "Message limit", About: "Maximum bot messages in the counting window.",
-				Default: 20, Counts: "messages", Least: config.Num(1), Advanced: true},
+				Default: 20, Counts: "messages", Least: config.Num(1), Advanced: true, ShownWhen: guarded},
 			{Key: LoopWindow, Title: "Counting window", About: "Time window for counting incoming bot messages.",
-				Default: 5 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
+				Default: 5 * time.Minute, Min: config.Bound(time.Second), Advanced: true, ShownWhen: guarded},
 			{Key: LoopPause, Title: "Loop cooldown", About: "How long to reject bot messages after detecting a loop.",
-				Default: 10 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
+				Default: 10 * time.Minute, Min: config.Bound(time.Second), Advanced: true, ShownWhen: guarded},
+			{Key: LoopHops, Title: "Exchange length", About: "Most messages in one exchange between bots.",
+				Help: "A message that would pass it is refused and the sender is told. A person or a job starts a new exchange.", Default: 4,
+				Counts: "messages", Least: config.Num(1), Advanced: true, ShownWhen: guarded},
+			{Key: LoopReplies, Title: "Replies need answers", About: "Replies to a bot expect an answer.",
+				Help: "When off, a reply to a bot is marked as needing none, so two bots stop after one round.", Default: false, Advanced: true,
+				ShownWhen: guarded},
 			{Key: Chat, Title: "Bot Session", About: "Use this session as the profile's Bot Session.", Default: false, Internal: true},
 		},
 	}})

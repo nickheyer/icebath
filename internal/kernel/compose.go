@@ -242,6 +242,7 @@ import (
 	promptmonitoring "github.com/nickheyer/icebath/v2/internal/prompt/monitoring"
 	promptserver "github.com/nickheyer/icebath/v2/internal/prompt/server"
 	promptstatus "github.com/nickheyer/icebath/v2/internal/prompt/status"
+	promptcacheconfig "github.com/nickheyer/icebath/v2/internal/promptcache/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	providerdoctor "github.com/nickheyer/icebath/v2/internal/provider/doctor"
@@ -428,7 +429,7 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 		return errors.Join(
 			prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.mh.Close(),
 			prog.Server.Close(), prog.pr.Close(), prog.tl.Close(), prog.tm.Close(),
-			prog.ex.Close(), prog.spills.Close(), prog.s.Close(), prog.va.Close(), prog.hk.Close(),
+			prog.ex.Close(), prog.spills.Close(), prog.s.Close(), prog.va.Close(), prog.cr.Close(), prog.hk.Close(),
 			prog.Server.End(), prog.nw.Close(), prog.di.Close(), prog.Config.Close(),
 			prog.lg.Close(),
 		)
@@ -443,6 +444,7 @@ func (p *Program) initCoreHosts() {
 	powerconfig.Register(cfg)
 	mediacacheconfig.Register(cfg)
 	credentialsconfig.Register(cfg)
+	promptcacheconfig.Register(cfg)
 
 	p.lg = logs.New(cfg)
 	p.di = diagnostics.New(cfg)
@@ -467,6 +469,8 @@ func (p *Program) initCoreHosts() {
 	p.cr.Keep(cfg)
 	p.m = models.New(cfg, &p.p.Registry)
 	p.cr.Know(p.m)
+	// A keep-alive replay of the transport host reads and keeps what is known of its model, such as the least output it takes
+	p.t.Know(p.m)
 	// A provider of a named profile with no accounts of its own borrows the default profile's accounts through every profile's providers
 	p.cr.Lend(&p.p.Registry)
 

@@ -279,12 +279,8 @@ func (b *bot) Join(ctx context.Context, chat gateway.Chat, person gateway.Person
 		b.link.Log().Warn().Str("channel", name).Err(err).Msg("The voice channel can't be heard, so the bot only speaks there")
 	}
 	r.mu.Lock()
-	over := r.left
-	if !over {
-		r.joined, r.receiver, r.stop, r.active = true, receiver, stop, time.Now()
-	}
-	r.mu.Unlock()
-	if over {
+	if r.left {
+		r.mu.Unlock()
 		// The call ended as soon as it began, such as when Discord took the bot out at once, so nothing is left to look after
 		stop()
 		if receiver != nil {
@@ -292,6 +288,8 @@ func (b *bot) Join(ctx context.Context, chat gateway.Chat, person gateway.Person
 		}
 		return gateway.Room{}, fmt.Errorf("The call in %s ended while the bot was joining. Send /voice join to try again.", name)
 	}
+	r.joined, r.receiver, r.stop, r.active = true, receiver, stop, time.Now()
+	r.mu.Unlock()
 	go b.attend(attending, r)
 	return b.describe(r), nil
 }

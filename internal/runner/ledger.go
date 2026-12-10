@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS attempts (
 	error TEXT NOT NULL DEFAULT '',
 	halt TEXT NOT NULL DEFAULT '',
 	cause TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
 	exit_code INTEGER,
 	input_tokens INTEGER NOT NULL DEFAULT 0,
 	output_tokens INTEGER NOT NULL DEFAULT 0,
@@ -135,8 +136,9 @@ type Attempt struct {
 	// The Claimed, Started and Finished times record when the attempt was taken, started and ended. Progress is the last time it showed
 	// progress
 	Claimed, Started, Finished, Progress time.Time
-	// Error is why the attempt failed, Halt is why the host stopped it, and Cause is the provider failure kind that ended it
-	Error, Halt, Cause string
+	// Error is why the attempt failed, Halt is why the host stopped it, and Cause is the provider failure kind that ended it. Reason is the
+	// failure reason or the turn's own code that ended it, for example rate_limit or truncated
+	Error, Halt, Cause, Reason string
 	// Exit is the exit code from the program that the run ran. Exited is false when the agent answered the run instead
 	Exit   int
 	Exited bool
@@ -498,7 +500,7 @@ func (r *Runner) placed(run *Run) {
 
 // attemptColumns lists the attempt columns in the order that scanAttempt reads them.
 const attemptColumns = `id, kind, run, source, origin, title, attempt, owner, pid, status, scheduled, claimed_at, started_at, finished_at,
-	progress_at, error, halt, cause, exit_code, input_tokens, output_tokens, cost, session, address, delivery, outcome`
+	progress_at, error, halt, cause, reason, exit_code, input_tokens, output_tokens, cost, session, address, delivery, outcome`
 
 // scanAttempt reads the attempt at the current row.
 func scanAttempt(rows *sql.Rows) (Attempt, error) {
@@ -506,8 +508,8 @@ func scanAttempt(rows *sql.Rows) (Attempt, error) {
 	var scheduled, claimed, started, finished, progress sql.NullString
 	var exit sql.NullInt64
 	err := rows.Scan(&a.ID, &a.Kind, &a.Run, &a.Source, &a.Origin, &a.Title, &a.Number, &a.Owner, &a.PID, &a.Status, &scheduled, &claimed,
-		&started, &finished, &progress, &a.Error, &a.Halt, &a.Cause, &exit, &a.Input, &a.Output, &a.Cost, &a.Session, &a.Address, &a.Delivery,
-		&a.Outcome)
+		&started, &finished, &progress, &a.Error, &a.Halt, &a.Cause, &a.Reason, &exit, &a.Input, &a.Output, &a.Cost, &a.Session, &a.Address,
+		&a.Delivery, &a.Outcome)
 	a.Scheduled, a.Claimed, a.Started, a.Finished, a.Progress = unstamp(scheduled), unstamp(claimed), unstamp(started), unstamp(finished),
 		unstamp(progress)
 	a.Exit, a.Exited = int(exit.Int64), exit.Valid

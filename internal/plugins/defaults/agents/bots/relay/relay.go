@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,10 +27,10 @@ const Source = "bots"
 const (
 	// Between two looks at the deliveries that are due, while nothing wakes the relay sooner
 	idlePoll = 5 * time.Second
-	// Between two looks at a delivery followed here: whether a stop was asked, whether its queue wait passed
-	followPoll = time.Second
-	// Between two renewals of the claim on a delivery followed here, a third of the time a claim holds
+	// Between two renewals of the claim on a delivery followed here, a third of the time a claim holds, and between two tries of a renewal
+	// that failed
 	renewEvery = mail.Lease / 3
+	renewRetry = time.Second
 	// Between two looks at whether the prompt of every Bot Session holds the teammate rules of its bot as they stand
 	rulesEvery = 30 * time.Second
 	// Between two prunes of what is kept of the deliveries that ended
@@ -39,8 +40,6 @@ const (
 	// Longest a stop of a profile waits for the deliveries of it followed here, and icebath stopping for every one
 	stopWait  = 10 * time.Second
 	closeWait = 10 * time.Second
-	// Between two looks at whether a delivery a caller waits for ended
-	waitPoll = 500 * time.Millisecond
 )
 
 // Runs a delivery gets: the first, and one more after a failure that a try again may mend
@@ -68,6 +67,10 @@ type Relay struct {
 	following map[string]*follow
 	// Profiles whose folder moves, held from new claims until the time
 	held map[string]time.Time
+	// Profiles with a delivery settled from the record of a run an icebath that went away left, by how many, whose runs folder is watched
+	recovering map[string]int
+	// Closed and made anew once a run of the bots ends in this icebath
+	ranOut chan struct{}
 	// One Bot Session is made at a time in this icebath
 	making sync.Mutex
 	wake   chan struct{}
@@ -91,9 +94,65 @@ func (r *Relay) Unready() string {
 
 func New(cfg *config.Config, store *mail.Store, bots *roster.Roster, host *runner.Runner, contacts *peers.Peers, stores *sessions.Registry,
 	prompts *prompt.Registry) *Relay {
-	return &Relay{config: cfg, store: store, bots: bots, host: host, peers: contacts, stores: stores, prompts: prompts,
-		process: strs.Random(16), following: map[string]*follow{}, held: map[string]time.Time{}, wake: make(chan struct{}, 1)}
+	r := &Relay{config: cfg, store: store, bots: bots, host: host, peers: contacts, stores: stores, prompts: prompts,
+		process: strs.Random(16), following: map[string]*follow{}, held: map[string]time.Time{}, recovering: map[string]int{},
+		ranOut: make(chan struct{}), wake: make(chan struct{}, 1)}
+	if host != nil {
+		// A run of another icebath that ends changes the runs folder of its profile, which closes Shifted for a delivery settled from it
+		host.Watch(r.runFolders)
+		if store != nil {
+			// Another icebath's write changes the file of the bots, which closes Shifted for a wait on a delivery
+			host.WatchDatabases(store.Files)
+		}
+	}
+	return r
 }
+
+// The live runs folders of the profiles with a delivery settled from the record of its run
+func (r *Relay) runFolders() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.recovering))
+	for name := range r.recovering {
+		out = append(out, filepath.Join(r.config.ProfileDir(name), "runs", "live"))
+	}
+	return out
+}
+
+// Watches the runs folder of the profile while a delivery is settled from the record of its run there, until the returned func is called
+func (r *Relay) watchRuns(name string) func() {
+	r.mu.Lock()
+	r.recovering[name]++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.recovering[name]--; r.recovering[name] <= 0 {
+			delete(r.recovering, name)
+		}
+	}
+}
+
+// A channel that closes once a run of the bots ends in this icebath
+func (r *Relay) runEnded() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ranOut
+}
+
+// Told by the runner host that a run ended here, such as one an icebath that went away left and this one ended as cut off
+func (r *Relay) Ended(record runner.Record) {
+	if record.Source != Source {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	close(r.ranOut)
+	r.ranOut = make(chan struct{})
+}
+
+// Told by the runner host that a result of a run was delivered. The relay delivers its own
+func (r *Relay) Delivered(string, runner.Sending) {}
 
 func (r *Relay) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "Bots"}}
@@ -283,13 +342,8 @@ func (r *Relay) Stop(name string) error {
 	}
 	wait := time.NewTimer(stopWait)
 	defer wait.Stop()
-	for _, f := range ours {
-		select {
-		case <-f.over:
-		case <-wait.C:
-			log.Warn().Str("profile", name).Msg("A profile's bot messages were still being followed when its folder moved")
-			return nil
-		}
+	if left := outwait(ours, wait.C); left > 0 {
+		log.Warn().Str("profile", name).Int("followed", left).Msg("A profile's bot messages were still being followed when its folder moved")
 	}
 	return nil
 }
@@ -301,29 +355,16 @@ func (r *Relay) Close() error {
 	return nil
 }
 
-// How often a stop of the relay looks whether what it followed ended
-const leavePoll = 50 * time.Millisecond
-
-// Leaves every follow, waits a while for them to end, and lets go of every claim of this icebath
+// Leaves every follow, waits a while for them to end, and lets go of every claim of this icebath. A follow taken while the others ended is
+// left and waited for too, within the same while
 func (r *Relay) release() {
-	r.mu.Lock()
-	followed := make([]*follow, 0, len(r.following))
-	for _, f := range r.following {
-		followed = append(followed, f)
-	}
-	r.mu.Unlock()
-	for _, f := range followed {
-		f.leave()
-	}
-	// Each follow drops itself from what is followed as it ends
-	for deadline := time.Now().Add(closeWait); ; time.Sleep(leavePoll) {
-		r.mu.Lock()
-		left := len(r.following)
-		r.mu.Unlock()
-		if left == 0 {
-			break
+	wait := time.NewTimer(closeWait)
+	defer wait.Stop()
+	for going := r.going(); len(going) > 0; going = r.going() {
+		for _, f := range going {
+			f.leave()
 		}
-		if !time.Now().Before(deadline) {
+		if left := outwait(going, wait.C); left > 0 {
 			log.Warn().Int("followed", left).Msg("Bot messages were still being followed when the relay stopped")
 			break
 		}
@@ -331,6 +372,47 @@ func (r *Relay) release() {
 	if err := r.store.Leave(context.Background(), r.process); err != nil {
 		log.Debug().Err(err).Msg("This icebath's bot message claims were not released when the relay stopped")
 	}
+}
+
+// The follows of the relay whose work goes on
+func (r *Relay) going() []*follow {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*follow
+	for _, f := range r.following {
+		select {
+		case <-f.over:
+		default:
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Waits for each of the follows to end until the deadline: how many had not ended by then, 0 once all did
+func outwait(follows []*follow, deadline <-chan time.Time) int {
+	for i, f := range follows {
+		select {
+		case <-f.over:
+			continue
+		case <-deadline:
+		}
+		left := 0
+		for _, f := range follows[i:] {
+			select {
+			case <-f.over:
+			default:
+				left++
+			}
+		}
+		return left
+	}
+	return 0
+}
+
+// The chains of the bots, which the message tool asks before a bot's message goes and the relay tells of each turn it hands a bot
+func (r *Relay) Chains() mail.Chains {
+	return r.store.Chains()
 }
 
 // How the loop guard of the Bot Session of the profile is set

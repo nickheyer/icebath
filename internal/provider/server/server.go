@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -425,6 +426,17 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	}
 	for _, row := range catalog.Rows {
 		response.Details = append(response.Details, s.detail(cfg, route, row))
+	}
+	// What holds back the provider's accounts, for a picker to say: every account benched until a time, or each model no usable account
+	// can take until a time
+	limits := s.credentials.Limits(instance, catalog.IDs)
+	if !limits.Account.IsZero() {
+		response.AccountLimitedUntil = timestamppb.New(limits.Account)
+	}
+	for _, detail := range response.Details {
+		if until, ok := limits.Models[detail.GetId()]; ok {
+			detail.LimitedUntil = timestamppb.New(until)
+		}
 	}
 	return response, nil
 }

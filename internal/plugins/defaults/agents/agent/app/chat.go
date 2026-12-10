@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/app"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
@@ -247,16 +248,27 @@ type chat struct {
 	counting bool
 	// Spawn tree screen while it is open, repainted as events come
 	tree *spawnScreen
-	// limits has the session delegation state, its caps and its pause, and the status line compares the fan-out with it. The window reads
-	// it when a fan-out starts
+	// limits has the session delegation state, its caps, its pause and the subagents that wait to resume, and the status line compares the
+	// fan-out with it. The window reads it when its stream opens, when a fan-out starts, when a subagent ends or resumes, and when a reply
+	// ends while subagents wait (subagents.go). limiting reports whether a read runs, and relimit asks for one more read once it answers.
+	// listed is the state that waitRows, the waiting subagents as rows of the list of subagents, were made from, and relisted counts the
+	// states they were made from
 	limits   *agentv1.SubagentsResponse
 	limiting bool
+	relimit  bool
+	listed   *agentv1.SubagentsResponse
+	waitRows []*agentv1.Subagent
+	relisted int
 	// The user spoke the text being submitted, which goes on the voice mode route when it is sent as a message
 	voiced bool
 	// intro is the splash that a new window shows
 	intro splash
-	// limit is the question about the session account that hit its limit, shown in the window while that state lasts (logins.go)
-	limit *limitSheet
+	// limit is the question about the session account that hit its limit, shown in the window while that state lasts (logins.go), and
+	// limitFor is the provider the last such question was about
+	limit    *limitSheet
+	limitFor string
+	// failing is the card about the reply that failed last, with the fixes that fit its failure, while it shows
+	failing *failureSheet
 	// signIn is the offer to sign in again to the provider whose sign-in failed under the session's fallback, while it shows. signInFor is
 	// the conversation whose message went back for a new sign-in before the window knew its provider, which opens that provider's accounts
 	// once the session's state names it
@@ -1013,7 +1025,7 @@ func sameLooks(before, after map[string]*toolsv1.Tool) bool {
 var whileBusy = map[string]string{
 	agentconfig.BusyQueue:     "enter sends it after this reply",
 	agentconfig.BusySteer:     "enter adds it to this reply",
-	agentconfig.BusyInterrupt: "enter stops the reply and sends it",
+	agentconfig.BusyInterrupt: "enter interrupts the reply with it",
 }
 
 // Reasoning effort in words, the one list of their names every page reads
@@ -1063,8 +1075,9 @@ func money(dollars float64) string {
 }
 
 // contextDial returns how full the session context window is, in the form set by the Status facts setting: the share, then the size with a
-// leading ~ when part of it is estimated, or only one of the two. It also returns the dial colour that alpha uses: warm from half full and
-// bad from four fifths. The text is empty while the used size or the limit is unknown, or when the setting asks for neither part
+// leading ~ when part of it is estimated and the window's label after the window, pinned or fallback, or only one of the two. It also
+// returns the dial colour that alpha uses: warm from half full and bad from four fifths. The text is empty while the used size or the limit
+// is unknown, or when the setting asks for neither part
 func contextDial(state *agentv1.State, share, tokens bool) (string, wm.SegmentStyle) {
 	used, limit := state.GetContextUsed(), state.GetContextMax()
 	if used <= 0 || limit <= 0 || !share && !tokens {
@@ -1082,7 +1095,11 @@ func contextDial(state *agentv1.State, share, tokens bool) (string, wm.SegmentSt
 	case full >= 0.5:
 		style = wm.Warm
 	}
-	size := mark + compactNumber(float64(used)) + "/" + compactNumber(float64(limit))
+	limitText := compactNumber(float64(limit))
+	if marker := state.GetContextMarker(); marker != "" {
+		limitText += " " + marker
+	}
+	size := mark + compactNumber(float64(used)) + "/" + limitText
 	switch {
 	case !tokens:
 		return fmt.Sprintf("%d%% ctx", int(full*100+0.5)), style
@@ -2036,8 +2053,11 @@ func (c *chat) signInAgain(creating bool) tea.Cmd {
 }
 
 // signInSheet is the offer to sign in again to the provider whose sign-in failed, with the look and the keys of the question about an
-// exhausted account
-type signInSheet struct{ limitSheet }
+// exhausted account. provider is that provider, by its name in the profile
+type signInSheet struct {
+	limitSheet
+	provider string
+}
 
 func (q *signInSheet) Title() string { return "Sign in again" }
 func (q *signInSheet) Key() string   { return q.chat.key + ":signin" }
@@ -2065,7 +2085,7 @@ func (c *chat) offerSignIn(event *agentv1.SignIn) tea.Cmd {
 	if fallback := strs.Line(event.GetFallback()); fallback != "" {
 		intro += " The session moved to " + fallback + ", which failed this reply too."
 	}
-	q := &signInSheet{limitSheet{chat: c, intro: intro}}
+	q := &signInSheet{limitSheet: limitSheet{chat: c, intro: intro}, provider: at}
 	q.acts = []loginAction{{"Sign in to " + title, "Open the accounts of " + title + " and sign in again", "sign in", func() tea.Cmd {
 		return tea.Batch(c.dropSignIn(), c.providersAt(at))
 	}}}
@@ -2082,6 +2102,234 @@ func (c *chat) dropSignIn() tea.Cmd {
 	sheet := c.signIn
 	c.signIn = nil
 	return c.kit.WM.DismissCard(sheet)
+}
+
+// failureSheet is the card in the window after a reply failed: why it failed, in the words its failure carries, and the fixes that fit
+// that failure, with the look and the keys of the question about an exhausted account. provider is the provider the failure names, by its
+// name in the profile
+type failureSheet struct {
+	limitSheet
+	provider string
+}
+
+func (q *failureSheet) Title() string { return "Reply failed" }
+func (q *failureSheet) Key() string   { return q.chat.key + ":failure" }
+
+// Update puts the card away on its close key, and takes every other key and click as the exhausted-account question does
+func (q *failureSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if action, ok := msg.(wm.ActionMsg); ok && action.ID == "palette.close" {
+		return q, q.chat.dropFailure()
+	}
+	return q, q.update(msg)
+}
+
+// The ways a refused credential is fixed, as Failure.auth names them: signing in again, or a new key
+const (
+	fixSignIn = string(provider.AuthOAuth)
+	fixKey    = string(provider.AuthAPIKey)
+)
+
+// showFailure shows in the window why the reply failed and the fixes that fit the failure: send the message again or once the provider
+// takes requests again, sign in again or change the key, add credit or an account, check the address of the user's own server, summarize
+// the session or start a new one, choose another reasoning effort or another model, or check icebath itself. Every field of the failure
+// that a person acts on shows: the provider and the model, why, whether sending again can work, the way the credential is fixed and the
+// variable its key is read from, when the provider takes requests again, and the failure's own words in place of the window's. A newer card
+// replaces the one before. The offer to sign in again already covers a refused sign-in of the provider it names, and the question about an
+// exhausted account covers a limit or credit of the provider it names, so neither gets a card of its own
+func (c *chat) showFailure(event *agentv1.Failure) tea.Cmd {
+	at := strings.TrimSpace(event.GetProvider())
+	layer, code := event.GetLayer(), strings.TrimSpace(event.GetCode())
+	limited := layer == agentfailure.LayerBilling || code == string(provider.ReasonRateLimit) || code == string(provider.ReasonUpstreamRateLimit)
+	switch {
+	case c.readOnly():
+		return nil
+	case c.signIn != nil && layer == agentfailure.LayerAuth && c.signIn.provider == at:
+		return c.dropFailure()
+	case c.limit != nil && limited && c.limitFor == at:
+		return c.dropFailure()
+	}
+	kit, now := c.kit, time.Now()
+	title := cmp.Or(strs.Line(event.GetProviderTitle()), at)
+	who := cmp.Or(title, "The provider")
+	model := strs.Line(event.GetModel())
+	intro := "The reply failed."
+	switch {
+	case model != "" && title != "":
+		intro = "The reply on " + model + " at " + title + " failed."
+	case model != "":
+		intro = "The reply on " + model + " failed."
+	case title != "":
+		intro = "The reply at " + title + " failed."
+	}
+	label, labeled := agentfailure.Label(provider.Reason(code))
+	gloss := agentfailure.Gloss(code, "the session", "the session's")
+	switch said := strs.Line(event.GetMessage()); {
+	case said != "":
+		intro += " " + strs.Full(said)
+	case labeled:
+		intro += " " + label
+	case gloss != "":
+		intro = strings.TrimSuffix(intro, ".") + " because " + gloss + "."
+	default:
+		intro += " " + layerWords(layer, title)
+	}
+	reset, resets := knownTime(event.GetResets())
+	resets = resets && reset.After(now)
+	if resets {
+		intro += " " + who + " takes requests again at " + clockAt(reset, now) + "."
+	}
+	if env := strs.Line(event.GetKeyEnv()); env != "" && event.GetAuth() == fixKey {
+		intro += " The key is read from " + env + "."
+	}
+	if !event.GetRetryable() {
+		intro += " Sending it again fails the same way until this is fixed."
+	}
+	q := &failureSheet{limitSheet: limitSheet{chat: c, intro: intro}, provider: at}
+	// A fix that opens a page or runs a command puts the card away. Waiting for the provider keeps it open until the server answers, with
+	// the reason in it when the server refused
+	act := func(label, does, verb string, run func() tea.Cmd) {
+		q.acts = append(q.acts, loginAction{label, does, verb, func() tea.Cmd { return tea.Batch(c.dropFailure(), run()) }})
+	}
+	line := func(text string) func() tea.Cmd { return func() tea.Cmd { return c.commandLine(text) } }
+	accounts := func() tea.Cmd { return c.providersAt(at) }
+	// A provider that named when it takes requests again is waited for first, since sending at once meets the same limit
+	if resets && limited && at != "" && event.GetRetryable() {
+		when := clockAt(reset, now)
+		id, on := c.id, c.on()
+		q.acts = append(q.acts, loginAction{"Send it again at " + when, "Retry your last message once " + who + " takes requests again", "wait",
+			func() tea.Cmd {
+				return tui.Async(func() func() tea.Cmd {
+					response, err := c.desk.agents.WaitAccount(kit.Env.Ctx, &agentv1.WaitAccountRequest{SessionId: id, Provider: at, Profile: on})
+					return func() tea.Cmd {
+						switch {
+						case err != nil:
+							q.running, q.note = false, lang.Reason(err)
+							return nil
+						case response.GetState() != "armed":
+							q.running, q.note = false, who+" no longer says when it takes requests again. Send your message again now, or pick another model."
+							return nil
+						}
+						c.log.note("Retrying last message at " + clockAt(response.GetRetryAt().AsTime(), time.Now()) + ".")
+						return c.dropFailure()
+					}
+				})
+			}})
+	}
+	if event.GetRetryable() {
+		act("Send it again", "Send your last message again for a new reply", "retry", line("/retry"))
+	}
+	switch layer {
+	case agentfailure.LayerAuth:
+		switch {
+		case at == "":
+			act("Connect a provider", "Open the providers and connect one", "connect", func() tea.Cmd { return c.providersAt("") })
+		case event.GetAuth() == fixSignIn:
+			act("Sign in to "+title+" again", "Open the accounts of "+title+" and sign in", "sign in", accounts)
+		default:
+			act("Change the key for "+title, "Open the accounts of "+title+" and set a key that works", "change key", accounts)
+		}
+	case agentfailure.LayerBilling:
+		if at != "" {
+			act("Add credit or an account", "Open the accounts of "+title+" to add credit or another account", "accounts", accounts)
+		}
+	case agentfailure.LayerEndpoint:
+		if at != "" {
+			act("Check "+title, "Open "+title+" to check the address of its server", "check", accounts)
+		}
+	case agentfailure.LayerDisk, agentfailure.LayerGateway:
+		act("Check icebath", "Run /doctor to check storage and the server", "check", line("/doctor"))
+	}
+	switch provider.Reason(code) {
+	case provider.ReasonContextOverflow, provider.ReasonPayloadTooLarge:
+		act("Summarize the session", "Summarize older messages to make room, as /compress does", "summarize", line("/compress"))
+		act("Start a new session", "Open a new window with a new session and keep this one", "new", line("/new"))
+	case provider.ReasonReasoningConfig:
+		act("Choose the reasoning effort", "Pick an effort the provider offers for this model", "effort", line("/reasoning"))
+	}
+	if code == codeInvalidProvider && at != "" {
+		act("Open the providers", "See the providers this profile has", "providers", func() tea.Cmd { return c.providersAt("") })
+	}
+	// A failure of icebath's own is fixed by no other model
+	if layer != agentfailure.LayerDisk && layer != agentfailure.LayerGateway {
+		act("Pick another model", "Choose this session's model", "model", line("/model"))
+	}
+	before := c.dropFailure()
+	c.failing = q
+	return tea.Batch(before, kit.WM.Attach(c, q))
+}
+
+// codeInvalidProvider is the code of a failure on a provider the profile no longer has
+const codeInvalidProvider = "invalid_provider"
+
+// layerWords returns why a reply failed in the window's own words, for a failure that carries no words and no reason with words of its own:
+// what failed on the way to the model by the layer it failed at, with the provider's title where it is known
+func layerWords(layer, title string) string {
+	switch layer {
+	case agentfailure.LayerDisk:
+		return "The disk that holds your sessions is full. Free some space on it."
+	case agentfailure.LayerStreaming:
+		return "The connection dropped while the reply came in."
+	case agentfailure.LayerEndpoint:
+		if title == "" {
+			return "The server at the address you set could not be reached."
+		}
+		return "The server at the address set for " + title + " could not be reached."
+	case agentfailure.LayerAuth:
+		return cmp.Or(title, "The provider") + " did not accept the account."
+	case agentfailure.LayerBilling:
+		if title == "" {
+			return "The account has no credit or usage left."
+		}
+		return "The account at " + title + " has no credit or usage left."
+	case agentfailure.LayerGateway:
+		return "icebath itself failed while running the reply."
+	}
+	return cmp.Or(title, "The provider") + " did not answer."
+}
+
+// dropFailure removes the card about the failed reply from the window
+func (c *chat) dropFailure() tea.Cmd {
+	if c.failing == nil {
+		return nil
+	}
+	sheet := c.failing
+	c.failing = nil
+	return c.kit.WM.DismissCard(sheet)
+}
+
+// commandLine runs a command as if it were typed in the prompt: one the window runs itself, one a screen answers, or one it sends the
+// server, each told to the session's pre_command hooks as a typed one is
+func (c *chat) commandLine(text string) tea.Cmd {
+	id, on := c.id, c.on()
+	if cmd, ok := c.local(text); ok {
+		c.observe(id, on, text)
+		return cmd
+	}
+	if cmd, ok := c.kit.Slash(text); ok {
+		c.observe(id, on, text)
+		return cmd
+	}
+	return c.send(text)
+}
+
+// clockAt returns a moment on this computer's clock: the time alone for today, with the weekday within the coming week, and with the date
+// further off
+func clockAt(at, now time.Time) string {
+	at = at.Local()
+	now = now.In(at.Location())
+	day := func(t time.Time) time.Time {
+		year, month, date := t.Date()
+		return time.Date(year, month, date, 0, 0, 0, 0, time.UTC)
+	}
+	switch days := day(at).Sub(day(now)) / (24 * time.Hour); {
+	case days == 0:
+		return at.Format("15:04")
+	case days > 0 && days < 7:
+		return at.Format("Monday 15:04")
+	case at.Year() == now.Year():
+		return at.Format("Jan 2 15:04")
+	}
+	return at.Format("Jan 2 2006 15:04")
 }
 
 // failed returns the text for a write that did not go through: only the refusal line, otherwise what failed and why
@@ -2324,14 +2572,15 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	if c.quiet && response.GetRewind() != nil {
 		c.quiet, taken = false, ""
 	}
-	// worked rings the bells, counts the reply tokens and shows the agents view hint (working.go), and tipLongTool shows the long tool tip
-	// (tips.go)
-	cmds = append(cmds, c.worked(response, replay || opening, busy, waited), c.tipLongTool(response, replay || opening))
+	// worked rings the bells, counts the reply tokens and shows the agents view hint (working.go), and tipLongTool and tipBusy show the
+	// long tool tip and the busy tip (tips.go)
+	cmds = append(cmds, c.worked(response, replay || opening, busy, waited), c.tipLongTool(response, replay || opening),
+		c.tipBusy(response, replay || opening))
 	if response.GetRewind() != nil {
 		c.folds = map[string]bool{}
 	}
 	if event := response.GetSubagent(); event != nil {
-		if len(c.spawn.agents) == 0 && !replay {
+		if !replay && c.relists(event) {
 			cmds = append(cmds, c.delegationLimits())
 		}
 		if tree := c.spawn.apply(event); tree != nil {
@@ -2344,18 +2593,29 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 		c.tree.refresh()
 		cmds = append(cmds, c.ticking())
 	}
+	// The question about an exhausted account offers more fixes than the card about the failure the account caused, so it takes that card's
+	// place. A failure the offer to sign in again or that question already covers gets no card of its own (showFailure)
 	if event := response.GetExhausted(); event != nil && !replay {
+		c.limitFor = event.GetProvider()
+		if c.failing != nil && c.failing.provider == event.GetProvider() {
+			cmds = append(cmds, c.dropFailure())
+		}
 		cmds = append(cmds, c.exhausted(event))
 	}
 	if event := response.GetSignIn(); event != nil && !replay {
 		cmds = append(cmds, c.offerSignIn(event))
 	}
+	if event := response.GetFailure(); event != nil && !replay {
+		cmds = append(cmds, c.showFailure(event))
+	}
 	// The message taken back is stored text, so the box shows it the way safe draws it, and what goes back to the model is what the user sees
 	if taken != "" && c.composer.Empty() {
 		cmds = append(cmds, c.composer.SetValue(safe(taken)))
 	}
+	// A reply that starts makes the card about the reply that failed before it stale
 	if !busy && c.log.busy {
 		c.spawn.closing = false
+		cmds = append(cmds, c.dropFailure())
 	}
 	if busy != c.log.busy {
 		c.working.Store(c.log.busy)
@@ -2370,6 +2630,14 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 		if tree := c.spawn.finish(c.id); tree != nil {
 			cmds = append(cmds, c.saveTree(tree))
 			c.tree.refresh()
+		}
+		// A subagent that waited to resume may have given up or resumed with this reply, which its result woke
+		if len(c.limits.GetWaiting()) > 0 {
+			cmds = append(cmds, c.delegationLimits())
+		}
+		// The reply may have changed the context files the session's prompt looks for, which the open facts panel lists
+		if c.panel != nil {
+			cmds = append(cmds, c.panel.readFiles())
 		}
 	}
 	// The bar follows the window name and whether the window waits on the user, and the terminal title and status follow the front session's

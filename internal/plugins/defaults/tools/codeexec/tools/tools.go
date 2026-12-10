@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name of the tool, which its view in a window names too
@@ -76,10 +77,21 @@ func (r *registrant) Tools() []tools.Def {
 		Search:  tools.Listed,
 		// A script starts any program past the command checks, so it goes with the terminal
 		Runs: tools.RunsCode,
+		// A script calls the other tools itself, so a reply that only runs scripts gives the turn its step back
+		Stepless: true,
+		// The kernel's run count and the run's length change on every run, also of a script that did the same thing
+		Volatile: []string{"duration_seconds", "kernel.execution_count"},
 		// A script's output is long text: a cut keeps the result's JSON object with the output cut short and the status, exit code and time
 		Preview: tools.Preview{Long: true, Bodies: []string{"output", "stdout", "stderr"},
 			Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
+		Summary: scriptSummary,
 	}}
+}
+
+// Line a pruned result of a script is kept as: the start of the script on one line and how many lines it printed
+func scriptSummary(args map[string]any, _ string, _, lines int) string {
+	preview := strings.ReplaceAll(strs.Clip(tools.SummaryText(args, "code", ""), 60), "\n", " ")
+	return fmt.Sprintf("[execute_code] `%s` (%d lines output)", preview, lines)
 }
 
 // Session owning the call's kernels: its own, or for a subagent's the parent's qualified by the subagent's, so each child of a parent has

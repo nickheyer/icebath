@@ -44,25 +44,13 @@ func offering(env *prompt.Env) bool {
 	return slices.ContainsFunc(Tools, env.Offers)
 }
 
-// The skills index of a turn's system prompt, the profile's built in skills synced first. None when no tool of skills is offered
-func (r *Registry) Index(ctx context.Context, env *prompt.Env) (string, error) {
-	if !offering(env) {
-		return "", nil
-	}
-	s := r.Turn(env)
-	if err := s.Seed(ctx); err != nil {
-		return "", err
-	}
-	return s.Index(ctx, options(env)), nil
-}
-
 // Whether the turn's index lists the skill and skill_view can load it, as the agent's help guidance asks when the icebath-agent skill
 // is there
 func (r *Registry) Listed(ctx context.Context, env *prompt.Env, name string) (bool, error) {
 	if !env.Offers(ViewTool) {
 		return false, nil
 	}
-	index, err := r.Index(ctx, env)
+	index, err := r.IndexNaming(ctx, env, nil)
 	if err != nil {
 		return false, err
 	}

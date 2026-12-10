@@ -68,6 +68,10 @@ message Server {
   repeated string skipped = 13;
   // When a failed server is tried again, in words. Empty for not until icebath restarts
   string retry = 14;
+  // The server whose project it hands back, and whose Off turns it off
+  string stands_in_for = 15;
+  // Folders it handed to that server for their settings
+  repeated string declined = 16;
 }
 
 message StatusResponse {

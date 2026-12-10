@@ -168,10 +168,17 @@ func Skip(candidate, failed Identity, scope Scope) bool {
 
 // ScopeOf returns the part of a backend a failure is evidence against. A refused sign-in is the credential's. A refusal for credit is the
 // credential's, and the address's on a provider whose address is the user's own (own), where the server itself answers for the credit. A
-// failure that got no answer because the host did not resolve or the connection could not be made is the address's. Every other failure
-// is the one model's
+// failure that got no answer because the host did not resolve or the connection could not be made is the address's, and so is a block by
+// a firewall or by region, or a certificate that does not verify, which any credential there meets. A model the account may not use is
+// the one model's on that credential, as is every other failure
 func ScopeOf(failure *APIError, own bool) Scope {
 	if failure == nil {
+		return ScopeModel
+	}
+	switch failure.Reason {
+	case ReasonUpstreamBlocked, ReasonRegionBlocked, ReasonCertificate:
+		return ScopeEndpoint
+	case ReasonEntitlement:
 		return ScopeModel
 	}
 	switch failure.Kind {

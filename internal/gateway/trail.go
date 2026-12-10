@@ -181,8 +181,7 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 			begun, ok := t.begun[call.ID]
 			delete(t.begun, call.ID)
 			if ok && !t.stopped && t.mode == gatewayconfig.ProgressAll && time.Since(begun) >= longCall &&
-				cfg.GetBool(gatewayconfig.ProgressCommand) && !cfg.GetBool(gatewayconfig.ProgressTipped) && !tip {
-				t.add(cfg, progressTip)
+				cfg.GetBool(gatewayconfig.ProgressCommand) && !cfg.GetBool(gatewayconfig.ProgressTipped) {
 				tip = true
 			}
 			continue
@@ -198,9 +197,14 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 		t.add(cfg, t.line(def, call.Arguments))
 	}
 	t.mu.Unlock()
+	// The tip is recorded before it shows, and a record that could not be saved leaves it for the next long call
 	if tip {
 		if err := cfg.Change(gatewayconfig.ProgressTipped, true); err != nil {
-			link.Log().Debug().Err(err).Msg("The /verbose tip's shown-once record could not be saved")
+			link.Log().Debug().Err(err).Msg("The /verbose tip's shown-once record could not be saved, so the tip waits for the next long call")
+		} else {
+			t.mu.Lock()
+			t.add(cfg, progressTip)
+			t.mu.Unlock()
 		}
 	}
 	g.showLines(ctx, f, t, false)

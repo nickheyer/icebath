@@ -522,6 +522,16 @@ type Admissions interface {
 	// again on session, which still owns the queue. When any row moved, the session revision moves forward by one. It returns the moved
 	// ids in queue order.
 	RetargetAutomation(ctx context.Context, epoch Epoch, session string, principal Principal, from []string, to string) ([]string, error)
+	// CarryQueued moves the queued inputs named by admissions from the session from to the session to that succeeds it, when a chat starts
+	// over in a new session because from outgrew the model's context window and what waited behind its last turn goes on there. Before the
+	// write, from, to and every admission must be identity texts. In one write: the epoch fence; the session to, not_found; the session
+	// from, not_found; to must succeed from, else admission_conflict: another session of the same profile and the same chat, its session
+	// key, that started no earlier than from and has not ended; nothing moves while from has an unknown row; a named row that is
+	// not queued on from stays where it is, and so does one whose sender and request id to holds already; a from that another live process
+	// runs is refused before anything moves. Each moved row keeps its id, its request id and its sequence number, so the queue order and
+	// exact retries survive, its lineage starts again at to, and its digest is keyed to to. The chat's routes that named from name to in the
+	// same write. When any row moved, the revisions of both sessions move forward by one. It returns the moved ids in queue order.
+	CarryQueued(ctx context.Context, epoch Epoch, from, to string, admissions []string) ([]string, error)
 	// Recover takes over the work of every retired epoch, which BeginEpoch retires for a dead process and for an earlier run of the
 	// calling process. In one write: the epoch fence; the child executions of those epochs end; their other live executions become
 	// unknown; passed inputs still bound to their turns settle interrupted and are never replayed; their started admissions become

@@ -9,6 +9,7 @@ import (
 // from a few months after 1970 on, also with a fraction finer than the nanoseconds a time keeps, and a time with whole nanoseconds keeps
 // them through the column wherever a float holds them (upstream test_compact_stores_the_exact_epoch_timestamp_a_replacement_row_carries)
 func TestSecondsUndoFromSecondsExactly(t *testing.T) {
+	t.Parallel()
 	for _, base := range []float64{1 << 23, 1e9, 1791234649.8550882, 4.1e9} {
 		for k := range 20000 {
 			x := base + float64(k)*1.37e-7

@@ -161,16 +161,17 @@ func givenCalls(list []*sessionsv1.Message) func() {
 }
 
 // prunePlan is the rewrite of one stored row: the row as the write read it, the replacement that the store stamps, the columns that change
-// with their new values, and whether the tool calls, the refusal notice and the data use change
+// with their new values, whether the tool calls and the refusal notice change, and the keys of drawn that change
 type prunePlan struct {
-	row, replacement    *sessionsv1.Message
-	columns             []prunedColumn
-	calls, refused, use bool
+	row, replacement *sessionsv1.Message
+	columns          []prunedColumn
+	calls, refused   bool
+	drawn            []string
 }
 
 // writes reports whether the change gives the row anything new
 func (p prunePlan) writes() bool {
-	return len(p.columns) > 0 || p.calls || p.refused || p.use
+	return len(p.columns) > 0 || p.calls || p.refused || len(p.drawn) > 0
 }
 
 // planPrune names the stored row of the change, checks it, and finds the columns where the replacement differs from the message as it was
@@ -195,7 +196,7 @@ func planPrune(ctx context.Context, tx *sql.Tx, session string, change sessions.
 		return prunePlan{}, err
 	}
 	plan := prunePlan{row: row, replacement: replacement, calls: calls != oldCalls, refused: replacement.GetRefused() != before.GetRefused(),
-		use: !slices.Equal(replacement.GetDataUse(), before.GetDataUse())}
+		drawn: drawnChanged(before, replacement)}
 	for i, column := range updated {
 		if !samePruned(old[i].value, column.value) {
 			plan.columns = append(plan.columns, column)
@@ -381,8 +382,8 @@ type prunedColumn struct {
 
 // prunedColumns returns the columns of a row that a prune writes from the message in a fixed order, and apart from them the text of its tool
 // calls. The session, role, call id, time, state, display slot, uids, admission and once key of a row are its identity and place, which a
-// prune never writes. The tool calls with their uids, and the refusal notice and the data use in the display metadata, are written on
-// their own
+// prune never writes. The tool calls with their uids, and the refusal notice and the fields of drawn in the display metadata, are written
+// on their own
 func prunedColumns(m *sessionsv1.Message) ([]prunedColumn, string, error) {
 	o, err := encodeOwned(m)
 	if err != nil {
@@ -484,7 +485,8 @@ func rewritePrunedRow(ctx context.Context, tx *sql.Tx, columns []string, plan pr
 		}
 		sets, args = append(sets, `tool_calls = NULLIF(?, '')`, `tool_call_uids = NULLIF(?, '')`), append(args, calls, uids)
 	}
-	if plan.refused || plan.use {
+	if plan.refused || len(plan.drawn) > 0 {
+		storeDrawn(replacement)
 		metadata, err := pruneDisplay(ctx, tx, plan)
 		if err != nil {
 			return err
@@ -532,19 +534,14 @@ func keepCallUIDs(stored, calls []*sessionsv1.ToolCall) {
 	}
 }
 
-// pruneDisplay returns the display metadata of the row with the refusal notice and the data use of the replacement set where the plan
-// changes them, each taken out when the replacement has none, and every other key as the row keeps it. Metadata that is no JSON object
-// starts over from an empty one, and metadata left empty stores NULL
+// pruneDisplay returns the display metadata of the row with the refusal notice and the fields of drawn of the replacement set where the
+// plan changes them, each taken out when the replacement has none, and every other key as the row keeps it. A result the compressor cut
+// to an excerpt before the model read it keeps that mark this way, so a later prune never cuts the excerpt again (upstream
+// mark_unread_excerpt). Metadata that is no JSON object starts over from an empty one, and metadata left empty stores NULL
 func pruneDisplay(ctx context.Context, tx *sql.Tx, plan prunePlan) (any, error) {
-	var raw sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT display_metadata FROM messages WHERE id = ?`, plan.row.GetId()).Scan(&raw); err != nil {
+	merged, _, err := heldDisplay(ctx, tx, plan.row.GetId())
+	if err != nil {
 		return nil, err
-	}
-	merged := map[string]json.RawMessage{}
-	if raw.Valid && raw.String != "" {
-		if json.Unmarshal([]byte(raw.String), &merged) != nil || merged == nil {
-			merged = map[string]json.RawMessage{}
-		}
 	}
 	if notice := plan.replacement.GetRefused(); plan.refused {
 		delete(merged, "content_refused")
@@ -556,24 +553,10 @@ func pruneDisplay(ctx context.Context, tx *sql.Tx, plan prunePlan) (any, error) 
 			merged["content_refused"] = data
 		}
 	}
-	if use := plan.replacement.GetDataUse(); plan.use {
-		delete(merged, "data_use")
-		if len(use) > 0 {
-			data, err := json.Marshal(use)
-			if err != nil {
-				return nil, err
-			}
-			merged["data_use"] = data
-		}
-	}
-	if len(merged) == 0 {
-		return nil, nil
-	}
-	data, err := json.Marshal(merged)
-	if err != nil {
+	if err := setDrawn(merged, plan.replacement, plan.drawn...); err != nil {
 		return nil, err
 	}
-	return string(data), nil
+	return displayValue(merged)
 }
 
 func (s *store) Rewritten(ctx context.Context, id string, held []*sessionsv1.Message) ([]int64, error) {

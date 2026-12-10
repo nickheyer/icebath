@@ -345,7 +345,7 @@ func connect(ctx context.Context, link *gateway.Link, guest asker, key string, s
 		return nil, err
 	}
 	if refused := strings.TrimSpace(connected.GetRefused()); refused != "" {
-		return nil, later(refused, connected.GetRetry().AsDuration())
+		return nil, later(h.named()+" refused to connect "+h.link.Platform.Title+": "+refused, connected.GetRetry().AsDuration())
 	}
 	h.identity = person(connected.GetIdentity())
 	running, stop := context.WithCancel(link.Context())
@@ -516,12 +516,16 @@ func (h *hosted) poll(ctx context.Context) {
 
 // Why the connection fell when its extension failed to answer what arrived, naming the extension, with when it connects again
 func (h *hosted) fell(err error) error {
-	from := "The extension"
-	if h.from != "" {
-		from += " " + h.from
-	}
-	return fmt.Errorf("%s that connects %s stopped answering: %s It connects again once the extension runs.", from, h.link.Platform.Title,
+	return fmt.Errorf("%s that connects %s stopped answering: %s It connects again once the extension runs.", h.named(), h.link.Platform.Title,
 		strs.Full(err.Error()))
+}
+
+// The extension that connects the account as the user is told of it, by its title where it is known
+func (h *hosted) named() string {
+	if h.from == "" {
+		return "The extension"
+	}
+	return "The extension " + h.from
 }
 
 // Answers what the app asked: whether the profile lets the user in the chat, or the sessions the user may take up there
@@ -728,7 +732,7 @@ func (h *hosted) Rich(ctx context.Context, chat gateway.Chat, into, markdown str
 	}
 	sent := gateway.Sent{IDs: shown.GetIds(), Thread: shown.GetThread()}
 	if failure := strings.TrimSpace(shown.GetFailure()); failure != "" {
-		return sent, shown.GetDone(), errors.New(strs.Full(failure))
+		return sent, shown.GetDone(), errors.New(h.named() + " could not show the reply in " + h.link.Platform.Title + ": " + strs.Full(failure))
 	}
 	return sent, shown.GetDone(), nil
 }

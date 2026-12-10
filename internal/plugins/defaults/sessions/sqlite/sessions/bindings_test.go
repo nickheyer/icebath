@@ -11,6 +11,7 @@ import (
 // A receipt whose current target a chat lane among the lanes took over is released: its earlier segments take the lane's identity, the
 // title follows the head, and the receipt goes. A lane outside the list keeps its receipt
 func TestReleaseHandedOffMovesTheConversationToTheLane(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	epoch := begunEpoch(t, st, "local")
 	facet := bindings{st}

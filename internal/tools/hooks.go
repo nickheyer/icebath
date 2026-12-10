@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -34,24 +35,16 @@ func (v verifying) Continue(ctx context.Context, env *Env, ending Ending) string
 		return ""
 	}
 	return v.hooks.PreVerify(ctx, env.Config, hooks.Verify{Session: ending.Session, Platform: ending.Platform, Model: ending.Model, Coding: ending.Coding,
-		Attempt: ending.Attempt, Final: ending.Final, Changed: ending.Changed})
+		Attempt: ending.Attempt, Final: ending.Final, Changed: ending.Changed, DataUse: ending.DataUse})
 }
 
 // Runs the call's tool between the hooks set on tool calls: pre_tool_call may block it, lay arguments over its own or hold it for the user's
 // approval. post_tool_call hears what came of it, and transform_tool_result may replace the result before anything else reads it
 func (r *Registry) hooked(ctx context.Context, def Def, call *Call, handle func(ctx context.Context) string) string {
 	h, cfg := r.hooking(), call.Env.Config
-	turn := hooks.TurnOf(ctx)
-	ids := func() hooks.Call {
-		args := maps.Clone(call.Args)
-		if args == nil {
-			args = map[string]any{}
-		}
-		return hooks.Call{Tool: call.Name, Args: args, Task: cmp.Or(turn.Task, call.SessionID), Session: call.SessionID, ID: call.ToolCallID,
-			Turn: turn.ID, Request: turn.Request}
-	}
+	ids := func() hooks.Call { return hookCall(ctx, call) }
 	if h.Has(cfg, hooks.PreToolCall) {
-		d := h.PreToolCall(ctx, cfg, hooks.ToolCall{Call: ids(), Trace: []any{}})
+		d := h.PreToolCall(ctx, cfg, hooks.ToolCall{Call: ids(), Trace: traceOf(call)})
 		if d.Args != nil {
 			raw, err := json.Marshal(d.Args)
 			if err != nil {
@@ -70,12 +63,25 @@ func (r *Registry) hooked(ctx context.Context, def Def, call *Call, handle func(
 			block = approval(ctx, def, call, *d.Approve)
 		}
 		if block != "" {
+			call.Refused = true
 			result := ErrorResult(errors.New(block))
 			if h.Has(cfg, hooks.PostToolCall) {
 				done := hooks.Outcome{Call: ids(), Result: result, Status: "blocked", ErrorType: hooks.Optional("plugin_block"), ErrorMessage: &block}
-				h.Fire(ctx, cfg, hooks.ToolDone{Outcome: done, Trace: []any{}})
+				h.Fire(ctx, cfg, hooks.ToolDone{Outcome: done, Trace: traceOf(call)})
 			}
 			return result
+		}
+	}
+	// The checks that refuse a call judge it as the hooks left it, and post_tool_call hears their refusal (upstream tool_executor.py)
+	if call.Screen != nil {
+		if s := call.Screen(call.Args); s != nil {
+			call.Refused = true
+			if h.Has(cfg, hooks.PostToolCall) {
+				done := hooks.Outcome{Call: ids(), Result: s.Result, Status: "blocked", ErrorType: hooks.Optional(s.Type),
+					ErrorMessage: hooks.Optional(s.Message)}
+				h.Fire(ctx, cfg, hooks.ToolDone{Outcome: done, Trace: traceOf(call)})
+			}
+			return s.Result
 		}
 	}
 	started := time.Now()
@@ -90,11 +96,45 @@ func (r *Registry) hooked(ctx context.Context, def Def, call *Call, handle func(
 			done.ErrorMessage = &message
 		}
 	}
-	h.Fire(ctx, cfg, hooks.ToolDone{Outcome: done, Trace: []any{}})
+	h.Fire(ctx, cfg, hooks.ToolDone{Outcome: done, Trace: traceOf(call)})
 	if text, ok := h.TransformResult(ctx, cfg, hooks.ToolResult{Outcome: done}); ok {
 		return text
 	}
 	return result
+}
+
+// The call as the hooks set on tool calls hear it: the model wrote its arguments from what the turn handed it, and its result carries the
+// data use limits of what the tool read too
+func hookCall(ctx context.Context, call *Call) hooks.Call {
+	turn := hooks.TurnOf(ctx)
+	args := maps.Clone(call.Args)
+	if args == nil {
+		args = map[string]any{}
+	}
+	uses := slices.Concat(turn.DataUse, call.DataUse)
+	slices.Sort(uses)
+	return hooks.Call{Tool: call.Name, Args: args, Task: cmp.Or(turn.Task, call.SessionID), Session: call.SessionID, ID: call.ToolCallID,
+		Turn: turn.ID, Request: turn.Request, DataUse: slices.Compact(uses)}
+}
+
+// Malformed tells post_tool_call of a call whose arguments are no JSON object, which reached neither its tool nor the hooks before it
+func (r *Registry) Malformed(ctx context.Context, call *Call, result string) {
+	h, cfg := r.hooking(), call.Env.Config
+	if !h.Has(cfg, hooks.PostToolCall) {
+		return
+	}
+	done := hooks.Outcome{Call: hookCall(ctx, call), Result: result, Status: "error", ErrorType: hooks.Optional("invalid_tool_arguments"),
+		ErrorMessage: hooks.Optional("Tool arguments must be a valid JSON object")}
+	h.Fire(ctx, cfg, hooks.ToolDone{Outcome: done, Trace: []any{}})
+}
+
+// The call's middleware trace as the hooks set on tool calls hear it, an empty list for a call no middleware changed
+func traceOf(call *Call) []any {
+	out := make([]any, 0, len(call.Trace))
+	for _, entry := range call.Trace {
+		out = append(out, entry)
+	}
+	return out
 }
 
 // Asks the user to allow a call a plugin holds for approval, the answer remembered under the plugin's rule: why it may not run, empty when

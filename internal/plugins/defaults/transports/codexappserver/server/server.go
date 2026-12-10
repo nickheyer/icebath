@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -392,11 +393,28 @@ func (s *service) SignIn(ctx context.Context, request *codexappserverv1.SignInRe
 	if err != nil {
 		return nil, err
 	}
-	signing, err := s.codex.SignIn(ctx, cfg, request.GetDevice())
+	// A browser sign-in ends at a page Codex serves on this computer, which a browser of another computer can't reach, so a window there signs
+	// in by a code
+	signing, err := s.codex.SignIn(ctx, cfg, request.GetDevice() || Elsewhere(ctx))
 	if err != nil {
 		return nil, refuse(err)
 	}
 	return &codexappserverv1.SignInResponse{Url: signing.URL, Code: signing.Code}, nil
+}
+
+// Whether the request came over the network from another computer: a peer address that is no loopback one. A request of this process, or
+// over a local socket, is of this computer
+func Elsewhere(ctx context.Context) bool {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok || info.PeerAddr == "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(info.PeerAddr)
+	if err != nil {
+		host = info.PeerAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && !ip.IsLoopback()
 }
 
 func (s *service) SignOut(ctx context.Context, request *codexappserverv1.SignOutRequest) (*codexappserverv1.SignOutResponse, error) {

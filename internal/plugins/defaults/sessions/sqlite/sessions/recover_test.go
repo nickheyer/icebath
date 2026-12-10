@@ -42,6 +42,7 @@ func refusedAs(t *testing.T, err error, kind *sessions.RecoveryKind, what string
 }
 
 func TestRescuePathsRefuseEveryUnsafePath(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 3)
 	dir := t.TempDir()
 	taken := filepath.Join(dir, "taken.db")
@@ -82,6 +83,7 @@ func TestRescuePathsRefuseEveryUnsafePath(t *testing.T) {
 }
 
 func TestRescueSpaceCountsTheCopyTheOutputAndTheSpare(t *testing.T) {
+	t.Parallel()
 	source := salvageSource(t, 3)
 	info, err := os.Stat(source)
 	if err != nil {
@@ -106,6 +108,7 @@ func TestRescueSpaceCountsTheCopyTheOutputAndTheSpare(t *testing.T) {
 }
 
 func TestRescueRefusesARequestThatAsksForTwoThings(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 3)
 	output := filepath.Join(t.TempDir(), "out.db")
@@ -128,6 +131,7 @@ func TestRescueRefusesARequestThatAsksForTwoThings(t *testing.T) {
 }
 
 func TestRescueInspectsWithoutWritingAnything(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 12)
 	doc, _, err := st.rescueTranscripts(t.Context(), source, "", sessions.Recovery{Inspect: true})
@@ -156,6 +160,7 @@ func TestRescueInspectsWithoutWritingAnything(t *testing.T) {
 }
 
 func TestRescueCopiesAHealthyDatabaseAndPutsItInPlace(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 30)
 	dir := t.TempDir()
@@ -205,6 +210,7 @@ func TestRescueCopiesAHealthyDatabaseAndPutsItInPlace(t *testing.T) {
 }
 
 func TestRescueOfAnUnreadableTableNeedsPartial(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 20)
 	db := openDB(t, "file:"+source)
@@ -235,6 +241,7 @@ func TestRescueOfAnUnreadableTableNeedsPartial(t *testing.T) {
 }
 
 func TestRescueOfTheStoresOwnFileClosesItsConnectionsFirst(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	ctx := t.Context()
 	first, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "cli", Surface: "cli"})
@@ -269,6 +276,7 @@ func TestRescueOfTheStoresOwnFileClosesItsConnectionsFirst(t *testing.T) {
 }
 
 func TestRescueKeepsMessagesWhoseSessionsCantBeRead(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 10)
 	smashRoot(t, source, "sessions")
@@ -294,6 +302,7 @@ func TestRescueKeepsMessagesWhoseSessionsCantBeRead(t *testing.T) {
 }
 
 func TestRescuePublishNeverReplacesAFile(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	dir := t.TempDir()
 	stage := func(name, text string) string {
@@ -356,6 +365,7 @@ func TestRescuePublishNeverReplacesAFile(t *testing.T) {
 }
 
 func TestRecoverWritesItsReportBesideTheOutputAndNeverOverwritesOne(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 5)
 	dir := t.TempDir()
@@ -395,6 +405,7 @@ func TestRecoverWritesItsReportBesideTheOutputAndNeverOverwritesOne(t *testing.T
 // test_recover_of_a_damaged_leaf_reports_the_same_failed_copy, test_partial_recovery_salvages_the_same_rows_around_a_damaged_leaf,
 // test_recover_reports_progress_by_chunk_into_a_given_work_dir_as_the_legacy
 func TestRescueSalvagesAroundADamagedLeafAndChecksOut(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 400)
 	pages := leafRanges(t, source, "messages")
@@ -441,6 +452,7 @@ func TestRescueSalvagesAroundADamagedLeafAndChecksOut(t *testing.T) {
 // A row that the new database refuses, here a session without a start, is skipped as one row id and counted as refused, and the partial
 // rescue keeps every other row and still checks out. Upstream: test_partial_recovery_skips_phantom_row_rejected_by_destination_schema
 func TestRescueSkipsARowTheNewDatabaseRefuses(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := scratch(t,
 		`CREATE TABLE sessions (id TEXT PRIMARY KEY, profile TEXT NOT NULL, source TEXT NOT NULL, started_at REAL)`,
@@ -475,6 +487,7 @@ func TestRescueSkipsARowTheNewDatabaseRefuses(t *testing.T) {
 // A rescue of a healthy database keeps every reply a chat is owed and every message with its uid, the uids it absorbed and the uids of
 // its tool calls. Upstream: test_recovery_copies_delivery_obligations, test_recover_carries_message_identity_columns
 func TestRescueKeepsOwedRepliesAndMessageIdentity(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 3)
 	db := openDB(t, "file:"+source)
@@ -514,6 +527,7 @@ func TestRescueKeepsOwedRepliesAndMessageIdentity(t *testing.T) {
 // A file that holds no table at all is a source without the sessions and messages a rescue needs, which is refused before anything is
 // written. Upstream: test_an_unrecoverable_source_raises_the_contract_source_error
 func TestRescueRefusesASourceWithoutItsTables(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := filepath.Join(t.TempDir(), "empty.db")
 	if err := os.WriteFile(source, nil, 0o600); err != nil {
@@ -563,6 +577,7 @@ func TestRescueFromRawPagesNeedsTheShell(t *testing.T) {
 // A source that changes while the rescue reads it fails a check of the new database: the copy is no longer complete, the rescue is not
 // verified, and the verdict says the new database may lack what was written meanwhile. Upstream: _recovery_report with on_source_change
 func TestRescueOfASourceThatChangesIsNotVerified(t *testing.T) {
+	t.Parallel()
 	st := rescueStore(t)
 	source := salvageSource(t, 5)
 	changed := false
@@ -594,6 +609,7 @@ func TestRescueOfASourceThatChangesIsNotVerified(t *testing.T) {
 // The fingerprint of a database names each of its files that is there, the main file and each journal file, with its size and version,
 // so a change to any of them, a journal file that appears included, is seen. Upstream: _source_fingerprint
 func TestBundleFingerprintNamesEveryFileOfTheDatabase(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	for name, text := range map[string]string{path: "main file", path + "-wal": "log"} {
 		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {

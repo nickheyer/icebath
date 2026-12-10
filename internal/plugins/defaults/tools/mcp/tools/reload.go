@@ -199,11 +199,21 @@ func (p *pool) followed() {
 		p.mu.Unlock()
 		return
 	}
-	// A discovery that runs took the settings up before they changed, so the servers connect in a pass of their own
+	// A discovery that runs took the settings up before they changed, so the servers connect in a pass of their own. The servers it still
+	// connects are ones the change left as they were, which the note of the change waits for too
+	running := p.run
 	p.applied, p.looked, p.run = now, nil, nil
 	p.mu.Unlock()
-	p.discover("")
+	run := p.discover("")
 	p.m.say(p.cfg, appliedText(gone, fresh, again, updated))
+	// The open sessions of the profile are told what changed once the servers it started connected
+	changed := map[string]string{}
+	for change, names := range map[string][]string{changeAdded: fresh, changeRemoved: gone, changeRestarted: again, changeUpdated: updated} {
+		for _, name := range names {
+			changed[name] = change
+		}
+	}
+	p.announceAfter(p.keepChanges(changed, running, run))
 }
 
 // Keeps the settings a server of the profile runs with now as applied, p.mu held: a server connected, registered from its schema cache

@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -439,6 +440,9 @@ func (v *Verbs) letter(ctx context.Context, from From, handle string, letter mai
 	}
 	origin, _ := v.bots.Kinsman(ctx, v.settings(from), letter.From.Icebath)
 	author := mail.Author{Kind: mail.FromPeer, Handle: sender, Name: strs.Filled(letter.From.Name, sender), Origin: origin}
+	if hops := letter.From.Hops; hops > 0 && hops <= tools.MaxHops {
+		author.Hops = hops
+	}
 	if letter.From.Person {
 		author.Kind = mail.FromPerson
 	}

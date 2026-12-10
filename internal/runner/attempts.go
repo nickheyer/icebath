@@ -144,9 +144,9 @@ func (r *Runner) endedRun(run *Run) {
 		code = exit
 	}
 	r.ledgered(run.Profile, "run ended", func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ?, cause = ?, exit_code = ?, input_tokens = ?,
-			output_tokens = ?, cost = ?, session = ? WHERE id = ?`, status, stamp(ended), reply.Failure, reply.Halt, reply.Cause, code, used.input,
-			used.output, used.cost, reply.Session, run.try)
+		_, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ?, cause = ?, reason = ?, exit_code = ?,
+			input_tokens = ?, output_tokens = ?, cost = ?, session = ? WHERE id = ?`, status, stamp(ended), reply.Failure, reply.Halt, reply.Cause,
+			reply.Reason, code, used.input, used.output, used.cost, reply.Session, run.try)
 		if err != nil {
 			return err
 		}

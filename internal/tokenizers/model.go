@@ -86,7 +86,7 @@ func (m *Model) count(text string, specials bool) int {
 	}
 	n, err := m.tok.Count(text, opts)
 	if err != nil {
-		return contexts.Tokens(text)
+		return contexts.EstimateText(text)
 	}
 	m.memo.Put(key, n)
 	return n
@@ -104,29 +104,43 @@ func (m *Model) Text(text string) int {
 	return m.count(text, false)
 }
 
-// Tokens of messages as the provider is sent them, the framing of the model's chat format with them
-func (m *Model) Messages(messages []*sessionsv1.Message) int {
-	return m.Request(Request{Messages: messages})
+// Tokens of messages as the provider is sent them, the framing of the model's chat format with them, priced as Request prices them
+func (m *Model) Messages(messages []*sessionsv1.Message, image int, replayed []int) int {
+	return m.Request(Request{Messages: messages}, image, replayed)
 }
 
-// Tokens of a request: the system prompt, the messages and the tool definitions as the model's chat format frames them, pictures at
-// the flat price icebath counts them at
-func (m *Model) Request(r Request) int {
-	pictures := 0
-	for _, msg := range r.Messages {
-		pictures += len(msg.GetMedia())
+// Tokens of a request: the system prompt, the messages and the tool definitions as the model's chat format frames them, each picture at the
+// image price and the reasoning the messages replay as replayed gives it, aligned with them. nil counts the reasoning of the newest reply as
+// the chat format frames it
+func (m *Model) Request(r Request, image int, replayed []int) int {
+	if len(replayed) != len(r.Messages) {
+		replayed = nil
 	}
-	images := pictures * contexts.ImageTokens
+	r.Messages = contexts.Unreasoned(r.Messages, replayed)
+	return m.framed(r) + contexts.Pictures(r.Messages)*max(image, 0) + summed(replayed)
+}
+
+// Sum of the numbers, none below zero counted
+func summed(numbers []int) int {
+	total := 0
+	for _, n := range numbers {
+		total += max(n, 0)
+	}
+	return total
+}
+
+// Tokens of a request as the model's chat format frames it, its pictures left out
+func (m *Model) framed(r Request) int {
 	switch {
 	case m.chat == Template && m.template != nil:
 		if text, err := m.template.Conversation(chat.Conversation{Messages: templateMessages(r), Tools: r.Tools, AddGenerationPrompt: true,
 			Tokens: m.tokens}); err == nil {
-			return m.count(text, true) + images
+			return m.count(text, true)
 		}
 	case m.chat == OpenAI:
-		return m.openAI(r) + images
+		return m.openAI(r)
 	}
-	return m.plain(r) + images
+	return m.plain(r)
 }
 
 // The text of each part alone

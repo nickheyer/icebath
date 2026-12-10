@@ -32,7 +32,7 @@ func (importShedWire) Checkpointed(key string, carrier []byte) bool {
 	return key == "wire" && slices.Contains(importShedTypes(carrier), "checkpoint")
 }
 
-func (importShedWire) Shed(key string, carrier []byte) ([]byte, bool) {
+func (importShedWire) Shed(key string, _, carrier []byte) ([]byte, bool) {
 	types := importShedTypes(carrier)
 	kept := slices.DeleteFunc(slices.Clone(types), func(kind string) bool { return kind == "checkpoint" })
 	if key != "wire" || len(kept) == len(types) {

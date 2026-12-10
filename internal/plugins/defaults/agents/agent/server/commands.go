@@ -63,8 +63,8 @@ func (a *Agent) Title(id, title string) (string, error) {
 	return "This session is titled “" + session.GetTitle() + "”.", nil
 }
 
-// Sends the last message the user sent again, the replies to it taken back
-func (a *Agent) Retry(id string) error {
+// Sends the last message the user sent again, the replies to it taken back, as a message of whoever asked for it
+func (a *Agent) Retry(ctx context.Context, id string) error {
 	r, err := a.run(id)
 	if err != nil {
 		return err
@@ -87,16 +87,19 @@ func (a *Agent) Retry(id string) error {
 	if err != nil {
 		return err
 	}
-	// A summary carrier is sent again as the turn it carries, without the handoff the rewind kept for the model
-	if contexts.IsSummary(last) {
+	// A summary carrier is sent again as the turn it carries, without the handoff the rewind kept for the model, and a message a
+	// pre_llm_call hook withheld as what the user typed, never its stand-in text
+	if contexts.IsSummary(last) || last.GetWithheld() != "" {
 		last = rewound.Live
 	}
 	r.mu.Lock()
 	principal := a.principalOf(r)
 	r.mu.Unlock()
+	// The message sent again is the turn of whoever sent /retry, as a message a command queues for its sender is
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
 	// The message is admitted before it queues, outside the run's lock, as a message the user sends is: a refusal of the admission ledger
 	// reaches the user, and a message the store could not record queues all the same and runs without its row
-	admission, err := a.admitNow(r, principal, "", last.GetText(), nil, nil)
+	admission, err := a.admitNow(r, principal, "", last.GetText(), nil, nil, byline{author: by.author})
 	switch {
 	case err != nil && refusedFor(err):
 		r.ledger.forget(admission)
@@ -109,6 +112,7 @@ func (a *Agent) Retry(id string) error {
 	// The message sent again was sent before anything that waits, so it goes first, and what was held behind it goes after it
 	again := resent(last).admitted(admission)
 	again.seq = r.next()
+	again.author, again.asker, again.viewer = by.author, by.asker, by.window && len(r.life.clients) > 0
 	r.queue = slices.Insert(r.queue, 0, again)
 	r.release()
 	r.publishQueue()

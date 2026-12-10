@@ -59,6 +59,7 @@ func handedIn(t *testing.T, db *sql.DB, targets []string) (map[string]authority.
 // empty list reads nothing, and a list reads through idx_receipts_target, fresh and after ANALYZE, also with many receipts on one target
 // (upstream test_local_receipt_target_lookup)
 func TestMovedReceiptsFindTheTargetsALaneTook(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	ctx := t.Context()
 	chatRow(t, db, "head", map[string]any{"source": "tui", "surface": "discord", "session_key": "peer"})
@@ -122,6 +123,7 @@ func TestMovedReceiptsFindTheTargetsALaneTook(t *testing.T) {
 // test_release_handed_off_receipts_hands_the_conversation_to_the_lane,
 // test_record_peer_with_ancestors_hands_a_moved_conversation_to_a_messaging_lane)
 func TestHandOffMovesTheRestOfTheConversation(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	chatRow(t, db, "s0", map[string]any{"source": "tui", "session_key": "route-1", "chat_id": "s0", "user_id": "uid:7", "chat_type": "dm",
 		"thread_id": "local", "title": "Trip plans", "title_source": sessions.TitleUser, "hidden": 1, "ended_at": 150.0,
@@ -191,6 +193,7 @@ func TestHandOffMovesTheRestOfTheConversation(t *testing.T) {
 // that stores no lineage hands off its creation id alone, and one whose lineage is no list of session ids stays as it is with its rows
 // (upstream _segment_root, hand_off_conversations)
 func TestHandOffFindsTheHeadAndSkipsBrokenLineages(t *testing.T) {
+	t.Parallel()
 	db := ledgerDB(t)
 	chatRow(t, db, "r0", map[string]any{"source": "tui", "session_key": "route-r", "title": "Road", "title_source": sessions.TitleUser,
 		"ended_at": 150.0, "end_reason": sessions.EndReset})
@@ -264,6 +267,7 @@ func TestHandOffFindsTheHeadAndSkipsBrokenLineages(t *testing.T) {
 // A title a person set ranks above one a model wrote, which ranks above a derived one and any other source, and a title stored without a
 // source ranks as a person's
 func TestTitleRankOrdersTheSources(t *testing.T) {
+	t.Parallel()
 	for source, want := range map[sql.NullString]int{
 		{}: 2, {String: sessions.TitleUser, Valid: true}: 2, {String: sessions.TitleLLM, Valid: true}: 1,
 		{String: sessions.TitleDerived, Valid: true}: 0, {String: "imported", Valid: true}: 0,

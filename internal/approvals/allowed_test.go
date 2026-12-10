@@ -291,7 +291,7 @@ func TestDenyRuleIsSaidAsWritten(t *testing.T) {
 			t.Fatalf("the check gives %s by %q", e.Verdict, e.Rule)
 		}
 	}
-	verdict := a.Command(context.Background(), Context{Config: cfg}, command, true)
+	verdict := a.Command(context.Background(), Context{Config: cfg}, command, "", true)
 	if verdict.Refusal == nil || !strings.Contains(verdict.Refusal.Message, "'git push ${PROTECTED_REMOTE} *'") {
 		t.Fatalf("the command is refused with %+v", verdict.Refusal)
 	}

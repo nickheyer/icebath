@@ -415,7 +415,12 @@ func (o *ops) read(raw string, offset, limit int) string {
 		}
 		return o.stub(key, raw)
 	}
-	r := o.readFile(resolved, offset, limit)
+	var r *readResult
+	if archived := tools.Archived(o.cfg, raw); archived != "" && tools.PrunedArchive(archived) {
+		r = o.readArchive(archived, offset, limit)
+	} else {
+		r = o.readFile(resolved, offset, limit)
+	}
 	if r.document {
 		if out, handled := o.document(raw, resolved, offset, limit, true); handled {
 			return out

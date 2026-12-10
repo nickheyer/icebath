@@ -61,4 +61,15 @@ type Verdict struct {
 	Note string
 	// The user allowed it, so a message they sent while it waited is no reason to put it aside
 	User bool
+	// The approval mode, a skip, the allowlist or a command nothing flagged let it through, with nobody asked
+	Policy bool
+	// The smart reviewer let it through
+	Smart bool
+}
+
+// Approval decided for a call before it ran, such as one of several commands of a reply asked about together
+type Prepared struct {
+	// What the decision was made on, such as the command and whether it runs isolated: a call whose own key differs asks again
+	Key     string
+	Verdict Verdict
 }

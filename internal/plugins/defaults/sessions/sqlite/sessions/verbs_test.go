@@ -59,6 +59,7 @@ func rowsExec(t *testing.T, st *store, text string, args ...any) {
 // rows, ReplaceArchive keeps the old rows rewound and the leading rows the replacement repeats in place, and ReplaceLive spares every row
 // that is not active
 func TestReplaceTakesEachMode(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	seed := func() string {
@@ -136,6 +137,7 @@ func TestReplaceTakesEachMode(t *testing.T) {
 // insert would have given them. The rows a compaction folded stay folded, the divergent live rows are rewound, and the notices after them
 // move to the last row kept
 func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -204,6 +206,7 @@ func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
 // Replace refuses before it writes: a live turn lease or summary lock with guard, a session a summary ended with the tip to go on in, a
 // session this process does not run, a session the store does not have, and a missing message or an unknown mode
 func TestReplaceRefusesBeforeItWrites(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -289,6 +292,7 @@ func TestReplaceRefusesBeforeItWrites(t *testing.T) {
 // ReplaceLive deletes the live row of a pruned message and spares its archived twin, which takes the place of the message's first row, so
 // a later insert of the message lands at the same place and the message shows once
 func TestReplaceLiveReslotsAPrunedMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -323,6 +327,7 @@ func TestReplaceLiveReslotsAPrunedMessage(t *testing.T) {
 // Empty deletes every row of every visibility with the reactions on them, sets the counts to zero and takes no guard, so a session a summary
 // ended is emptied too. Its notices stay, placed before the rows that are gone, and a session the store does not have stays absent
 func TestEmptyDeletesEveryRow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -383,6 +388,7 @@ func TestEmptyDeletesEveryRow(t *testing.T) {
 // probe reads every row of the session through its partial index and matches one line of a many-line id, and the pull request scan reads
 // the tool rows of every session given, oldest first
 func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id, other := ownedTestSession(t, st), ownedTestSession(t, st)

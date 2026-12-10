@@ -35,6 +35,7 @@ func stamped(m *sessionsv1.Message, seconds int) *sessionsv1.Message {
 // result of its own session. Replies before the time, replies without calls and tool results are left out, and a zero time reads every
 // reply (upstream test_terminal_tool_call_payloads_streams_terminal_calls_since_a_time)
 func TestCallsNamingStreamsTheCallsSinceATime(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	s, other := ownedTestSession(t, st), ownedTestSession(t, st)
@@ -78,6 +79,7 @@ func TestCallsNamingStreamsTheCallsSinceATime(t *testing.T) {
 // and text, in no set order. A word matches as it is written, so a mark of a LIKE pattern in it matches only itself, and no words read
 // nothing (upstream test_blocked_tool_result_payloads_stream_marked_tool_rows_since_a_time)
 func TestResultsHoldingStreamsTheMarkedResultsSinceATime(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	s, other := ownedTestSession(t, st), ownedTestSession(t, st)
@@ -116,6 +118,7 @@ func TestResultsHoldingStreamsTheMarkedResultsSinceATime(t *testing.T) {
 
 // The first error of each ends the read and comes back as each gave it, and a word no call holds reads nothing
 func TestCallsNamingStopsAtTheFirstErrorOfEach(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -141,6 +144,7 @@ func TestCallsNamingStopsAtTheFirstErrorOfEach(t *testing.T) {
 // that one state, and the view holds. The view is pinned, and so is the nested one and a view with no read. A read after OneRead sees the
 // write (upstream test_reads_inside_a_snapshot_see_one_generation, the pinned of both snapshots in the contract's version of it)
 func TestOneReadHoldsOneStateAcrossAWrite(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -198,6 +202,7 @@ func TestOneReadHoldsOneStateAcrossAWrite(t *testing.T) {
 // and each read is its own, so the write never waits for the view. A write of another connection to the file makes the view not hold
 // too. Neither the view nor a nested one is pinned (upstream test_a_delete_journal_store_is_not_pinned_and_any_write_makes_it_inconsistent)
 func TestOneReadUnderARollbackJournalTellsAWriteLanded(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -251,6 +256,7 @@ func TestOneReadUnderARollbackJournalTellsAWriteLanded(t *testing.T) {
 
 // A view stops holding once the store opened its file again, since its reads read the file of the readers it began with
 func TestOneReadDoesNotHoldAcrossAnotherOpen(t *testing.T) {
+	t.Parallel()
 	st := rollbackStore(t)
 	ctx := t.Context()
 	st.mu.Lock()
@@ -269,6 +275,7 @@ func TestOneReadDoesNotHoldAcrossAnotherOpen(t *testing.T) {
 
 // The reader of each view goes back to the pool without the read transaction, so a read on it later sees the writes made since
 func TestOneReadPutsItsReaderBackWithoutItsTransaction(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)
@@ -293,6 +300,7 @@ func TestOneReadPutsItsReaderBackWithoutItsTransaction(t *testing.T) {
 // Rows a read inside OneRead left open are closed when OneRead returns: a step on them fails with errViewEnded and never touches the
 // reader, which serves the next read as usual
 func TestOneReadEndsWhatItLeftOpen(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := ownedTestSession(t, st)

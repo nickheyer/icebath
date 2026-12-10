@@ -25,6 +25,8 @@ const (
 	Projects = Key + ".projects"
 	// How long the code of a project's extension runs once no session works in the project
 	ProjectIdle = Key + ".project_idle"
+	// Agent tools the background runs of each extension may use beside its own, by the extension's name
+	ForkTools = Key + ".fork_tools"
 )
 
 // Time one extension may take to start unless the settings say otherwise
@@ -32,7 +34,7 @@ const DefaultLoadLimit = 10 * time.Second
 
 // Names of the settings of the area itself, which no extension may take as its name
 var Own = []string{"auto_apply", "update_check", "download_limit", "load_limit", "launcher", "scan", "debug", "catalog_url", "projects",
-	"project_idle"}
+	"project_idle", "fork_tools"}
 
 // Setting every extension has under its own section, extensions.<name>: whether it loads
 const Enabled = "enabled"

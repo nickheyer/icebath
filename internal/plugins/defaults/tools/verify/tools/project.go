@@ -121,7 +121,7 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 		if env.Command == nil {
 			return errors.New("Command not run: no approval system can check it in this session.")
 		}
-		verdict := env.Command(ctx, command, false)
+		verdict := env.Command(ctx, command, fsx.Resolved(path), false)
 		if refusal := verdict.Refusal; refusal != nil {
 			held = "Nothing ran, because “" + strs.Line(command) + "” was not allowed."
 			if refusal.Summary != "" {

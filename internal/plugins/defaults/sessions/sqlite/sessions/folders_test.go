@@ -47,6 +47,7 @@ func skillSession(t *testing.T, st *store, profile, title, source string, starte
 // kept as it is, archived sessions count only when asked for, a profile counts its own sessions and an empty profile every one (upstream
 // portability.distinct_session_cwds; test_sessions.py:673-701)
 func TestFoldersCountsEachRecordedFolder(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	// at stores a session of the profile in the folder with its start, its last activity and its end, a 0 leaving the last two unset
@@ -114,6 +115,7 @@ func TestFoldersCountsEachRecordedFolder(t *testing.T) {
 // when it is empty (upstream portability.list_skill_scaffolded_sessions; test_sessions.py:898-927 the first user row rule and :930 the
 // auto-load prefix)
 func TestSkillTitledListsSessionsOpenedWithASkill(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	planned := skillOpening("plan", "ship it")

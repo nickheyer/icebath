@@ -263,6 +263,8 @@ func (a *Agent) noteSwitch(r *run, from provider.Route, once bool) {
 	if err != nil || from.Model == "" || to.Model == "" || from.Model == to.Model && from.Provider == to.Provider {
 		return
 	}
+	// The wires forget what they learned of the session on the route it left
+	a.transports.Moved(r.sessionID())
 	scope := ""
 	if once {
 		scope = "This override applies to the next turn only. "

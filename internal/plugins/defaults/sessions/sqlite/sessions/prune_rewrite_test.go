@@ -133,6 +133,7 @@ func callUIDList(calls []*sessionsv1.ToolCall) []string {
 // without a difference writes nothing and stamps nothing, the patch lands in the model settings, the counts stay and the revision moves
 // (upstream test_rewrite_pruned_rows_rewrites_in_place_and_keeps_the_old_body_archived)
 func TestRewritePrunedRewritesInPlace(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	call, result := turn[1], turn[2]
@@ -205,6 +206,7 @@ func TestRewritePrunedRewritesInPlace(t *testing.T) {
 // A second prune of a row reads the row again and leaves a twin that only the model ever read, so the user is still shown the original
 // body once. A prune that holds the version of the row before the first prune refuses as stale
 func TestRewritePrunedTwiceShowsTheOriginalOnce(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	result := turn[2]
@@ -245,6 +247,7 @@ func TestRewritePrunedTwiceShowsTheOriginalOnce(t *testing.T) {
 // a replacement of another role are unresolved. A patch for a session the store does not have fails with ErrNotFound, and nothing to write
 // touches no session (upstream test_rewrite_pruned_rows_refuses_before_any_write)
 func TestRewritePrunedRefusesBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	user, result := turn[0], turn[2]
@@ -303,6 +306,7 @@ func TestRewritePrunedRefusesBeforeAnyWrite(t *testing.T) {
 // this process does not run refuses with ErrNotOwned even for a change that can't be named, and writes nothing (upstream
 // test_the_turn_lease_is_checked_before_the_row_refusals and test_a_rewrite_whose_turn_lease_is_lost_writes_nothing)
 func TestRewritePrunedChecksTheProcessFirst(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	created, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "app"}, pruneTurnMessages()...)
@@ -337,6 +341,7 @@ func TestRewritePrunedChecksTheProcessFirst(t *testing.T) {
 // carries no version. A name that fits two rows or none is unresolved, and a uid whose row left the active messages, or an id of another
 // session, is stale
 func TestRewritePrunedNamesTheRow(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, append(pruneTurnMessages(), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "done"})...)
 	ctx := t.Context()
 	turn := pruneRows(t, st, id, sessions.Model)
@@ -417,6 +422,7 @@ func TestRewritePrunedNamesTheRow(t *testing.T) {
 // gets a new uid and a call it dropped keeps none, and the tool call count follows. The replacement reads back the stored uid of the
 // message and of each call, also when it carried no message uid (upstream _fill_missing_tool_call_uids and _restore_row_identity)
 func TestRewritePrunedKeepsCallUIDs(t *testing.T) {
+	t.Parallel()
 	calls := func(uids ...string) []*sessionsv1.ToolCall {
 		ids := []string{"X", "X", "Y", "Z"}
 		out := make([]*sessionsv1.ToolCall, len(uids))
@@ -490,6 +496,7 @@ func TestRewritePrunedKeepsCallUIDs(t *testing.T) {
 // The reactions to a row the user was shown go with its twin, which the user is shown in its place, and a reaction to a row only the model
 // reads stays on that row
 func TestRewritePrunedMovesReactionsWithTheShownRow(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	result := turn[2]
@@ -521,6 +528,7 @@ func TestRewritePrunedMovesReactionsWithTheShownRow(t *testing.T) {
 // A replacement with another refusal notice writes it into the display metadata of the row and keeps every other key there, and an empty
 // notice takes it out. The twin keeps the metadata the row had
 func TestRewritePrunedWritesTheRefusalNotice(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	result := turn[2]
@@ -561,6 +569,7 @@ func TestRewritePrunedWritesTheRefusalNotice(t *testing.T) {
 // The model-only copy that a compaction stored for a message is pruned like any row: its twin is model-only, and the user is still shown
 // the folded original
 func TestRewritePrunedKeepsACompactedMessageShown(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	result := turn[2]
@@ -597,6 +606,7 @@ func TestRewritePrunedKeepsACompactedMessageShown(t *testing.T) {
 // its version. A message that names no row, a row that is gone, inactive or in another session and a role outside the transcript are not
 // reported, and each row is reported once (upstream test_rewritten_held_row_ids_is_the_compare_compact_runs_under_cas)
 func TestRewrittenReportsRowsChangedInPlace(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "u1"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "a1"}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "u2"})
 	ctx := t.Context()
@@ -660,6 +670,7 @@ func TestRewrittenReportsRowsChangedInPlace(t *testing.T) {
 // only a real edit, and a prune names a reply by the text it loads with, by that text alone or with its id (upstream _row_identity through
 // _loaded_view_content in held_row_mismatches and rewrite_pruned_rows, and _matching_active_ids)
 func TestHeldRowsCompareThroughTheLoadedView(t *testing.T) {
+	t.Parallel()
 	leaked := "<memory-context>\nstale memory\n</memory-context>\n\n  done "
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "  ask \n"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: leaked})
@@ -697,6 +708,7 @@ func TestHeldRowsCompareThroughTheLoadedView(t *testing.T) {
 // runs it is checked and before any change is named, so a change that can't be named does not answer first, and nothing is written, the
 // patch included (upstream _check_transcript_write_guards, which a rewrite inside a turn runs)
 func TestRewritePrunedRefusesASessionASummaryEnded(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	user, result := turn[0], turn[2]
@@ -732,6 +744,7 @@ func TestRewritePrunedRefusesASessionASummaryEnded(t *testing.T) {
 // Original over it, the ones the row was named and checked by, so the row ends up holding the replacement also where Before already says
 // what the replacement says (upstream _pruned_original, the held original's fields over before)
 func TestRewritePrunedDiffsByTheOriginal(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	call, result := turn[1], turn[2]
@@ -766,6 +779,7 @@ func TestRewritePrunedDiffsByTheOriginal(t *testing.T) {
 // A column the replacement leaves empty that the message held before the prune is written empty on the row, and the twin keeps the value
 // (upstream test_a_column_the_replacement_drops_is_written_empty)
 func TestRewritePrunedWritesADroppedColumnEmpty(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	result := turn[2]
@@ -790,6 +804,7 @@ func TestRewritePrunedWritesADroppedColumnEmpty(t *testing.T) {
 // A message pruned twice is found by search once, as its original body, and neither shortened text is found, because the shortened rows
 // and the twin of the second prune are rows only the model reads (upstream test_in_place_prune_twice_keeps_one_search_hit_per_unchanged_turn)
 func TestRewritePrunedKeepsOneSearchHit(t *testing.T) {
+	t.Parallel()
 	st, id, turn := pruneTurn(t)
 	ctx := t.Context()
 	result := turn[2]
@@ -831,6 +846,7 @@ func TestRewritePrunedKeepsOneSearchHit(t *testing.T) {
 // A write that fails after it rewrote rows leaves the replacements as they were given: no uid, version, call uid or tool call uid of the
 // rolled back rewrite stays on them, and every row stays as it was (upstream _execute_transcript_write)
 func TestRewritePrunedLeavesNoStampOfAFailedWrite(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "go"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Id: "X", Name: "terminal", Arguments: "{}"},
 			{Id: "Y", Name: "terminal", Arguments: "{}"}}},
@@ -875,6 +891,7 @@ func TestRewritePrunedLeavesNoStampOfAFailedWrite(t *testing.T) {
 // the uid of the call its row pairs with, a result whose row pairs with no call keeps the call uid it carries, which the prune never
 // writes, and each keeps the uid of its row (upstream identity.py _restore_row_identity)
 func TestRewritePrunedTakesOnlyTheIdentityTheRowHolds(t *testing.T) {
+	t.Parallel()
 	st, id := pruneOwned(t, append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_TOOL, Text: "stray output", ToolCallId: "call-9",
 		ToolName: "terminal"}}, pruneTurnMessages()...)...)
 	ctx := t.Context()

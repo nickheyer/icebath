@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -55,6 +56,32 @@ type Client struct {
 	// Waiting receives the line to show while a call waits before a retry, for example during an overload that the provider reports, and
 	// then an empty line when the call continues. Waiting is nil when no caller watches the calls
 	Waiting func(line string)
+	// DataUse is the floor of data use limits the session's content asks of every provider, such as no_training, which every call of the
+	// session carries since its prompt is built from that content. Empty outside a session
+	DataUse []string
+	// gained holds the data use limits the session's content took on since the Client was made, such as a result of this step's tools,
+	// which every later call carries beside DataUse
+	gained struct {
+		mu   sync.Mutex
+		uses []string
+	}
+}
+
+// Read adds the data use limits of content the session took on while the Client serves it, which every later call carries
+func (c *Client) Read(uses []string) {
+	if c == nil || len(uses) == 0 {
+		return
+	}
+	c.gained.mu.Lock()
+	defer c.gained.mu.Unlock()
+	c.gained.uses = dataUse(nil, c.gained.uses, uses)
+}
+
+// The limits Read added so far
+func (c *Client) taken() []string {
+	c.gained.mu.Lock()
+	defer c.gained.mu.Unlock()
+	return slices.Clone(c.gained.uses)
 }
 
 // Request is one task call
@@ -85,16 +112,31 @@ type Request struct {
 	// Entry runs the call only on this "<provider id>:<model>" pair in the profile, regardless of the task settings, for example an entry
 	// in the task fallback chain
 	Entry string
-	// Progress hears about each new piece in the streamed reply, for a caller that gives up on a stalled call
+	// Progress hears about each new piece in the streamed reply, and each stretch a server spends reading the prompt, for a caller that
+	// gives up on a stalled call
 	Progress func()
+	// Reading hears each stretch a server spends reading the prompt before it answers, for a caller whose own deadline that time pushes
+	// back, such as a compression. The call's own time limits are pushed back by it whether or not Reading is set
+	Reading func(spent time.Duration)
 	// For identifies the caller behind a call on a shared task, for example the extension that asks through the extensions task. The call
 	// tokens also count toward that caller. For is empty when the task makes its own call
 	For string
+	// Raw returns the answer as the model wrote it: no schema check and no mend, Text the reply's text alone and Reasoning its reasoning,
+	// for a caller that reads the reply itself, such as a title that falls back to prose. The Format still goes to the provider
+	Raw bool
+	// DataUse lists the data use limits the content the prompt was built from asks of the provider, such as zero_retention, over those its
+	// messages carry and the session's floor
+	DataUse []string
+	// The route the call runs on alone, as the caller resolved it, with no task route and no fallback, such as a session's own route for a
+	// one-shot. nil for the task's routes
+	route *provider.Route
 }
 
 // Answer is the result from one call
 type Answer struct {
 	Text string
+	// Reasoning is the reasoning the model gave with the reply that answered, empty when it gave none
+	Reasoning string
 	// Calls lists the tool calls in the model answer, beside the text or instead of the text
 	Calls []*sessionsv1.ToolCall
 	// Finish is the reason the model stopped, for example length for a reply cut off at the output cap
@@ -142,27 +184,32 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 			return Answer{}, fmt.Errorf("The answer schema can't be read: %s.", strings.TrimSuffix(err.Error(), "."))
 		}
 	}
-	// The auxiliary hooks see every attempt on every route as one request
-	ctx = withAuxCall(ctx)
+	// The auxiliary hooks see every attempt on every route as one request, and the caller hears the prompt reading of each of them
+	ctx = transport.WithReading(withAuxCall(ctx), request.Reading)
 	task := c.task(request.Task)
 	s := c.settings(task)
+	if request.route != nil {
+		answer, _, err := c.attempt(ctx, task, s, candidate{route: *request.route}, request)
+		return answer, err
+	}
 	if request.Main || request.Entry != "" {
 		route, err := c.pinned(ctx, request)
 		if err != nil {
 			return Answer{}, err
 		}
-		return c.attempt(ctx, task, s, candidate{route: route}, request)
+		answer, _, err := c.attempt(ctx, task, s, candidate{route: route}, request)
+		return answer, err
 	}
 	routes, err := c.routes(ctx, task, s, request.Model)
 	if err != nil {
 		return Answer{}, err
 	}
 	primary := routes[0]
-	answer, err := c.attempt(ctx, task, s, primary, request)
+	answer, spent, err := c.attempt(ctx, task, s, primary, request)
 	if err == nil || ctx.Err() != nil {
 		return answer, err
 	}
-	onward, ok := c.onward(ctx, task, s, routes[1:], err, request.Model)
+	onward, ok := c.onward(ctx, task, s, routes[1:], err, spent, request.Model)
 	if !ok {
 		return Answer{}, err
 	}
@@ -171,12 +218,12 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 		if c.skips(next, failed) {
 			continue
 		}
-		answer, failure := c.attempt(ctx, task, s, next, request)
+		answer, spent, failure := c.attempt(ctx, task, s, next, request)
 		if failure == nil || ctx.Err() != nil {
 			answer.Failed, answer.Failure = primary.route, err.Error()
 			return answer, failure
 		}
-		why := fallbackReason(failure)
+		why := fallbackReason(failure, spent)
 		if why == "" {
 			return Answer{}, failure
 		}
@@ -185,7 +232,7 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 		failed = append(failed, struck)
 		// The account status keeps a refusal for lack of credit and a refused sign-in, and the next route on the provider skips that
 		// account. A failure that passes with time skips the part of the backend it struck for a while
-		if why == reasonRateLimit || why == reasonConnection || why == reasonInvalid || why == reasonServer {
+		if passing(why) {
 			c.learned().mark(c.Config.Profile(), struck, quarantineTTL)
 		}
 	}
@@ -193,10 +240,11 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 }
 
 // onward returns the routes that a call moves on to after its first route failed with the error, the rest of its routes first, in the
-// order that it tries them. It returns false when no other route would do better. A refused sign-in on a route that the task sets moves
-// on only along the task fallback chain, since the user named no other provider for the task
-func (c *Client) onward(ctx context.Context, task Task, s settings, rest []candidate, err error, model string) ([]candidate, bool) {
-	reason := fallbackReason(err)
+// order that it tries them. spent says a parameter rung changed the request before it failed. It returns false when no other route would
+// do better. A refused sign-in on a route that the task sets moves on only along the task fallback chain, since the user named no other
+// provider for the task
+func (c *Client) onward(ctx context.Context, task Task, s settings, rest []candidate, err error, spent bool, model string) ([]candidate, bool) {
+	reason := fallbackReason(err, spent)
 	explicit := s.explicit()
 	switch {
 	case reason == "", explicit && reason == reasonAuth && len(s.chain) == 0:
@@ -265,7 +313,7 @@ func (c *Client) Route(ctx context.Context, name string) (provider.Route, error)
 	if first.refused == nil {
 		return first.route, nil
 	}
-	if onward, ok := c.onward(ctx, task, s, routes[1:], first.refused, ""); ok {
+	if onward, ok := c.onward(ctx, task, s, routes[1:], first.refused, false, ""); ok {
 		failed := []outage{c.struck(first.route, first.refused)}
 		for _, next := range onward {
 			if !c.skips(next, failed) {
@@ -279,12 +327,12 @@ func (c *Client) Route(ctx context.Context, name string) (provider.Route, error)
 // Helper returns the side job model for the provider with the id, for a task without a model setting: the cheapest priced model in the
 // provider listing that calls tools, otherwise the session main model on the session provider, otherwise the provider default model.
 // Helper returns an empty string when the profile has no such provider or nothing is known about the provider models.
-func (c *Client) Helper(id string) string {
+func (c *Client) Helper(ctx context.Context, id string) string {
 	instance, ok := c.Providers.Instance(c.Config, id)
 	if !ok {
 		return ""
 	}
-	return c.helper(context.Background(), instance, c.viewed(instance), false)
+	return c.helper(ctx, instance, c.viewed(instance), false)
 }
 
 // viewed returns the provider route for the session account, and renews nothing. On the session provider the route has the session

@@ -48,7 +48,7 @@ func DeepCopy(v any) any {
 func Carried[T any](m *sessionsv1.Message, key string) T {
 	var kept T
 	if raw := m.GetCarriers()[key]; len(raw) > 0 {
-		_ = json.Unmarshal(raw, &kept)
+		_ = Exact(raw, &kept)
 	}
 	return kept
 }

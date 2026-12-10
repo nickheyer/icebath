@@ -36,6 +36,7 @@ func markOf(t *testing.T, st *store, id string, lineage bool) string {
 // transcript revision or the counts, and each write moves the fingerprint of a replay to a value it never had (upstream
 // test_messages_contract reactions and test_conversation_revision_moves_on_every_transcript_change_and_only_then)
 func TestReactionsFollowTapback(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)
@@ -106,6 +107,7 @@ func TestReactionsFollowTapback(t *testing.T) {
 // rewound row, a row of another session, a row of a later segment, an unknown row and an unknown session read as no row, and nothing is
 // written for them
 func TestReactionsLandOnRowsAResumeShows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)
@@ -178,6 +180,7 @@ func TestReactionsLandOnRowsAResumeShows(t *testing.T) {
 // read tells nothing, another author's stay to be told until that author reads them, a rewound row's stay untold, and another session's
 // are never told. The display reads carry every reaction with its emoji, author, time and whether it was told
 func TestUnseenReactionsAreToldOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	exec := storeExec(t, st)
@@ -279,6 +282,7 @@ func TestUnseenReactionsAreToldOnce(t *testing.T) {
 // The display reads leave a cleared reaction out, and a message without a stored id, an empty list and a list of rows without reactions
 // get no reactions and run no failing query
 func TestReactedFillsOnlyLiveReactions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := ownedTestSession(t, st)

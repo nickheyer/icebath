@@ -14,6 +14,7 @@ import (
 // without an end time is not ended, so the guards let the rewrite go on (upstream _ended_by_compression, read by
 // _check_transcript_write_guards)
 func TestLedgerGuardsReadTheSummaryEndWithItsTime(t *testing.T) {
+	t.Parallel()
 	st, _, _, session := admOpen(t)
 	ctx := t.Context()
 	guards := func(id string) error {

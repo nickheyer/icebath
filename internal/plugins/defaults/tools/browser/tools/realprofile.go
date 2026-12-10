@@ -313,8 +313,9 @@ var (
 		"RunningChromeVersion", "SingletonSocket", "*.tmp", "*-journal", "*-wal", "*-shm", "BrowserMetrics-spare.pma"}
 	authFiles = []string{"Cookies", "Network/Cookies", "Login Data", "Login Data For Account", "Web Data", "Preferences"}
 	authDBs   = []string{"Cookies", "Login Data", "Login Data For Account", "Web Data"}
-	// Flags of the user's own browser run on its copy
-	realFlags = []string{"--disable-hang-monitor", "--disable-popup-blocking", "--disable-prompt-on-repost"}
+	// Flags of the user's own browser run on its copy. The feature turned off keeps a Mac copy decrypting with the Keychain key of its source
+	realFlags = []string{"--disable-hang-monitor", "--disable-popup-blocking", "--disable-prompt-on-repost",
+		"--disable-features=KeychainKeyProviderUserDataDirProtection"}
 )
 
 const (
@@ -421,10 +422,16 @@ func lastUsed(src string) string {
 // Profile folder the browser last used per what its Local State says, Default when it names none or that folder is gone
 func lastIn(src string, state localState) string {
 	last := cmp.Or(state.last, "Default")
-	if fsx.IsDir(filepath.Join(src, last)) {
+	if profileFolder(last) && fsx.IsDir(filepath.Join(src, last)) {
 		return last
 	}
 	return "Default"
+}
+
+// Whether a name is one folder right inside a browser's user data folder, as a profile folder is, so that no name reaches above it or
+// stands for the whole of it
+func profileFolder(name string) bool {
+	return name != "." && filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`)
 }
 
 // Owner only modes on a snapshot folder, or on everything inside it
@@ -609,7 +616,7 @@ func sourceProfile(cfg *config.Config, src string) (string, string) {
 	if pin == "" {
 		return lastUsed(src), ""
 	}
-	if fsx.IsDir(filepath.Join(src, pin)) {
+	if profileFolder(pin) && fsx.IsDir(filepath.Join(src, pin)) {
 		return pin, ""
 	}
 	// The source is said as the settings write it, never with the value of a variable it names
@@ -837,8 +844,9 @@ func dropSingletons(dst string) {
 	}
 }
 
-// Copies a browser's active profile into the profile's copy folder, answering that folder or why it could not
-func (r *registrant) snapshot(cfg *config.Config, browser string) (string, string) {
+// Copies a browser's active profile into the profile's copy folder, answering that folder or why it could not. A copy of another source
+// profile is copied again whole, so nothing of the other identity stays in it
+func (r *registrant) snapshot(ctx context.Context, cfg *config.Config, browser string) (string, string) {
 	src := realDataDir(browser)
 	if src == "" || !fsx.IsDir(src) {
 		where := ""
@@ -874,6 +882,10 @@ func (r *registrant) snapshot(cfg *config.Config, browser string) (string, strin
 			if err := os.Remove(marker); err != nil {
 				return nil, err
 			}
+			// The kept copies of the other identity's sign-in stores go with its profile folder
+			if err := os.RemoveAll(filepath.Join(dst, loginsKept)); err != nil {
+				return nil, err
+			}
 		}
 		if err := os.MkdirAll(dst, 0o700); err != nil {
 			return nil, err
@@ -881,7 +893,7 @@ func (r *registrant) snapshot(cfg *config.Config, browser string) (string, strin
 		secure(filepath.Dir(dst), false)
 		secure(dst, false)
 		syncLocalState(src, dst, source)
-		if !populated {
+		if !sameSource {
 			if err := copyProfile(src, dst, source); err != nil {
 				return nil, err
 			}
@@ -889,6 +901,7 @@ func (r *registrant) snapshot(cfg *config.Config, browser string) (string, strin
 		if failed := mirrorAuth(src, dst, source); len(failed) > 0 {
 			return failed, nil
 		}
+		keepLogins(ctx, dst, source)
 		dropSingletons(dst)
 		if err := fsx.Write(marker, []byte(source), 0o600); err != nil {
 			log.Debug().Msgf("real-profile snapshot: could not write done marker: %s", err)
@@ -947,6 +960,22 @@ func (l *realLocks) of(profile string) chan struct{} {
 	return lock
 }
 
+// Variables of the browser on the copy of the user's own profile: those of every browser process with the user's own home and session bus,
+// where the Keychain, the Secret Service or KWallet keeps the key the copied cookies and passwords decrypt with
+func (r *registrant) realEnv(ctx context.Context, cfg *config.Config) map[string]string {
+	own := r.terminal.ChildEnv(cfg, nil)
+	env := browserEnv(r.desktop.Env(ctx, cfg, own))
+	if real := own["ICEBATH_REAL_HOME"]; real != "" {
+		env["HOME"] = real
+	}
+	if bus, ok := own["DBUS_SESSION_BUS_ADDRESS"]; ok {
+		env["DBUS_SESSION_BUS_ADDRESS"] = bus
+	} else {
+		delete(env, "DBUS_SESSION_BUS_ADDRESS")
+	}
+	return env
+}
+
 func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser string) (string, string) {
 	exe := realExecutable(browser, searchPath(r.terminal.ChildEnv(cfg, nil)))
 	if exe == "" {
@@ -954,7 +983,7 @@ func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser
 	}
 	var failure string
 	overlay := func() string {
-		copied, err := r.snapshot(cfg, browser)
+		copied, err := r.snapshot(ctx, cfg, browser)
 		if err != "" || copied == "" {
 			failure = snapshotError(err)
 			return failure
@@ -964,8 +993,8 @@ func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser
 	if headed(cfg) {
 		r.desktop.Ready(ctx, cfg)
 	}
-	b, err := r.launch(ctx, cfg, realProfileKey(cfg), launchOptions{exe: exe, dir: copyDir(cfg, browser), extra: realFlags, timeout: 30 * time.Second,
-		prepare: overlay, userProfile: true})
+	b, err := r.launch(ctx, cfg, realProfileKey(cfg), launchOptions{exe: exe, dir: copyDir(cfg, browser), extra: realFlags, env: r.realEnv(ctx, cfg),
+		timeout: 30 * time.Second, prepare: overlay, userProfile: true})
 	if b == nil {
 		if failure != "" {
 			return "", failure
@@ -1116,7 +1145,7 @@ func OwnProfiles() (string, []OwnProfile) {
 	last := lastIn(src, state)
 	var out []OwnProfile
 	for folder, name := range state.names {
-		if fsx.IsDir(filepath.Join(src, folder)) {
+		if profileFolder(folder) && fsx.IsDir(filepath.Join(src, folder)) {
 			out = append(out, OwnProfile{Folder: folder, Name: cmp.Or(name, folder), Last: folder == last})
 		}
 	}

@@ -68,6 +68,9 @@ func (b *Built) Ask() provider.Ask { return b.p.call.Ask }
 // Call the request was built for, which the hooks of its kind are given
 func (b *Built) Call() *provider.Call { return b.p.call }
 
+// Kinds of the request's route: its own, and the kind that claims its address, the route's own when none does
+func (b *Built) Kinds() (spec, hosted provider.Spec) { return b.p.spec, b.p.hosted }
+
 // Reply of a whole chat completion payload
 func (b *Built) Normalize(payload map[string]any, header http.Header) (*provider.Response, error) {
 	return b.c.normalize(b.p, payload, header)

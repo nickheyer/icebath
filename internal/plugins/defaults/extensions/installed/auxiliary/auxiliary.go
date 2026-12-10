@@ -97,7 +97,7 @@ func task(e *extensions.Extension, item extensions.Item[*protocolv1.AuxiliaryTas
 	}
 	out := auxiliary.Task{Name: name, Title: cmp.Or(strings.TrimSpace(spec.GetTitle()), name),
 		About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From the extension "+e.Title()), Order: cmp.Or(int(spec.GetOrder()), unplaced),
-		Timeout: seconds(spec.GetTimeout().AsDuration()), MinTimeout: seconds(spec.GetMinTimeout().AsDuration()),
+		Timeout: seconds(spec.GetTimeout().AsDuration()), Least: max(spec.GetMinTimeout().AsDuration(), 0),
 		Inherit: strings.ToLower(strings.TrimSpace(spec.GetInherit())), Vision: spec.GetVision(), Critical: spec.GetCritical(),
 		Effort: strings.ToLower(strings.TrimSpace(spec.GetEffort())), Provider: strings.TrimSpace(spec.GetProvider()),
 		Model: strings.TrimSpace(spec.GetModel()), From: from(e)}

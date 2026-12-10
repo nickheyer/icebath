@@ -124,6 +124,12 @@ const (
 	AgentServiceClearQueueProcedure = "/icebath.plugins.agent.v1.AgentService/ClearQueue"
 	// AgentServiceOngoingProcedure is the procedure name of the AgentService's Ongoing RPC.
 	AgentServiceOngoingProcedure = "/icebath.plugins.agent.v1.AgentService/Ongoing"
+	// AgentServiceOneShotProcedure is the procedure name of the AgentService's OneShot RPC.
+	AgentServiceOneShotProcedure = "/icebath.plugins.agent.v1.AgentService/OneShot"
+	// AgentServiceContextViewProcedure is the procedure name of the AgentService's ContextView RPC.
+	AgentServiceContextViewProcedure = "/icebath.plugins.agent.v1.AgentService/ContextView"
+	// AgentServiceWorktreesProcedure is the procedure name of the AgentService's Worktrees RPC.
+	AgentServiceWorktreesProcedure = "/icebath.plugins.agent.v1.AgentService/Worktrees"
 )
 
 var (
@@ -477,6 +483,27 @@ var (
 			Procedure:  AgentServiceOngoingProcedure,
 		}
 	})
+	agentServiceOneShotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("OneShot"),
+			Procedure:  AgentServiceOneShotProcedure,
+		}
+	})
+	agentServiceContextViewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ContextView"),
+			Procedure:  AgentServiceContextViewProcedure,
+		}
+	})
+	agentServiceWorktreesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Worktrees"),
+			Procedure:  AgentServiceWorktreesProcedure,
+		}
+	})
 )
 
 // AgentServiceClient is a client for the icebath.plugins.agent.v1.AgentService service.
@@ -576,6 +603,12 @@ type AgentServiceClient interface {
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
 	// Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
 	Ongoing(context.Context, *v1.OngoingRequest) (AgentServiceOngoingClientStream, error)
+	// One model call outside any conversation, from instructions and input or from a named prompt template
+	OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error)
+	// What fills the session's context, part by part, with the window it fills and where the count comes from
+	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
+	// The git checkouts the session and its subagents worked in
+	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
 }
 
 // NewAgentServiceClient constructs a client for the icebath.plugins.agent.v1.AgentService service.
@@ -721,6 +754,12 @@ type AgentServiceHandler interface {
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
 	// Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
 	Ongoing(context.Context, *v1.OngoingRequest, AgentServiceOngoingServerStream) error
+	// One model call outside any conversation, from instructions and input or from a named prompt template
+	OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error)
+	// What fills the session's context, part by part, with the window it fills and where the count comes from
+	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
+	// The git checkouts the session and its subagents worked in
+	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
 }
 
 // RegisterAgentServiceHandler registers svc as the icebath.plugins.agent.v1.AgentService
@@ -778,6 +817,9 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceReleaseQueueSpec(), Handler: adapter.releaseQueue},
 		connect.Method{Spec: agentServiceClearQueueSpec(), Handler: adapter.clearQueue},
 		connect.Method{Spec: agentServiceOngoingSpec(), Handler: adapter.ongoing},
+		connect.Method{Spec: agentServiceOneShotSpec(), Handler: adapter.oneShot},
+		connect.Method{Spec: agentServiceContextViewSpec(), Handler: adapter.contextView},
+		connect.Method{Spec: agentServiceWorktreesSpec(), Handler: adapter.worktrees},
 	)
 }
 
@@ -1012,6 +1054,18 @@ func (UnimplementedAgentServiceHandler) ClearQueue(context.Context, *v1.ClearQue
 
 func (UnimplementedAgentServiceHandler) Ongoing(context.Context, *v1.OngoingRequest, AgentServiceOngoingServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Ongoing is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) OneShot(context.Context, *v1.OneShotRequest) (*v1.OneShotResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.OneShot is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.ContextView is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Worktrees is not implemented")
 }
 
 type agentServiceClient struct {
@@ -1416,6 +1470,30 @@ func (c *agentServiceClient) Ongoing(ctx context.Context, req *v1.OngoingRequest
 		return AgentServiceOngoingClientStream{}, err
 	}
 	return AgentServiceOngoingClientStream{stream: stream}, nil
+}
+
+func (c *agentServiceClient) OneShot(ctx context.Context, req *v1.OneShotRequest) (*v1.OneShotResponse, error) {
+	var res v1.OneShotResponse
+	if err := c.client.CallUnary(ctx, agentServiceOneShotSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) ContextView(ctx context.Context, req *v1.ContextViewRequest) (*v1.ContextViewResponse, error) {
+	var res v1.ContextViewResponse
+	if err := c.client.CallUnary(ctx, agentServiceContextViewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Worktrees(ctx context.Context, req *v1.WorktreesRequest) (*v1.WorktreesResponse, error) {
+	var res v1.WorktreesResponse
+	if err := c.client.CallUnary(ctx, agentServiceWorktreesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type agentServiceHandler struct{ svc AgentServiceHandler }
@@ -2010,4 +2088,40 @@ func (h agentServiceHandler) ongoing(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return h.svc.Ongoing(ctx, &req, AgentServiceOngoingServerStream{stream: stream})
+}
+
+func (h agentServiceHandler) oneShot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OneShotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.OneShot(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) contextView(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ContextViewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ContextView(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) worktrees(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorktreesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Worktrees(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

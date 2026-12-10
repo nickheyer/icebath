@@ -125,6 +125,9 @@ func (r registrant) Tools() []tools.Def {
 		},
 		Effect: tools.Mutates,
 		Search: tools.Rare,
+		Summary: func(args map[string]any, content string, _, _ int) string {
+			return "[" + Name + "] " + tools.SummaryText(args, "action", "?") + tools.SummaryFailure(content)
+		},
 	}}
 }
 

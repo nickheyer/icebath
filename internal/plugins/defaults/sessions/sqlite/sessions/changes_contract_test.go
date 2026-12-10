@@ -15,6 +15,7 @@ import (
 // orders one after the other (upstream test_touch_two_touchers_newer_wins_regardless_of_arrival,
 // test_touch_two_touchers_repeated_rounds_newer_always_wins)
 func TestSessionsContractTheNewerStampWinsARace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	base := time.Now().Add(-time.Hour)
@@ -63,6 +64,7 @@ func TestSessionsContractTheNewerStampWinsARace(t *testing.T) {
 // stamp at the time the activity already has still changes nothing, because only a later stamp lands (upstream
 // test_touch_bounds_description_and_normalizes_provenance, test_touch_stamps_and_labels_then_reads_back, test_clear_labels_keeps_the_stamp)
 func TestSessionsContractTouchKeepsEveryProvenanceAndWritesNoMessage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := madeSession(t, st)
@@ -175,6 +177,7 @@ func TestSessionsContractMarksCoverTheWholeConversation(t *testing.T) {
 // The yolo mark rides the session record: a new session has none, a change sets and clears it and leaves the model settings as they are,
 // and a change of an id the store does not have is not found and creates nothing (upstream test_yolo_round_trip_and_false_on_absence)
 func TestSessionsContractYoloRoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
 	id := configSession(t, st, "", `{"keep":1}`)

@@ -3,6 +3,7 @@ package transport
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
@@ -27,6 +29,12 @@ import (
 
 // goneWait bounds the wait on the way out for ended programs to be gone.
 const goneWait = 5 * time.Second
+
+// Work asked of the Codex app as icebath goes
+var errClosing = errors.New("icebath is on its way out, so the Codex app takes no more work.")
+
+// A session's turn refused while the profile requires a checkpoint before every compaction
+var errCheckpointed = errors.New("compression requires a checkpoint, which the Codex app's own compaction skips")
 
 // The Codex app: the Codex program's app server doing the agent's work for the sessions whose provider's request format names it, one
 // app server and one Codex thread for each session, kept while the session works and ended once it served nothing for a while or icebath
@@ -51,6 +59,8 @@ type Codex struct {
 	tell func(event Event)
 	// Sign-ins of Codex's own running, one for each profile
 	signing signings
+	// Short-lived app servers of the profiles' errands running now, which end as icebath goes
+	errands map[*appserver.Program]bool
 	// The threads the sessions of each profile were bound to, kept in its folder
 	index threadIndex
 	// The models Codex offered each profile's own sign-in, read a while ago
@@ -147,12 +157,18 @@ func (c *Codex) Close() error {
 	c.closed = true
 	close(c.stop)
 	threads := slices.Collect(maps.Values(c.threads))
+	errands := slices.Collect(maps.Keys(c.errands))
 	c.mu.Unlock()
 	var running []*appserver.Program
 	for _, t := range threads {
 		if prog := t.retire(""); prog != nil {
 			running = append(running, prog)
 		}
+	}
+	// The short-lived app servers of the profiles' errands, a sign-in waiting on the user among them, end with icebath too
+	for _, prog := range errands {
+		go prog.Close()
+		running = append(running, prog)
 	}
 	gone := time.After(goneWait)
 	for _, prog := range running {
@@ -170,7 +186,7 @@ func (c *Codex) thread(profile, session string) (*thread, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return nil, fmt.Errorf("icebath is on its way out, so the Codex app takes no more work.")
+		return nil, errClosing
 	}
 	key := profile + "\x00" + session
 	t := c.threads[key]
@@ -293,6 +309,14 @@ func (cl *client) Stream(ctx context.Context, request *provider.Request, fn prov
 		return cl.responses(ctx, request, fn)
 	}
 	cfg := cl.c.settings(request)
+	// Codex shortens the thread it keeps on its own, before any checkpoint of the memory service can be saved, so a profile that requires
+	// one sends no session's turn to it (upstream _refuse_checkpoint_required_on_codex_app_server)
+	if cfg.GetBool(contextsconfig.CheckpointRequired) {
+		return nil, &provider.APIError{Provider: cl.route.Provider, Model: cmp.Or(request.Model, cl.route.Model), Kind: provider.ErrInvalidRequest,
+			Own: true, Err: errCheckpointed, Message: fmt.Sprintf("%s is on, and the Codex app shortens its thread on its own with no checkpoint "+
+				"saved first, so this turn was not sent to it. Turn %s off, or pick a route that does not run the Codex app.",
+				contextsconfig.CheckpointRequired, contextsconfig.CheckpointRequired)}
+	}
 	t, err := cl.c.thread(cfg.Profile(), request.SessionID)
 	if err != nil {
 		return nil, err

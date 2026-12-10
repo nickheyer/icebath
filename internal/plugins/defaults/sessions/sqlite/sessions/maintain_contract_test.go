@@ -59,6 +59,7 @@ func messagesContractBackups(t *testing.T, st *store) []string {
 // A dry run of the marker clearing tells how many replies it would clear across every session and writes nothing, no copy of the store
 // included (upstream test_purge_stale_tool_call_markers_dry_run_reports_without_writing)
 func TestCleanMarkersDryRunWritesNothing(t *testing.T) {
+	t.Parallel()
 	st, ids, _, _ := messagesContractMarkers(t)
 	before := messagesContractRows(t, st, ids)
 	var lines []string
@@ -89,6 +90,7 @@ func TestCleanMarkersDryRunWritesNothing(t *testing.T) {
 // it saves no copy (upstream test_purge_stale_tool_call_markers_blanks_only_the_matching_content and
 // test_purge_stale_tool_call_markers_backup_false_takes_no_snapshot)
 func TestCleanMarkersClearsOnlyTheBareMarkers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, backup := range []bool{true, false} {
 		st, ids, hits, keeps := messagesContractMarkers(t)

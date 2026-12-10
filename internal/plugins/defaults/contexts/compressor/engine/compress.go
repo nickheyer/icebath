@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -22,44 +21,69 @@ import (
 func (c *compressor) begin(request *contexts.Request) {
 	c.dropped, c.fallbackUsed, c.feasibilitySkip = 0, false, false
 	c.lastError, c.auxFailedModel, c.auxFailure = "", "", ""
-	c.aborted, c.refusedGrow, c.overloadDegraded, c.madeProgress = false, false, false, false
+	c.aborted, c.overloadDegraded, c.madeProgress = false, false, false
 	c.terminal = nil
 	c.rearmBefore = c.pruneRearm
-	c.record = contexts.Record{Attempt: strings.ReplaceAll(uuid.NewString(), "-", ""), Window: c.window, Threshold: c.threshold, Method: "none"}
+	c.record = contexts.Record{Attempt: strings.ReplaceAll(uuid.NewString(), "-", ""), Window: c.window, Threshold: c.threshold, Method: "none",
+		Focus: request.Focus != ""}
 	if request.Force {
-		c.clearCooldown()
+		c.liftCooldown()
 		c.backoffUntil = time.Time{}
 	}
 }
 
+// Compresses the messages as an attempt of its own: it claims the engine, and lets go of the lock for every call of a model, the store or
+// the summarising model's window. Once its context ended, or a later attempt claimed the engine, it writes nothing more
 func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *contexts.Request) (*contexts.Result, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.env, c.notify = env, env.Notify
-	c.begin(request)
-	c.aggressive = request.Aggressive
-	defer func() { c.aggressive = false }()
-	if err := c.feasibility(ctx, env); err != nil {
+	// A try whose context ended before it began never takes the engine from the try after it
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
 		return nil, err
+	}
+	c.attempt++
+	gen := c.attempt
+	c.begin(request)
+	c.mu.Unlock()
+	// The store writes the attempt queued run once the lock is let go, on every way out
+	defer c.flush(ctx)
+	// The summary built without a model asks nothing of the summarising model
+	if !request.Deterministic {
+		if err := c.feasibility(ctx, env); err != nil {
+			return nil, err
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.owns(ctx, gen) {
+		return nil, lost(ctx)
 	}
 	messages := request.Messages
 	unchanged := func(class string) (*contexts.Result, error) {
 		c.record.Failure = class
 		return c.result(messages), nil
 	}
+	// The smallest tail and summary hold while the lock is held here, never for another caller
+	c.aggressive = request.Aggressive
 	n := len(messages)
 	least := c.headSize(messages) + 3 + 1
 	if c.aggressive {
 		least = c.headSize(messages) + 1
 	}
 	if n <= least {
+		c.aggressive = false
 		c.structuralNoOp(fmt.Sprintf("only %s (need > %d)", strs.Count(n, "message"), least), n)
 		return unchanged("insufficient_messages")
 	}
 	shown := request.Tokens
-	if shown == 0 {
-		shown = cmp.Or(c.lastPrompt, c.messageTokens(messages))
+	if shown <= 0 {
+		// The provider's count of the newest request, unless a compaction since left none to read
+		shown = max(c.lastPrompt, 0)
 	}
+	if shown == 0 {
+		shown = c.messageTokens(messages)
+	}
+	c.record.MainProvider, c.record.MainModel, c.record.Estimated = env.Route.Provider, env.Route.Model, shown
 	sparedStart, sparedEnd := c.sparedRound(messages)
 	canonical := dropBlankEchoes(messages)
 	working, pruned := c.pruneResults(messages, c.s.protectLast, c.tailBudget, pruneMinChars)
@@ -68,6 +92,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	}
 	working = dropBlankEchoes(working)
 	start, end := c.middle(working)
+	c.aggressive = false
 	c.record.Messages = len(working)
 	if start >= end {
 		c.regions(working, start, end, nil)
@@ -75,7 +100,11 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 		return unchanged("no_compressible_window")
 	}
 	fresh := request.Force || request.Focus != "" || request.Bypass
-	prepared := c.takePrepared(ctx, working, start, fresh, strings.TrimSpace(request.Memory) != "")
+	// A wait on a summary prepared in the background lets go of the lock
+	prepared := c.takePrepared(ctx, env, working, start, fresh, strings.TrimSpace(request.Memory) != "")
+	if !c.owns(ctx, gen) {
+		return nil, lost(ctx)
+	}
 	if prepared != nil {
 		end = prepared.end
 	}
@@ -97,7 +126,11 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	skips := c.prellmSkips
 	skip := !(request.Force || prepared != nil) && (c.benched() || c.tooSmall(c.messageTokens(turns), start, end))
+	if c.prellmSkips != skips {
+		c.record.Skips = c.prellmSkips
+	}
 	summary := ""
 	switch {
 	case prepared != nil:
@@ -120,11 +153,8 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 				return c.result(messages), nil
 			}
 		}
-		got, err := c.summarize(ctx, env, turns, focus, request.Memory, request.Bypass, pin)
+		got, err := c.summarize(ctx, env, gen, turns, focus, request.Memory, request.Bypass, pin, request.Aggressive)
 		if err != nil {
-			if ctx.Err() != nil {
-				c.previous, c.hasUser = scan.previous, scan.hasUser
-			}
 			return nil, err
 		}
 		summary = got
@@ -133,7 +163,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 		}
 	}
 	if summary == "" {
-		summary = c.fallback(turns, end-start, skip)
+		summary = c.fallback(profileOf(env), turns, end-start, skip)
 	}
 	compressed := c.assemble(working, start, end, scan, summary)
 	result := c.result(c.finish(compressed, canonical, len(working), sparedEnd > sparedStart))
@@ -154,11 +184,13 @@ func entryOf(env *contexts.Env) string {
 	return ""
 }
 
-// Records the rough sizes of the head, the middle and the tail
+// Records the rough sizes of the head, the middle and the tail, each picture at one price the provider's usage taught, whatever tokenizer
+// the main model has
 func (c *compressor) regions(messages []*sessionsv1.Message, start, end int, middle []*sessionsv1.Message) {
-	c.record.Head = c.messageTokens(span(messages, 0, start))
-	c.record.Middle = c.messageTokens(middle)
-	c.record.Tail = c.messageTokens(span(messages, end, len(messages)))
+	image := c.imageTokens()
+	c.record.Head = contexts.Estimate(span(messages, 0, start), image, nil)
+	c.record.Middle = contexts.Estimate(middle, image, nil)
+	c.record.Tail = contexts.Estimate(span(messages, end, len(messages)), image, nil)
 }
 
 // Result of the attempt with what it came to
@@ -168,7 +200,7 @@ func (c *compressor) result(messages []*sessionsv1.Message) *contexts.Result {
 	if left := time.Until(c.cooldownUntil); left > 0 {
 		result.Cooldown = left.Seconds()
 	}
-	result.Record.Method = "llm_summary"
+	result.Record.Method, result.Record.Dropped = "llm_summary", c.dropped
 	switch {
 	case !c.madeProgress:
 		result.Record.Method = "none"
@@ -198,8 +230,8 @@ func (c *compressor) abort(skipped int, scan handoffScan) bool {
 	return true
 }
 
-// Summary built without the summariser for the window, becoming the base of the next one
-func (c *compressor) fallback(turns []*sessionsv1.Message, dropped int, skipped bool) string {
+// Summary built without the summariser for the window, becoming the base of the next one, masked for the profile
+func (c *compressor) fallback(profile string, turns []*sessionsv1.Message, dropped int, skipped bool) string {
 	if skipped {
 		log.Info().Msg("Pre-LLM summary skip — inserting deterministic fallback context summary")
 	} else {
@@ -219,7 +251,7 @@ func (c *compressor) fallback(turns []*sessionsv1.Message, dropped int, skipped 
 	if !skipped {
 		reason = c.lastError
 	}
-	summary := c.staticSummary(turns, reason)
+	summary := c.staticSummary(profile, turns, reason)
 	c.previous = stripPrefix(summary)
 	return summary
 }
@@ -386,8 +418,17 @@ func (c *compressor) assemble(messages []*sessionsv1.Message, start, end int, sc
 	tailRows := tail(messages, end, scan.tailStart, scan.summaries)
 	summary, compressed, tailRows = withSkillSafety(summary, compressed, tailRows)
 	role, merge, forceUser, first := placement(compressed, tailRows, start)
+	// The summary carries the data use of what it sums up: the window, the rows up to the newest summary it folds in, and every summary
+	// whose body it builds on
+	summed := slices.Clone(span(messages, start, max(end, scan.tailStart)))
+	for i := range scan.summaries {
+		if i < len(messages) {
+			summed = append(summed, messages[i])
+		}
+	}
 	if !merge {
-		compressed = append(compressed, &sessionsv1.Message{Role: role, Text: summary + "\n\n" + contexts.EndMarker, Summary: true, ModelOnly: true})
+		compressed = append(compressed, &sessionsv1.Message{Role: role, Text: summary + "\n\n" + contexts.EndMarker, Summary: true, ModelOnly: true,
+			DataUse: contexts.DataUse(summed)})
 	}
 	target := 0
 	if forceUser && first >= 0 {
@@ -396,6 +437,7 @@ func (c *compressor) assemble(messages []*sessionsv1.Message, start, end int, sc
 	for i, m := range tailRows {
 		if merge && i == target {
 			m = c.mergeInto(m, summary, role, forceUser)
+			m.DataUse = contexts.DataUse(append([]*sessionsv1.Message{m}, summed...))
 		}
 		compressed = append(compressed, m)
 	}
@@ -573,7 +615,7 @@ func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*s
 	if !found || strings.TrimSpace(after) != "" {
 		return compressed
 	}
-	task := restated(contexts.Text(pending))
+	task := restated(spoken(pending))
 	if task == "" {
 		return compressed
 	}
@@ -587,7 +629,8 @@ func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*s
 		replay = contexts.Copy(pending)
 		replay.Text, replay.Sent, replay.Carriers, replay.Id, replay.Time = inflightHeader+"\n"+task, "", nil, 0, nil
 	}
-	replay.ModelOnly = true
+	// The model reads the restated request as the user's, and a transcript shows the request once, as typed
+	replay.ModelOnly, replay.Display = true, contexts.Restatement
 	if uid := replay.GetUid(); uid != "" {
 		// Other copies of the request before the summary go, so the model reads it once, after the handoff
 		summary := compressed[carrier]
@@ -627,6 +670,7 @@ func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*s
 	if lastRole == sessionsv1.Role_ROLE_USER {
 		merged := contexts.Rewritten(compressed[carrier], contexts.Text(compressed[carrier])+"\n\n"+inflightHeader+"\n"+task)
 		merged.Absorbed = append(merged.Absorbed, pending.GetUid())
+		merged.DataUse = contexts.DataUse([]*sessionsv1.Message{merged, pending})
 		compressed[carrier] = merged
 		return compressed
 	}
@@ -680,8 +724,8 @@ func (c *compressor) finish(compressed, original []*sessionsv1.Message, n int, s
 	compressed = restate(compressed, inflight(original))
 	c.compressions++
 	compressed = stripHistoricalMedia(compressed, sparedStart, sparedEnd)
-	before := c.messageTokens(original)
-	after := c.messageTokens(compressed)
+	image := c.imageTokens()
+	before, after := contexts.Estimate(original, image, nil), contexts.Estimate(compressed, image, nil)
 	c.savings = 0
 	if before > 0 {
 		c.savings = float64(before-after) / float64(before) * 100
@@ -691,6 +735,6 @@ func (c *compressor) finish(compressed, original []*sessionsv1.Message, n int, s
 	c.record.Before, c.record.After, c.record.Left = before, after, len(compressed)
 	c.madeProgress = true
 	c.micro.resetCursor()
-	c.pruneRearm, c.pendingRearm, c.reclaimed = 0, 0, ""
+	c.pruneRearm, c.pendingRearm, c.reclaimed = contexts.Sized{}, contexts.Sized{}, ""
 	return compressed
 }

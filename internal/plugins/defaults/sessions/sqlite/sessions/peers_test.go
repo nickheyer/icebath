@@ -64,6 +64,7 @@ func latestOf(t *testing.T, st *store, profile string, peer *sessionsv1.Peer) (s
 // lower case (upstream test_empty_identities_are_silent_no_ops, test_record_peer_self_heals_a_missing_row,
 // test_record_peer_replaces_identity_columns_and_keeps_facets_when_not_given, test_record_peer_reinserts_a_retired_id)
 func TestStampPeerWritesTheChatIdentity(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	r := routing{st}
@@ -134,6 +135,7 @@ func TestStampPeerWritesTheChatIdentity(t *testing.T) {
 // (upstream test_record_peer_with_ancestors_stamps_the_compression_chain_only,
 // test_record_peer_with_ancestors_hands_a_moved_conversation_to_a_messaging_lane)
 func TestStampPeerReachesTheCompressionChain(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	r := routing{st}
@@ -205,6 +207,7 @@ func TestStampPeerReachesTheCompressionChain(t *testing.T) {
 // test_latest_for_peer_prefers_messages_then_recency, test_latest_for_peer_admits_open_recoverable_and_handed_off_rows,
 // test_latest_for_peer_still_finds_hidden_and_archived_rows, test_gateway_session_peer_round_trip_and_recovery)
 func TestLatestPeerTakesUpTheChatSession(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	key := &sessionsv1.Peer{SessionKey: "telegram:p"}
@@ -261,6 +264,7 @@ func TestLatestPeerTakesUpTheChatSession(t *testing.T) {
 // test_latest_for_peer_tuple_arm_keeps_to_the_store_owners_rows, test_peer_fallback_never_adopts_a_sibling_profiles_row,
 // test_peer_fallback_reset_boundary_is_profile_fenced)
 func TestLatestPeerFallsBackToTheChat(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	key := &sessionsv1.Peer{SessionKey: "telegram:f"}
 	peerRow(t, st, "f-cand", 100, map[string]any{"session_key": "telegram:f"})
@@ -324,6 +328,7 @@ func TestLatestPeerFallsBackToTheChat(t *testing.T) {
 // chat app, unless a person moved the chat onto it, a reset continued the chat in it, or it is a branch a person made (upstream
 // test_delegate_child_route_guard: TestPeerRecoveryExcludesDelegateChildren)
 func TestLatestPeerLeavesOutTaskSessions(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	route := map[string]any{"session_key": "agent:main:telegram:dm:42", "user_id": "u1", "chat_id": "42", "chat_type": "dm", "thread_id": "54287"}
 	peer := &sessionsv1.Peer{SessionKey: "agent:main:telegram:dm:42", UserId: "u1", ChatId: "42", ChatType: "dm", ThreadId: "54287"}
@@ -390,6 +395,7 @@ func TestLatestPeerLeavesOutTaskSessions(t *testing.T) {
 // several sessions of none of them read none; without one, sessions of more than one user read none, each user read without surrounding
 // space. An empty chat app or chat reads none (upstream test_session_for_origin_*, test_find_session_by_origin_matching_rules)
 func TestSessionForOriginPicksTheChatSession(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	text := func(value string) *string { return &value }

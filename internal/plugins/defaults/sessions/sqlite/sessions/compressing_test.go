@@ -257,6 +257,7 @@ func compressingCooldown(t *testing.T, st *store, session string) (sql.NullFloat
 // that carry rows and turn.cleanup, upstream WORKER_COMPRESSION_HANDLERS: twenty names, each one an operation the receipt stream persists,
 // and no operation of the session, execution, reservation or delegation families
 func TestCompressingOpsAreTheCompressionFamily(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ops := st.compressionOps()
 	want := slices.Concat(workers.CompressionOperations(), workers.ReadOperations(), workers.CompactionOperations(),
@@ -290,6 +291,7 @@ func TestCompressingOpsAreTheCompressionFamily(t *testing.T) {
 // cleanup frees it, and an acquire against a live lock of another holder loses and leaves that lock alone (upstream
 // test_compression_lock_operations_share_the_coordination_lock)
 func TestCompressingLockSharesTheCoordinationLock(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	r.answers(`{"value":true}`, r.session, 1, workers.OpLockAcquire, compressingLease(compressingHolder, "300"))
@@ -323,6 +325,7 @@ func TestCompressingLockSharesTheCoordinationLock(t *testing.T) {
 // An exact resend of a lock operation answers the outcome recorded at its place without deciding again against the holder of the lock
 // now, and another payload at a place taken is admission_conflict (upstream test_compression_lock_replay_returns_the_recorded_outcome)
 func TestCompressingLockReplaysTheRecordedOutcome(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	lease := compressingLease(compressingHolder, "300")
@@ -345,6 +348,7 @@ func TestCompressingLockReplaysTheRecordedOutcome(t *testing.T) {
 // (upstream test_compression_lock_renew_extends_the_expiry_even_after_it_lapsed and
 // test_compression_lease_cannot_be_revived_or_released_by_old_holder)
 func TestCompressingLockRenewRevivesALapsedLock(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	r.answers(`{"value":true}`, r.session, 1, workers.OpLockAcquire, compressingLease(compressingHolder, "300"))
@@ -374,6 +378,7 @@ func TestCompressingLockRenewRevivesALapsedLock(t *testing.T) {
 // process. A payload without ttl_seconds takes the lock for workers.LeaseTTL seconds (upstream
 // test_compression_lock_acquire_reclaims_an_expired_holder and the dead holder cases of test_worker_leases)
 func TestCompressingLockReclaimsAnExpiredOrEndedHolder(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	lockTaken(t, c, r.session, "short", -time.Second, true)
@@ -401,6 +406,7 @@ func TestCompressingLockReclaimsAnExpiredOrEndedHolder(t *testing.T) {
 // holder, a lease time out of range, a bool, text, a value that is not finite and a key outside the request are invalid_params, and leave
 // the lock free and the sequence where it was (upstream test_compression_lock_payload_checks)
 func TestCompressingLockPayloadChecks(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	for _, operation := range []string{workers.OpLockAcquire, workers.OpLockRenew} {
 		for _, payload := range []string{
@@ -435,6 +441,7 @@ func TestCompressingLockPayloadChecks(t *testing.T) {
 // release nothing, another holder's cleanup leaves the lock, and the replay of a cleanup releases nothing again (upstream
 // test_compression_cleanup_releases_only_along_the_compression_lineage)
 func TestCompressingCleanupFollowsTheCompressionLineageOnly(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	root, foreign := authoritySession(t, r.st), authoritySession(t, r.st)
@@ -470,6 +477,7 @@ func TestCompressingCleanupFollowsTheCompressionLineageOnly(t *testing.T) {
 // conversation through the parent, and never the lease a successor took on the continuation since. A target of another conversation is
 // permission_denied (upstream test_admitted_parent_lease_releases_after_rotation_without_stealing_successor)
 func TestCompressingTurnCleanupFollowsTheConversationAfterAMove(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	foreign := authoritySession(t, r.st)
@@ -496,6 +504,7 @@ func TestCompressingTurnCleanupFollowsTheConversationAfterAMove(t *testing.T) {
 // the replay of a record applies nothing again. The owner's cooldown read reads each of those states (upstream
 // test_compression_cooldown_record_restore_clear_land_on_the_messages_cooldown and test_guard_rollback_and_streaks_are_durable_receipts)
 func TestCompressingCooldownRecordRestoreAndClear(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	owned := func(until time.Time, failure string) {
 		t.Helper()
@@ -553,6 +562,7 @@ func TestCompressingCooldownRecordRestoreAndClear(t *testing.T) {
 // an object and a key set other than the operation's are invalid_params (upstream
 // test_compression_cooldown_payload_checks_refuse_non_finite_and_malformed_values)
 func TestCompressingCooldownRestoreVerifiesWhatItWrote(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	r.answers(`{"value":null}`, r.session, 1, workers.OpCooldownRecord, `{"cooldown_until":-1.0,"error":null}`)
 	err := r.failed(fault.ErrCooldownRestoreRefused, r.session, 2, workers.OpCooldownRestore,
@@ -602,6 +612,7 @@ func TestCompressingCooldownRestoreVerifiesWhatItWrote(t *testing.T) {
 // session answers the deadline as written (upstream test_compression_counters_land_on_the_lineage_counters and
 // test_guard_rollback_and_streaks_are_durable_receipts)
 func TestCompressingCountersAndTheRecoveryDeadline(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	counters := func() (int64, int64, sql.NullFloat64) {
 		t.Helper()
@@ -677,6 +688,7 @@ func TestCompressingCountersAndTheRecoveryDeadline(t *testing.T) {
 // the watermark recorded then. A row that is no longer active and a row of another session do not count (upstream
 // test_compression_watermark_reads_the_active_watermark_and_replays_it)
 func TestCompressingWatermarkReplaysItsAnswer(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	value := func(id int64) string { return `{"value":` + strconv.FormatInt(id, 10) + `}` }
 	owner := func(want int64) {
@@ -706,6 +718,7 @@ func TestCompressingWatermarkReplaysItsAnswer(t *testing.T) {
 // expired lock left on it is reopened and loses that lock. A replay answers the outcome recorded then (upstream
 // test_compression_reopen_is_the_lineage_reopen_inside_the_receipt and test_reopen_orphaned_parent_does_not_steal_live_or_published_continuations)
 func TestCompressingReopenNeedsNoLiveLockAndNoContinuation(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	reason := func() string {
@@ -747,6 +760,7 @@ func TestCompressingReopenNeedsNoLiveLockAndNoContinuation(t *testing.T) {
 // the key is sent empty or null, while a null key is no key of a session that has one (upstream
 // test_compression_boundary_reads_only_the_worker_peer)
 func TestCompressingBoundaryReadsOnlyTheSessionChat(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	key := "agent:main:telegram:dm:1"
 	fencedExec(t, r.st, `UPDATE sessions SET surface = 'telegram', session_key = ? WHERE id = ?`, key, r.session)
@@ -832,6 +846,7 @@ func compressingRead(t *testing.T, what string, messages []*sessionsv1.Message, 
 // revision of the session alone (upstream test_session_context_is_the_session_row_and_replays_the_recorded_row,
 // test_reads_authorize_ancestors_and_the_compression_chain_only and test_reads_leave_the_revision_alone)
 func TestCompressingContextIsTheWholeRecordAndReplays(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	root, foreign := authoritySession(t, r.st), authoritySession(t, r.st)
 	fencedExec(t, r.st, `UPDATE sessions SET parent_session_id = ?, relation = ?, title = 'worker title', billing_provider = 'prov',
@@ -903,6 +918,7 @@ func TestCompressingContextIsTheWholeRecordAndReplays(t *testing.T) {
 // then, and a session of another tree is permission_denied (upstream test_lineage_view_equals_the_lineage_reads_for_the_target and
 // test_lineage_view_replays_the_recorded_view)
 func TestCompressingLineageViewMatchesTheLineageReads(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	root, foreign := authoritySession(t, r.st), authoritySession(t, r.st)
 	fencedExec(t, r.st, `UPDATE sessions SET parent_session_id = ?, relation = ?, surface = ' contract ' WHERE id = ?`, root,
@@ -947,6 +963,7 @@ func TestCompressingLineageViewMatchesTheLineageReads(t *testing.T) {
 // tip to the deepest continuation that holds a message, also below a session that ended at a boundary, the tool rotation root climbs
 // only tool sessions a summary continued, and the declared scope is a fork for any relation but a continuation
 func TestCompressingLineageWalks(t *testing.T) {
+	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	add := func(id, surface, relation, parent, reason string) {
@@ -997,6 +1014,7 @@ func TestCompressingLineageWalks(t *testing.T) {
 // messages recorded then, and a switch that is not a bool is invalid_params (upstream
 // test_history_equals_read_conversation_and_replays_the_recorded_messages)
 func TestCompressingHistoryReadsEachSwitch(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	foreign := authoritySession(t, r.st)
 	parent := compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "hello"),
@@ -1046,6 +1064,7 @@ func TestCompressingHistoryReadsEachSwitch(t *testing.T) {
 // Over a lineage, a message a continuation copied from its parent reads once: the model view takes the copy of the latest session, the
 // view the user sees shows the copy at the place of the message, and the read of every row keeps both rows
 func TestCompressingHistoryReadsALaterCopyOnce(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	hello, hi := compressingText(sessionsv1.Role_ROLE_USER, "hello"), compressingText(sessionsv1.Role_ROLE_ASSISTANT, "hi")
 	parent := compressingStored(t, r.st, r.session, hello, hi)
@@ -1072,6 +1091,7 @@ func TestCompressingHistoryReadsALaterCopyOnce(t *testing.T) {
 // plain display read, while the read of every row in that view keeps one row of each message, removed ones included, and the model view
 // reads only the active rows
 func TestCompressingHistoryHidesARemovedMessageInTheUserView(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	stored := compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "A"),
 		compressingText(sessionsv1.Role_ROLE_ASSISTANT, "B"), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "C", Uid: "compressing-uid-c"})
@@ -1100,6 +1120,7 @@ func TestCompressingHistoryHidesARemovedMessageInTheUserView(t *testing.T) {
 // stale_generation, while the receipt of a lineage read, whose answer has neither a session nor messages, still replays (upstream
 // test_worker_receipt_contract terminal compaction)
 func TestCompressingReadReceiptsAfterTheFinish(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	r.wrote(r.session, 1, workers.OpCompressionContext, compressingTargetRead(r.session))
 	lineage := r.wrote(r.session, 2, workers.OpCompressionLineage, compressingTargetRead(r.session))
@@ -1119,6 +1140,7 @@ func TestCompressingReadReceiptsAfterTheFinish(t *testing.T) {
 // merge. A message a pass takes out leaves its row on the message that stands for it, so a compaction of the mended list still names every
 // stored row it covers
 func TestCompressingRepairMendsTheRoleOrder(t *testing.T) {
+	t.Parallel()
 	message := func(role sessionsv1.Role, text string, id int64, calls ...string) *sessionsv1.Message {
 		m := &sessionsv1.Message{Role: role, Text: text, Id: id, Uid: "u" + strconv.FormatInt(id, 10)}
 		for _, call := range calls {
@@ -1203,6 +1225,7 @@ func TestCompressingRepairMendsTheRoleOrder(t *testing.T) {
 // A history read with the repair switch mends the stored rows before it answers: two user rows in a row read as one message that keeps
 // the first row's id, names the second row among the rows it absorbed and counts the stored rows it merged
 func TestCompressingHistoryRepairNamesTheRowsItMerged(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	stored := compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "a"), compressingText(sessionsv1.Role_ROLE_USER, "b"))
 	plain := compressingHistory(t, r.wrote(r.session, 1, workers.OpCompressionHistory, compressingHistoryRead(t, r.session, "include_row_ids")))
@@ -1221,6 +1244,7 @@ func TestCompressingHistoryRepairNamesTheRowsItMerged(t *testing.T) {
 // the user sees carries the reactions of each message it shows, in the order they came and without a reaction its author took back,
 // whether or not the read keeps the row ids (upstream _rows_to_conversation through _strip_stale_tool_call_markers)
 func TestCompressingHistoryBlanksAToolMarkerAndCarriesReactions(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	marked := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "[memory]", ToolCalls: []*sessionsv1.ToolCall{{Id: "c1", Name: "memory"}}}
 	answer := compressingText(sessionsv1.Role_ROLE_TOOL, "done")
@@ -1264,6 +1288,7 @@ func TestCompressingHistoryBlanksAToolMarkerAndCarriesReactions(t *testing.T) {
 // every row and one row for each message among every row alike, while the stored rows keep both texts as appended (upstream
 // _rows_to_conversation through _loaded_view_content, test_get_messages_as_conversation_strips_leaked_memory_context)
 func TestCompressingHistoryReadsTheLoadedView(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	leaked := "<memory-context>\nstale memory\n</memory-context>\n\nVisible answer"
 	stored := compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "  ask \n"),
@@ -1335,6 +1360,7 @@ func compressingCarried(m *sessionsv1.Message) map[string]any {
 // message. The replay answers the recorded result and writes nothing, and another payload at its place is admission_conflict (upstream
 // test_compaction_is_the_messages_compact_inside_the_receipt and test_watermarked_compaction_preserves_foreign_tail_and_rejects_stale_holder)
 func TestCompressingArchiveIsTheCompactionInsideTheReceipt(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	keep := compressingText(sessionsv1.Role_ROLE_USER, "keep")
 	stored := compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "a"),
@@ -1389,6 +1415,7 @@ func TestCompressingArchiveIsTheCompactionInsideTheReceipt(t *testing.T) {
 // A tail that claims more rows than the transcript holds takes every row it reaches out of the transcript, so none of them stays folded
 // beside the copy the tail carries (upstream test_a_carried_tail_longer_than_the_transcript_rewinds_every_row)
 func TestCompressingArchiveTailLongerThanTheTranscriptRewindsEveryRow(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	rows := []*sessionsv1.Message{compressingText(sessionsv1.Role_ROLE_USER, "a"), compressingText(sessionsv1.Role_ROLE_USER, "b"),
 		compressingText(sessionsv1.Role_ROLE_USER, "c")}
@@ -1408,6 +1435,7 @@ func TestCompressingArchiveTailLongerThanTheTranscriptRewindsEveryRow(t *testing
 // written, while an archive without a lock folds every active row (upstream test_compaction_payload_checks_refuse_before_the_sequence_advances,
 // test_compaction_without_the_compression_lease_commits_nothing and test_in_place_archive_without_a_lease_persists_from_a_worker)
 func TestCompressingArchiveRefusalsCommitNothing(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	elsewhere := compressingStored(t, r.st, authoritySession(t, r.st), compressingText(sessionsv1.Role_ROLE_USER, "x"))[0]
@@ -1490,6 +1518,7 @@ func TestCompressingArchiveRefusalsCommitNothing(t *testing.T) {
 // test_publication_moves_the_conversation_and_the_worker_in_one_receipt, test_publication_inherits_intent_without_creating_a_new_fork and
 // test_publication_child_continues_the_parents_whole_tool_pin)
 func TestCompressingPublishMovesTheConversationAndTheExecution(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	ctx := t.Context()
 	c := r.st.Coordination()
@@ -1566,6 +1595,7 @@ func TestCompressingPublishMovesTheConversationAndTheExecution(t *testing.T) {
 // empty handoff are fault.ErrCompressionPublishRefused, and a payload outside the publication's form is invalid_params (upstream
 // test_publication_refusals_commit_nothing and test_publication_refusal_from_the_payload_as_sent_is_the_typed_verbs)
 func TestCompressingPublishRefusalsCommitNothing(t *testing.T) {
+	t.Parallel()
 	child := "compressing-child"
 	refusedFor := func(reason string) func(*testing.T, error) {
 		return func(t *testing.T, err error) {
@@ -1680,6 +1710,7 @@ func TestCompressingPublishRefusalsCommitNothing(t *testing.T) {
 // A continuation keeps the lineage markers of its parent: settings sent with the same marker land beside it, and settings sent without
 // it still carry it, along with the other settings of the parent
 func TestCompressingPublishKeepsTheParentsLineageMarkers(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	fencedExec(t, r.st, `UPDATE sessions SET model_config = '{"_branched_from":"origin-x","onboarding":1}' WHERE id = ?`, r.session)
@@ -1706,6 +1737,7 @@ func TestCompressingPublishKeepsTheParentsLineageMarkers(t *testing.T) {
 // invalid_params, and a row of another session is permission_denied (upstream
 // test_compression_append_writes_under_the_turn_lease_with_its_ttl and test_compression_append_payload_checks)
 func TestCompressingAppendWritesUnderTheTurnLease(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	elsewhere := compressingStored(t, r.st, authoritySession(t, r.st), compressingText(sessionsv1.Role_ROLE_USER, "x"))[0]
@@ -1791,6 +1823,7 @@ func TestCompressingAppendWritesUnderTheTurnLease(t *testing.T) {
 // stamps through session.activity (upstream worker_compression_append, which runs _append_messages_in_transaction under the guards of
 // _check_transcript_write_guards)
 func TestCompressingAppendToASessionASummaryClosed(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	closedAt := func(sequence int64, tip string) {
@@ -1853,6 +1886,7 @@ func (p *compressingProducer) Persist(ctx context.Context, operation string, pay
 // Each typed verb of package workers runs on its handler: the payload a verb sends is the payload its handler takes, a lease without a
 // TTL included, and the answer the handler records is the answer the verb reads
 func TestCompressingTypedVerbsRunOnTheHandlers(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	ctx := t.Context()
 	p := &compressingProducer{r: r, session: r.session}
@@ -1944,6 +1978,7 @@ func TestCompressingTypedVerbsRunOnTheHandlers(t *testing.T) {
 // and at most authority.IdentityMax characters; a stored float matches the number sent only when it holds it exactly; and a key set
 // refuses a missing key and a key the operation does not take, naming the key
 func TestCompressingValueRules(t *testing.T) {
+	t.Parallel()
 	huge := new(big.Int).Lsh(big.NewInt(1), 70)
 	for _, c := range []struct {
 		value  any
@@ -2031,6 +2066,7 @@ func TestCompressingValueRules(t *testing.T) {
 // to the last bit, beside its diagnostic and the start of the session as the store reads it, and a cleared cooldown reads as none (upstream
 // test_the_context_carries_epoch_times_exactly)
 func TestCompressingContextCarriesTheSummaryStateExactly(t *testing.T) {
+	t.Parallel()
 	for _, until := range []float64{1790639758.6100938, 1790639758.6100934} {
 		t.Run(strconv.FormatFloat(until, 'f', -1, 64), func(t *testing.T) {
 			r := newCompressingRig(t)
@@ -2067,6 +2103,7 @@ func TestCompressingContextCarriesTheSummaryStateExactly(t *testing.T) {
 // After a publication moved the execution onto the continuation, a cleanup from the continuation releases the summary lock the holder took
 // on the parent, and a cleanup for another holder leaves it (upstream test_rotation_cleanup_releases_only_its_original_compression_holder)
 func TestCompressingCleanupReleasesOnlyItsHolderAfterAMove(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	lockTaken(t, c, r.session, compressingHolder, authority.CompressionLockTTL, true)
@@ -2083,6 +2120,7 @@ func TestCompressingCleanupReleasesOnlyItsHolderAfterAMove(t *testing.T) {
 // parent, the parent keeps its own relation and parent, the compression lineage of the continuation is the parent and the continuation, and
 // the continuation shares the turn lease of its parent (upstream test_publication_inherits_intent_without_creating_a_new_fork)
 func TestCompressingPublishFromAForkContinuesIt(t *testing.T) {
+	t.Parallel()
 	for _, relation := range []string{sessions.RelationBranch, sessions.RelationSubagent, sessions.RelationFork} {
 		t.Run(relation, func(t *testing.T) {
 			r := newCompressingRig(t)
@@ -2113,6 +2151,7 @@ func TestCompressingPublishFromAForkContinuesIt(t *testing.T) {
 // open, the receipt on the parent and the place free, which the same publication takes once the route targets the parent again (upstream
 // test_publication_moves_a_local_binding_onto_the_child and test_publication_refuses_a_route_that_left_the_parent_and_commits_nothing)
 func TestCompressingPublishMovesALocalConversation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	st, _ := openTestStore(t, dir)
@@ -2157,6 +2196,7 @@ func TestCompressingPublishMovesALocalConversation(t *testing.T) {
 // message loses its id, and the mended order is the one alternated gives the owner's read (upstream
 // test_history_equals_read_conversation_and_replays_the_recorded_messages)
 func TestCompressingHistoryEqualsTheConversationRead(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	ctx := t.Context()
 	compressingStored(t, r.st, r.session, compressingText(sessionsv1.Role_ROLE_USER, "hello"),
@@ -2227,6 +2267,7 @@ func TestCompressingHistoryEqualsTheConversationRead(t *testing.T) {
 // the execution finished, a new write of either kind is stale_generation (upstream test_compression_operations_fence_before_any_domain_work,
 // test_reads_fence_and_validate_before_reading and test_reads_authorize_ancestors_and_the_compression_chain_only)
 func TestCompressingOperationsFenceBeforeTheirWork(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	foreign := authoritySession(t, r.st)
 	child := r.continued(r.session, "compressing-child")
@@ -2277,6 +2318,7 @@ func TestCompressingOperationsFenceBeforeTheirWork(t *testing.T) {
 // another value moves it again, and the finish always moves it (upstream test_the_revision_moves_only_when_the_operation_wrote and
 // test_reads_leave_the_revision_alone)
 func TestCompressingRevisionMovesOnlyWhenTheOperationWrote(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	revision := func() int {
 		t.Helper()
@@ -2320,6 +2362,7 @@ func TestCompressingRevisionMovesOnlyWhenTheOperationWrote(t *testing.T) {
 // was stored for it to replay (upstream test_compression_crash_window_publishes_nothing_then_retries_exactly_once,
 // test_a_read_that_fails_before_its_receipt_leaves_the_sequence_free and the lock cases of test_worker_leases test_verb_is_one_transaction)
 func TestCompressingCrashWindowPublishesNothing(t *testing.T) {
+	t.Parallel()
 	r := newCompressingRig(t)
 	c := r.st.Coordination()
 	stop := errors.New("the process ended inside the receipt transaction")

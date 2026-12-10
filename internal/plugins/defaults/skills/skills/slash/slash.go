@@ -20,12 +20,12 @@ import (
 type commands struct {
 	skills *skills.Registry
 	// The commands as they stood before the skills' were registered, whose names a skill's command never takes
-	earlier slash.Registry
+	earlier *slash.Registry
 }
 
 // Registers the commands of skills, the commands registered before them kept from skills. What says a name is taken in a profile
 func Register(registry *slash.Registry, skillset *skills.Registry) skills.TakenIn {
-	c := &commands{skills: skillset, earlier: *registry}
+	c := &commands{skills: skillset, earlier: registry.Snapshot()}
 	registry.Register(c)
 	return c.taken
 }

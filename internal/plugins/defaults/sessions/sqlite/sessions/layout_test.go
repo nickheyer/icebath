@@ -123,6 +123,7 @@ func upgradedLayouts(t *testing.T) map[string][]string {
 // no other, and the events of each table are numbered in the order they were appended. The order that a new store has is among the orders
 // the replay gives. A schema change that fails here needs an event in layout.go
 func TestHistoryReplaysToTheDeclaredSchema(t *testing.T) {
+	t.Parallel()
 	shape, err := declare(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +208,7 @@ func TestHistoryReplaysToTheDeclaredSchema(t *testing.T) {
 // Each event's edits are made in order: an added column goes right after the column it names, or first, a removed column leaves the
 // declared order, and names match without regard to case. The replay leaves the history unchanged
 func TestEditsReplayInOrder(t *testing.T) {
+	t.Parallel()
 	moved := layoutHistory{base: []string{"a", "b", "c"}, events: []layoutEvent{
 		{label: "01 2026-02-01T00:00Z b moves to the end and d goes first", edits: []columnEdit{{column: "b"},
 			{add: true, column: "b", after: "c"}, {add: true, column: "d"}}},
@@ -244,6 +246,7 @@ func TestEditsReplayInOrder(t *testing.T) {
 // A history that can't be replayed is an error that says why, never a panic, and so is a table with no history. A table name matches
 // without regard to case
 func TestBrokenHistoriesAreErrors(t *testing.T) {
+	t.Parallel()
 	broken := func(edits ...columnEdit) []layoutEvent {
 		return []layoutEvent{{label: "01 2026-03-01T00:00Z broken", edits: edits}}
 	}
@@ -302,6 +305,7 @@ func TestBrokenHistoriesAreErrors(t *testing.T) {
 // opened by any later snapshots in order, which sqlitex.Reconcile brings to each by adding the columns the store lacks at the end. A
 // column declared between two others comes last in a store made before it, and a removed column stays in the stores that hold it
 func TestLayoutsAreTheOrdersOfUpgradedStores(t *testing.T) {
+	t.Parallel()
 	want := upgradedLayouts(t)
 	got := layoutSet(t, driftingHistory, nil)
 	for _, key := range slices.Sorted(maps.Keys(want)) {
@@ -329,6 +333,7 @@ func TestLayoutsAreTheOrdersOfUpgradedStores(t *testing.T) {
 // accept sees each snapshot from position 0 and each longer order from the length of the order it grew from, which the replay gave before
 // it. An order that accept turns down is left out with every order that would grow from it, and the replay gives every other order
 func TestAcceptLeavesOutWhatGrowsFromARefusedOrder(t *testing.T) {
+	t.Parallel()
 	all := layoutSet(t, driftingHistory, nil)
 	for _, c := range []struct {
 		name   string
@@ -382,6 +387,7 @@ func TestAcceptLeavesOutWhatGrowsFromARefusedOrder(t *testing.T) {
 // The replay gives the snapshots first, oldest first and each order once, so an order that a later snapshot declares again comes where
 // it was first declared and never again
 func TestLayoutsStartWithTheSnapshots(t *testing.T) {
+	t.Parallel()
 	layouts, err := driftingHistory.layouts(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -404,6 +410,7 @@ func TestLayoutsStartWithTheSnapshots(t *testing.T) {
 // A caller can stop the replay at any order, and a caller or an accept that changes an order it got changes nothing that the replay
 // gives after it
 func TestLayoutsStopWhenTheCallerStops(t *testing.T) {
+	t.Parallel()
 	all := layoutSet(t, driftingHistory, nil)
 	layouts, err := driftingHistory.layouts(nil)
 	if err != nil {

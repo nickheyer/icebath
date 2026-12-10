@@ -611,11 +611,12 @@ func (a *Agent) closeIdle(r *run) bool {
 		a.heldByWork(r)
 	dropped := !keep && a.drop(r)
 	if dropped {
-		r.idled, r.idledSeq = true, r.seq
+		r.unkept, r.unkeptSeq = true, r.seq
 	}
 	a.mu.Unlock()
 	r.mu.Unlock()
 	if dropped {
+		a.cacheRelease(r)
 		a.closed(r, id, "")
 	}
 	return dropped
@@ -629,6 +630,12 @@ func (a *Agent) close(r *run, reason string) {
 	dropped := a.drop(r)
 	a.mu.Unlock()
 	if dropped {
+		// A conversation that ends here has no cache edge worth a summary or an offload
+		if reason == "" {
+			a.cacheRelease(r)
+		} else {
+			a.cacheDrop(r)
+		}
 		a.closed(r, id, reason)
 	}
 }
@@ -663,9 +670,9 @@ func (a *Agent) carryQueue(r *run) {
 	}
 	// Messages sent after the run was released for lack of work continue in the session's next run and are never held there. Leave keeps
 	// the rest
-	if r.idled {
+	if r.unkept {
 		for i := range r.queue {
-			if r.queue[i].seq > r.idledSeq {
+			if r.queue[i].seq > r.unkeptSeq {
 				r.queue[i].idle = true
 			}
 		}

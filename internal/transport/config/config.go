@@ -25,6 +25,8 @@ const (
 	StreamDrainTimeout = Key + ".stream_drain_timeout"
 	// How long a provider keeps the prompt cached: 5m, 1h, auto, or off
 	PromptCacheTTL = Key + ".prompt_cache_ttl"
+	// Sends the model's earlier reasoning back with every replayed assistant turn, which a model behind a gateway may need on tool call turns
+	ReasoningEcho = Key + ".reasoning_echo"
 )
 
 // Values of PromptCacheTTL
